@@ -91,6 +91,8 @@ EXTENSIONS = (
          slot=BLOCKS['imenu2'][0], placeholder=0x21),
     dict(key='plut', code=0x52, label='Photo LUT', slot=BLOCKS['imenu3'][0], placeholder=0x09),
     dict(key='stamp', code=0x53, label='Date stamp', slot=BLOCKS['imenu4'][0], placeholder=0x1A),
+    dict(key='halation', code=0x54, label='Halation', translations=('高光柔光', '高光柔光'),
+         slot=BLOCKS['imenu5'][0], placeholder=0x04),
 )
 FIRST_EXTENSION = 0x50
 NO_ROW = 0x2548                         # lookup "no list row" (movie half)
@@ -142,10 +144,13 @@ BORROWS = dict(
     grain=dict(carrier=0x21, kind=0x2E, setting=0x57B, index=0x1D, vkey=0xFE03,   # silent photography
                images=('0', '1', '2')),
     plut=dict(carrier=0x09, kind=0x35, setting=0x1126, index=0x23, vkey=0xFE04,   # electronic front-curtain shutter
-              images=('0', '1', '2', '3', '4')),
+              images=tuple(str(k) for k in range(17))),
+    halation=dict(carrier=0x04, kind=0x3C, setting=0x147F, index=0x28, vkey=0xFE05,
+                  images=('0', '1', '2', '3')),
 )
 # Items changed in place by OK and the dials (the date stamp opens its borrowed sub-page).
-STEPPED = ('aspect', 'grain', 'plut')
+STEPPED = ('aspect', 'grain', 'plut', 'halation')
+HALATION_LEVELS = 4                           # host/halation.py STRENGTHS: OFF, Low, Medium, High
 GRAIN_STYLES = 3                              # host/film_grain.py STYLES: OFF, FUJI400, HP5
 from ...host.photo_lut import SLOTS as _PLUT_SLOTS
 LUT_SLOTS = len(_PLUT_SLOTS)                  # host/photo_lut.py SLOTS: OFF, LUT 01..16
@@ -237,8 +242,8 @@ STATE_BYTES = 44
 SUCCESS = 0x04370080
 STATE_SIZES = dict(imenu_state=64, imenu_save=320, imenu_save1=320, imenu_restore=640)
 SIZES = dict(imenu_get=128, imenu_build=80, imenu_lookup=64, imenu_labels=384,
-             imenu_choose_ext=128, imenu_ok=768, imenu_ok_stock=32, imenu_setting_get=384, imenu_setting_set=640, imenu_lend=1280, imenu_draw=320, imenu_repoint=64, imenu_cell_step=640, imenu_dial0=96, imenu_dial1=96, imenu_dial2=96, imenu_dial3=96, imenu_f1_icons=64, imenu_f1_title=256, imenu_f1_mark=64,
-             imenu_up_stock=32, imenu_down_stock=32, imenu_up=384, imenu_down=384,
+             imenu_choose_ext=128, imenu_ok=896, imenu_ok_stock=32, imenu_setting_get=512, imenu_setting_set=768, imenu_lend=1536, imenu_draw=384, imenu_repoint=64, imenu_cell_step=768, imenu_dial0=96, imenu_dial1=96, imenu_dial2=96, imenu_dial3=96, imenu_f1_icons=64, imenu_f1_title=256, imenu_f1_mark=64,
+             imenu_up_stock=32, imenu_down_stock=32, imenu_up=512, imenu_down=512,
              imenu_f1_up=160, imenu_f1_down=160, imenu_choose=320,
              imenu_avail=128, imenu_avail_stock=32, imenu_left=320, imenu_right=320,
              imenu_left_stock=32, imenu_right_stock=48, imenu_badge=384)
@@ -421,7 +426,8 @@ def add(plan):
     # item's sub-page descriptor (a copy bound to its virtual key), its title entry and its
     # cell images while page 2 shows it (and no real carrier cell).
     providers = dict(stamp=plan.features.get('date_stamp_control'), aspect=plan.features.get('aspect_profiles'),
-                     grain=plan.features.get('film_grain_control'), plut=plan.features.get('photo_lut_control'))
+                     grain=plan.features.get('film_grain_control'), plut=plan.features.get('photo_lut_control'),
+                     halation=plan.features.get('halation_control'))
     borrows = []
     scatter = im.read(SCATTER_RAM, SCATTER_BYTES)
     for bit, item in enumerate(item for item in items if item['key'] in BORROWS and providers[item['key']]):
@@ -551,11 +557,27 @@ def add(plan):
     # The stock up / down handlers, replayed (the literal as a constant).
     codes['imenu_up_stock'] = f'''{c('r0',IMENU)}push {{r4,lr}};movs r4,#0;ldrb r0,[r0,#1];{back(UP[0] + 8)}'''
     codes['imenu_down_stock'] = f'''push {{r4,lr}};{n(CURRENT)}{c('r1',IMENU)}{back(DOWN[0] + 8)}'''
-    for name, edge, step in (('imenu_up', 'bhs', 'adds r1,r5,#6'), ('imenu_down', 'blo', 'subs r1,r5,#6')):
+    plut_fns_early = {k: int(v, 16) & ~1 for k, v in plut_control.get('functions', {}).items()} if picker else {}
+    for name, edge, step, str_delta in (
+            ('imenu_up', 'bhs', 'adds r1,r5,#6', 'mvn r0,#0'),
+            ('imenu_down', 'blo', 'subs r1,r5,#6', 'movs r0,#1')):
         # The stock handler first; a flip only when it left the cursor on the edge row of
         # the photo grid (in the portrait 4x3 layout the stock-hooked move always wraps).
-        close = (f"{picker_on('no_picker')}mvn r0,#0;{core(ENTRY_PICKER)}{refresh}movs r0,#0;add sp,#4;pop {{r4-r7,pc}};"
-                 f"no_picker:" if picker else '')
+        # While the LUT picker is up on the Photo LUT cell, Up/Down step LUT strength
+        # (Up: +25%, Down: -25%) with live preview and redraw the picker; on any other cell
+        # (touch moved the cursor) they close the picker cleanly.
+        close = (
+            f"{picker_on('no_picker')}"
+            f"{n(CURRENT)}cmp r0,#{SLOTS - 1};bhi pk_close;movw r1,#{FIRST_KEY};add r0,r1;{fn('imenu_get')}"
+            f"cmp r0,#{by_key['plut']['code']};bne pk_close;"
+            f"{n(ensure)}{str_delta};{n(plut_fns_early['plut_strength_step'])}"
+            f"{n(plut_fns_early['plut_get'])}cmp r0,#0;beq pk_red;ldr r0,[r0];b pk_draw;"
+            f"pk_close:mvn r0,#0;"
+            f"pk_draw:{core(ENTRY_PICKER)}"
+            f"pk_red:{refresh}movs r0,#0;add sp,#4;pop {{r4-r7,pc}};"
+            f"no_picker:"
+            if picker else ''
+        )
         codes[name] = f'''push {{r4-r7,lr}};sub sp,#4;
             {c('r0',IMENU)}ldrb r0,[r0,#1];cmp r0,#0;bne plain;{close}
             {n(CURRENT)}mov r5,r0;{fn(name + '_stock')}mov r6,r0;
@@ -667,8 +689,10 @@ def add(plan):
             p_plain:adds r0,r0,r7;cmp r0,#0;it lt;movlt r0,#{LUT_SLOTS - 1};cmp r0,#{LUT_SLOTS - 1};it gt;movgt r0,#0;
             p_sel:str r0,[sp,#8];{n(f_['plut_select'])}cmp r0,#0;beq p_done;''' + (
             f"{picker_on('p_changed')}ldr r0,[sp,#8];{core(ENTRY_PICKER)}" if picker else '') + 'p_changed:movs r0,#1;p_done:',
+        halation=lambda f_: f'''ldr r0,[r5];adds r0,r0,r7;cmp r0,#0;it lt;movlt r0,#{HALATION_LEVELS - 1};
+            cmp r0,#{HALATION_LEVELS - 1};it gt;movgt r0,#0;str r0,[r5];dmb ish;{n(f_['halation_save'])}movs r0,#1;''',
     )
-    getters = dict(aspect='aspect_get', grain='grain_get', plut='plut_get')
+    getters = dict(aspect='aspect_get', grain='grain_get', plut='plut_get', halation='halation_get')
     if stepped:
         dispatch = ''.join(f"cmp r4,#{b['code']};beq i_{b['key']};" for b in stepped)
         bodies = ''.join(f'''i_{b['key']}:movs r0,#1;str r0,[sp];{n(ensure)}{n(fns[b['key']][getters[b['key']]])}cmp r0,#0;beq done;mov r5,r0;
@@ -749,6 +773,13 @@ def add(plan):
             g_plut_got:pop {{r4,pc}};g_plut:'''
         set_cases += f'''movw r12,#{by_key['plut']['vkey']};cmp r2,r12;bne s_plut;
             push {{r4,lr}};mov r4,r1;{n(ensure)}mov r0,r4;{n(fns['plut']['plut_select'])}movs r0,#1;pop {{r4,pc}};s_plut:'''
+    if 'halation' in by_key:
+        # The strength level (0 OFF, 1 Low, 2 Medium, 3 High); writing one selects and saves it.
+        get_cases += f'''movw r12,#{by_key['halation']['vkey']};cmp r0,r12;bne g_halation;
+            push {{r4,lr}};{n(fns['halation']['halation_get'])}cmp r0,#0;beq g_halation_got;ldr r0,[r0];
+            g_halation_got:pop {{r4,pc}};g_halation:'''
+        set_cases += f'''movw r12,#{by_key['halation']['vkey']};cmp r2,r12;bne s_halation;
+            push {{r4,lr}};mov r4,r1;{n(ensure)}mov r0,r4;{n(fns['halation']['halation_select'])}movs r0,#1;pop {{r4,pc}};s_halation:'''
     codes['imenu_setting_get'] = f'''{get_cases}push {{r4,lr}};mov r4,r0;{n(SETTING_GET_CHECK)}cmp r0,#0;{back(SETTING_GET[0] + 10)}'''
     codes['imenu_setting_set'] = f'''uxth r2,r0;{set_cases}push.w {{r4-r8,lr}};movs r7,#0;mov r5,r0;uxth r0,r0;{back(SETTING_SET[0] + 10)}'''
     codes['imenu_ok_stock'] = f'''push.w {{r1-r9,lr}};{n(CURRENT)}mov r5,r0;{back(OK[0] + 10)}'''

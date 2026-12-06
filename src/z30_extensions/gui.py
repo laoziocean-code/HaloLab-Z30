@@ -34,10 +34,10 @@ CN_MIRRORS = (
     dict(id='direct', name='GitHub 直连', prefix=''),
 )
 # Selectable next to full instead of being implied by it.
-OPT_IN_PRESETS = tuple(name for name in PRESETS if name != 'full' and name not in FULL_FEATURES)
+OPT_IN_PRESETS = tuple(name for name in PRESETS if name not in ('full', 'halolab') and name not in FULL_FEATURES)
 
 PRESET_LABELS_EN = {
-    'full': 'All twenty-one features, including aspect profiles, photo zebra (+ Fn key toggle), i-menu page 2, photo LUT, the film-style date stamp, film grain, the portrait layout, the NEF compression menu, gyro e-VR, 3D tracking, the AF frame colours, Enhanced AF-C, the focus limit and the focal length',
+    'full': 'All twenty-two features, including aspect profiles, photo zebra (+ Fn key toggle), i-menu page 2, photo LUT (4-step strength), halation, the film-style date stamp, film grain, the portrait layout, the NEF compression menu, gyro e-VR, 3D tracking, the AF frame colours, Enhanced AF-C, the focus limit and the focal length',
     'liveview-dual': 'Histogram and level together on a new full-info DISP page',
     'shutter-sound': 'Custom electronic shutter sound',
     'm900': '900-second exposure in M mode',
@@ -64,6 +64,8 @@ PRESET_LABELS_EN = {
     'af-priority': 'Experimental: continuous-AF tasks CONTAF / AF_AREA from priority 24 / 18 to 15 (above the subject detection workers, below the live-view pipeline) so the AF-C cycle waits less; flashed EG only, not in full',
     'focus-lock': 'Focus limit and distance scale: turning the focus ring shows an EXPEED 7-style distance scale with x.x m on the photo live view; the Focus limit menu sets the current distance as this lens\'s near / far limit and AF stays inside; kept per lens (serial number) in WL-FOCUS.CFG; lenses that report no distance (third-party) are not supported; included in full',
     'af-frame-colour': 'AF frame colours in the style of Nikon EXPEED 7 cameras (Z9, Z8, Z6III and others): the tracking and person / animal boxes are white, green when a half-press focuses and red when it does not, in AF-S and AF-C alike; the movie-mode person / animal box is white; plain auto-area AF-C frames turn green in focus; other frames unchanged; photo shooting menu Enable / Disable (Enable by default); included in full',
+    'halation': 'Film halation (anti-red-fringe 1/16 downsampled EMA glow with highlight core protection, Off / Low / Medium / High), runs after photo-lut and before film-grain; included in full',
+    'halolab': 'HaloLab film-emulation suite: photo-lut (4-step strength blend + MIPU preview), halation, film-grain and imenu-page2',
 }
 
 # Short titles for the feature cards; PRESET_LABELS / PRESET_LABELS_EN hold the details.
@@ -77,6 +79,7 @@ PRESET_TITLES = {
         'af-frame-colour': '对焦框颜色', 'af-tracker': 'AF-C 跟踪', 'focus-lock': '对焦范围锁', 'af-priority': 'AF 优先级（实验）', 'focal-length': '焦距显示', 'nef-menu': 'NEF 压缩菜单',
         'nef-uncompressed': 'NEF 固定未压缩', 'nef-compressed': 'NEF 固定压缩',
         'battery-percent': '电量百分比', 'net-priority': '网络优先级', 'film-grain': '胶片颗粒', 'photo-lut': '照片 LUT', 'imenu-page2': 'i 菜单第 2 页',
+        'halation': '高光柔光', 'halolab': 'HaloLab 胶片套件',
     },
     'en': {
         'full': 'Everything', 'liveview-dual': 'Histogram + level', 'shutter-sound': 'Custom shutter sound',
@@ -87,6 +90,7 @@ PRESET_TITLES = {
         'af-frame-colour': 'AF frame colours', 'af-tracker': 'Enhanced AF-C', 'focus-lock': 'Focus limit', 'af-priority': 'AF priority (experimental)', 'focal-length': 'Focal length', 'nef-menu': 'NEF compression menu',
         'nef-uncompressed': 'NEF fixed uncompressed', 'nef-compressed': 'NEF fixed compressed',
         'battery-percent': 'Battery percent', 'net-priority': 'Network priority', 'film-grain': 'Film grain', 'photo-lut': 'Photo LUT', 'imenu-page2': 'i menu page 2',
+        'halation': 'Halation', 'halolab': 'HaloLab Suite',
     },
 }
 

@@ -47,7 +47,7 @@ from .film_grain_payload import CODE, SHA256, SIZE
 from .film_grain_ui import CRD_LEFT, CRD_SKIPPED, CRD_WRITTEN, NEF_FIELD, STRENGTH_FIELD
 
 HOOK_BYTES = 128
-GATE_BYTES = 192
+GATE_BYTES = 256
 CRD_SITE = 0x101B86B4
 CRD_EXPECTED = bytes.fromhex('d3a1384600f008f8')   # adr r1,0x101B8A04; mov r0,r7; bl 0x101B86CC
 CRD_RESUME = CRD_SITE + len(CRD_EXPECTED)
@@ -84,9 +84,13 @@ def gate_call(hook):
     return f'ldr r0,[sp];mov r1,r4;mov r2,r5;{n(hook)}'
 
 
-def _gate(hook, lut=None):
+def _gate(hook, lut=None, halation=None):
     sites = ''.join(c('r1', site + 5) + 'cmp r5,r1;beq gate_hit;' for site in date_stamp.CALL_SITES)
-    before = gate_call(lut) if lut else ''
+    before = ''
+    if lut:
+        before += gate_call(lut)
+    if halation:
+        before += gate_call(halation)
     return (f'push {{r0-r3,r5,lr}};mov r5,lr;{sites}b gate_out;'
             f'gate_hit:{before}{gate_call(hook)}'
             f'gate_out:pop {{r0-r3,r5,lr}};push.w {{r4-r8,lr}};movs r6,#1;mov r5,r0;movs r1,#0;'
@@ -186,13 +190,15 @@ def add(plan, stamp=False):
     else:
         plut = plan.features.get('photo_lut')
         plut_hook = int(plut['hook'], 16) if plut and 'gate_entry' not in plut else None
+        hal = plan.features.get('halation')
+        hal_hook = int(hal['hook'], 16) if hal and 'gate_entry' not in hal else None
         entry = plan.alloc(bytes(GATE_BYTES))
-        plan.put(entry, assemble(_gate(hook, plut_hook), entry, GATE_BYTES))
+        plan.put(entry, assemble(_gate(hook, plut_hook, hal_hook), entry, GATE_BYTES))
         address, expected, _ = date_stamp.GATE
         plan.edit(address, jump(address, entry, len(expected)), 'Film grain gate at the stock JPEG encode gateway',
                   expected)
         report.update(gate=hex(address), gate_entry=hex(entry | 1), resume=hex(date_stamp.RESUME | 1),
-                      photo_lut_first=bool(plut_hook))
+                      photo_lut_first=bool(plut_hook), halation_first=bool(hal_hook))
     report['nef_crd'] = add_crd(plan, control, get)
     report['limitations'].append('Write to NEF only adds Lightroom settings to the NEF XMP; Lightroom applies them '
                                  'when its raw defaults are "Camera Settings". Lightroom grain is even across '

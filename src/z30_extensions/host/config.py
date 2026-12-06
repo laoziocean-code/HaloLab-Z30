@@ -43,6 +43,8 @@ KNOWN_TAGS = {
     0x324D4957: 'imenu-page2',
     0x314D4957: 'imenu-page2 (page 1)',
     0x314C5057: 'photo-lut',
+    0x324C5057: 'photo-lut (v2)',
+    0x31474C57: 'halation',
     0x315A4C57: 'photo-zebra',
     0x31564C57: 'portrait-ui',
     0x31544C57: '3d-tracking',

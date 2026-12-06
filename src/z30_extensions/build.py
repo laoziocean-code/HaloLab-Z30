@@ -8,10 +8,10 @@ from .platform.z30_120 import BASE
 PRESETS = ('full', 'liveview-dual', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
            'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-           'battery-percent', 'net-priority', 'af-priority')
+           'battery-percent', 'net-priority', 'af-priority', 'halation', 'halolab')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding')
 FEATURE_ORDER = ('liveview-dual', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui',
+                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'halation', 'film-grain', 'date-stamp', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
                  'battery-percent', 'net-priority', 'af-priority')
 # Opt-in builds, not part of full.
@@ -21,9 +21,10 @@ NEF_COMPRESSION_FEATURES = ('nef-menu',) + NEF_FIXED_FEATURES
 FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                       if name not in NEF_FIXED_FEATURES + EXPERIMENTAL_FEATURES)
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
+HALOLAB_FEATURES = ('photo-lut', 'halation', 'film-grain', 'imenu-page2')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
-MENU_FEATURES = ('bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'date-stamp', 'portrait-ui', 'nef-menu',
+MENU_FEATURES = ('bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'date-stamp', 'portrait-ui', 'nef-menu',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'film-grain', 'net-priority')
 
 
@@ -40,6 +41,8 @@ def resolve_presets(preset='full'):
             features.update(FULL_FEATURES)
         elif name == 'modular':
             features.update(MODULAR_FEATURES)
+        elif name == 'halolab':
+            features.update(HALOLAB_FEATURES)
         elif name == 'fn-zebra':
             features.add('photo-zebra')
         elif name == 'imu-embedding':
@@ -168,7 +171,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.menu.framework import add
         add(plan, sound='shutter-sound' in features, menu_tab=menu_tab, modules=module_host, bitrate='bitrate-slowmo-uncap' in features,
             zebra='photo-zebra' in features, fnkey=('photo-zebra' in features or 'photo-lut' in features), imenu='imenu-page2' in features, stamp='date-stamp' in features, portrait='portrait-ui' in features,
-            grain='film-grain' in features, plut='photo-lut' in features,
+            grain='film-grain' in features, plut='photo-lut' in features, halation='halation' in features,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
@@ -204,13 +207,17 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.connect.wifi_5ghz import add
         add(plan)
     if 'photo-lut' in features:
-        # First on 0x10096EE6: LUT grades clean pixels before film-grain and date-stamp.
+        # First on 0x10096EE6: LUT grades clean pixels before halation, film-grain and date-stamp.
         from .features.photo.photo_lut import add
-        add(plan, downstream=('film-grain' in features or 'date-stamp' in features))
+        add(plan, downstream=('halation' in features or 'film-grain' in features or 'date-stamp' in features))
     if 'photo-zebra' in features or 'photo-lut' in features:
         # Adds "Highlight display" (photo-zebra) and/or "Photo LUT" (Fn+dial) to stock f2 Fn1 / Fn2 lists.
         from .features.photo.fn_zebra import add as add_fn_zebra
         add_fn_zebra(plan)
+    if 'halation' in features:
+        # After photo-lut and before film-grain / date-stamp on 0x10096EE6.
+        from .features.photo.halation import add
+        add(plan, downstream=('film-grain' in features or 'date-stamp' in features))
     if 'film-grain' in features:
         # Before the date stamp: with both, the date stamp gate calls the grain hook first.
         from .features.photo.film_grain import add

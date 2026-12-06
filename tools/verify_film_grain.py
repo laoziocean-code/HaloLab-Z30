@@ -66,6 +66,7 @@ class Frame:
         u.mem_map(Y_BASE, 0x2000000)
         u.mem_map(C_BASE, 0x2000000)
         get = int(report['features']['menu_framework']['functions']['get'], 16)
+        ensure = int(report['features']['menu_framework']['functions']['ensure'], 16)
         self.state = FAKE_STATE
         self.cache, self.writes = [], []
         self.watch_writes = True
@@ -92,6 +93,7 @@ class Frame:
                 self.writes.append((address, size))
 
         u.hook_add(UC_HOOK_CODE, get_state, begin=get & ~1, end=get & ~1)
+        u.hook_add(UC_HOOK_CODE, get_state, begin=ensure & ~1, end=ensure & ~1)
         for address in {FLUSH, CLEAN, date_stamp.CACHE_INVALIDATE, date_stamp.CACHE_CLEAN}:
             u.hook_add(UC_HOOK_CODE, maintain, begin=address, end=address)
         u.hook_add(UC_HOOK_MEM_WRITE, write, begin=Y_BASE, end=C_BASE + 0x2000000)
@@ -433,6 +435,7 @@ def check_menu(stock, image, report):
     from unicorn import UC_HOOK_CODE
     from unicorn.arm_const import UC_ARM_REG_R1
     from z30_extensions.features.photo.film_grain_ui import MAGIC
+    from z30_extensions.host.config import CFG_CAMERA_PATH, unpack_config
     report = dict(report, features=dict(report['features'], shutter_sound=report['features']['menu_framework']))
     control = report['features']['film_grain_control']
     offset, strength, nef = control['state_offset'], control['strength_offset'], control['nef_offset']
@@ -447,8 +450,8 @@ def check_menu(stock, image, report):
         first.set(offset, style)
         first.set(strength, code)
         first.set(nef, write)
-        assert first.call(functions['grain_save']) == 1 and path in files
-        assert files[path] == record(code | write << 8, style), files[path].hex()
+        assert first.call(functions['grain_save']) == 1 and CFG_CAMERA_PATH in files
+        assert unpack_config(files[CFG_CAMERA_PATH])[MAGIC] == (code | write << 8, style, 0, 0), files[CFG_CAMERA_PATH].hex()
         second = Fixture(stock, image, report, files, properties={})
         assert (second.word(offset), second.word(strength), second.word(nef)) == (style, code, write)
         assert not second.opened

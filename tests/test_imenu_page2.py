@@ -299,9 +299,10 @@ class PageTest(unittest.TestCase):
         return {item['key']: item for item in self.feature['items']}
 
     def test_items_follow_the_build(self):
-        self.assertEqual(list(self.items()), ['aspect', 'grain', 'plut', 'stamp'])
+        self.assertEqual(list(self.items()), ['aspect', 'grain', 'plut', 'stamp', 'halation'])
         first = int(self.report['features']['menu_tab']['first_image'], 16) + 6   # after the tab icon
-        self.assertEqual([int(i['image'], 16) for i in self.items().values()], [first, first + 1, first + 2, first + 3])
+        self.assertEqual([int(i['image'], 16) for i in self.items().values()],
+                         [first + k for k in range(5)])
 
     def test_lookup_icons_and_mark(self):
         fx = self.fixture({}, {})
@@ -365,7 +366,7 @@ class PageTest(unittest.TestCase):
             controls = struct.unpack('<I', fx.u.mem_read(header + 12, 4))[0]
             rows = struct.unpack('<H', fx.u.mem_read(header + 20, 2))[0]
             self.assertEqual(controls, int(tables['ascii' if language == 3 else 'unicode'], 16))
-            self.assertEqual(rows, 35 + 4)                  # our rows on both pages
+            self.assertEqual(rows, 35 + 5)                  # our rows on both pages
             self.assertEqual(fx.texts, [i['slot'] for i in self.items().values()])
         im, original = Image(self.image), Image(self.stock + b'\0\0')
         stock_controls = original.read(original.words(header, 7)[3], 35 * 28)
@@ -379,7 +380,7 @@ class PageTest(unittest.TestCase):
 
     def test_choose_our_rows(self):
         thunks = self.feature['thunks'][ip.LIST_ROWS:]
-        self.assertEqual(len(thunks), 4)
+        self.assertEqual(len(thunks), 5)
         for item, thunk in zip(self.items().values(), thunks):
             for page in (0, 1):
                 files = {}
@@ -435,7 +436,7 @@ class PageTest(unittest.TestCase):
         good = [0] * 12
         good[0] = 0x51
         self.assertEqual(self.overrides(self.fixture({CFG_CAMERA_PATH: unified_record(good, magic=ip.MAGIC1)}, {})), good)
-        for bad in (0x07, 0x54, 0x60, 0xFF):                  # a stock item, not an item of this build, beyond
+        for bad in (0x07, 0x55, 0x60, 0xFF):                  # a stock item, not an item of this build, beyond
             codes = list(good)
             codes[11] = bad
             fx = self.fixture({CFG_CAMERA_PATH: unified_record(codes, magic=ip.MAGIC1)}, {})
@@ -818,7 +819,7 @@ class LutTest(unittest.TestCase):
         self.assertEqual(seen, expected)
         self.assertEqual(calls, ['preview'] * len(steps))
         self.assertIn(CFG_CAMERA_PATH, files)
-        self.assertIn(0x314C5057, unpack_config(files[CFG_CAMERA_PATH]))
+        self.assertIn(0x324C5057, unpack_config(files[CFG_CAMERA_PATH]))
         self.assertEqual(list(self.feature['borrows']), ['plut'])
         self.assertFalse(self.feature['lut_picker'])              # no overlay hook in this build
 
@@ -864,6 +865,7 @@ class PickerTest(unittest.TestCase):
             fx.ret(0)
         u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: draw(), begin=core + 40, end=core + 40)
         u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(int(fx.picker)), begin=core + 44, end=core + 44)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (fx.ev.append('strength'), fx.ret(1)), begin=core + 52, end=core + 52)
         overrides = [0] * 12
         overrides[cell_of_lut] = 0x52                    # the LUT on page 1
         u.mem_write(self.state(fx) + ip.OVERRIDES, bytes(overrides))
@@ -899,7 +901,7 @@ class PickerTest(unittest.TestCase):
             self.assertEqual(fx.log, [('rebuild', 0)])
             seen.append((slot, fx.call(ip.SETTING_GET[0], (vkey,))))
         self.assertEqual(seen, [(1, 1), (2, 2), (1, 1), (0, 0), (16, 16)])
-        self.assertIn(0x314C5057, unpack_config(files[CFG_CAMERA_PATH]))
+        self.assertIn(0x324C5057, unpack_config(files[CFG_CAMERA_PATH]))
         # The dials step too, and keep the picker on the new LUT.
         fx.ev, fx.cursor = [], 3
         self.assertEqual(fx.call(ip.DIALS[2][0]), 0)
@@ -918,23 +920,46 @@ class PickerTest(unittest.TestCase):
                 self.assertEqual((fx.call(site), fx.log, fx.cursor), (stock.call(site), stock.log, stock.cursor))
                 self.assertEqual(fx.ev, [])
 
-    def test_picker_closes_on_other_keys(self):
-        fx, _ = self.picker_fixture()
+    def test_picker_up_down_adjust_strength_and_other_cell_closes(self):
+        fx, files = self.picker_fixture()
+        fx.set(fx.lut['state_offset'], 11)               # active LUT slot 11 (100% strength = 0)
+        fx.set(fx.lut['strength_offset'], 0)
         fx.cursor = 3
         fx.call(ip.OK[0])
-        # Up / down: close, no page flip.
-        for site in (ip.UP[0], ip.DOWN[0]):
-            fx.call(ip.OK[0]) if not fx.picker else None
+        # Down decreases strength (0=100% -> 1=75% -> 2=50% -> 3=25% -> 0=100%); Up increases it.
+        expected = [
+            (ip.DOWN[0], 1), (ip.DOWN[0], 2), (ip.DOWN[0], 3), (ip.DOWN[0], 0),
+            (ip.UP[0], 3), (ip.UP[0], 2), (ip.UP[0], 1), (ip.UP[0], 0),
+        ]
+        for site, want_s in expected:
             fx.ev, fx.log, fx.cursor = [], [], 3
             self.assertEqual(fx.call(site), 0)
+            self.assertEqual(fx.word(fx.lut['strength_offset']), want_s)
+            self.assertEqual(fx.word(fx.lut['state_offset']), 11)
+            self.assertEqual((fx.ev, fx.log, self.page(fx)), (['strength', ('picker', 11)], [('rebuild', 0)], 0))
+        self.assertEqual(unpack_config(files[CFG_CAMERA_PATH])[0x324C5057][:2], (0, 11))
+        # Touch moved the cursor to another cell: up/down and left close the picker cleanly.
+        for site in (ip.UP[0], ip.DOWN[0]):
+            fx.cursor = 3
+            fx.call(ip.OK[0]) if not fx.picker else None
+            fx.ev, fx.log, fx.cursor = [], [], 4
+            self.assertEqual(fx.call(site), 0)
             self.assertEqual((fx.ev, fx.log, self.page(fx)), ([('picker', -1)], [('rebuild', 0)], 0))
-        # Touch moved the cursor to another cell: left closes the picker, then moves as stock.
         fx.cursor = 3
         fx.call(ip.OK[0])
         fx.ev, fx.log, fx.cursor = [], [], 4
         fx.call(ip.LEFT[0])
         self.assertEqual(fx.ev, [('picker', -1)])
         self.assertEqual(fx.log, [('navigate', 3)])
+
+    def test_plut_cell_images_cover_all_17_slots(self):
+        from test_fn_zebra import Image
+        im = Image(self.image)
+        plut_b = self.feature['borrows']['plut']
+        base_img = int(plut_b['images'], 16)
+        tbl = int(plut_b['cell_images'], 16)
+        got = [struct.unpack('<5I', im.read(tbl + k * 20, 20))[2] for k in range(17)]
+        self.assertEqual(got, [base_img + k for k in range(17)])
 
     def test_badge(self):
         fx, _ = self.picker_fixture()
@@ -984,6 +1009,70 @@ class PickerTest(unittest.TestCase):
         pixels = [struct.unpack('<I', im.read(two[1] + 4 * k, 4))[0] for k in (0, ip.BADGE_W + 1)]
         self.assertEqual(pixels[1], 0xFF00D2FF)
         self.assertTrue(all(p >> 24 == 0xFF for p in pixels))
+
+
+@unittest.skipUnless(UC_HOOK_CODE and SOURCE.exists(), 'needs unicorn and Z_30_0120.bin')
+class HalationImenuTest(unittest.TestCase):
+    """Halation quick-access cell on i-menu page 1 / 2 and clean isolation without halation."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        from z30_extensions.container import extract_eg
+        cls.stock = extract_eg(SOURCE.read_bytes())
+        cls.image, cls.report = build(cls.stock, 'full', menu_tab=True)
+        features = cls.report['features']
+        cls.feature = features['imenu_page2']
+        cls.offset = features['imenu_page2_state']['state_offset']
+        cls.fn = {k: int(v, 16) & ~1 for k, v in cls.feature['functions'].items()}
+
+    fixture, state, page, set_page, codes = (PageTest.fixture, PageTest.state, PageTest.page,
+                                             PageTest.set_page, PageTest.codes)
+
+    def test_halation_ok_dials_and_vkey_roundtrip(self):
+        files = {}
+        fx = self.fixture(files, {})
+        u = fx.u
+        hal = self.report['features']['halation_control']
+        b = self.feature['borrows']['halation']
+        self.assertEqual((b['carrier'], b['kind'], b['vkey']), ('0x4', '0x3c', '0xfe05'))
+        codes = list(PAGE2_DEFAULTS)
+        codes[4] = 0x54
+        u.mem_write(self.state(fx) + ip.CODES, bytes(codes))
+        self.set_page(fx, 1)
+        u.mem_write(ip.IMENU + 1, b'\0')
+
+        vkey = int(b['vkey'], 16)
+        get = lambda: fx.call(ip.SETTING_GET[0], (vkey,))
+        seen = []
+        # OK x4 (1, 2, 3, 0), dial back (3), dial forward (0)
+        for site in [ip.OK[0]] * 4 + [ip.DIALS[0][0], ip.DIALS[1][0]]:
+            fx.cursor, fx.log = 4, []
+            self.assertEqual(fx.call(site), 0)
+            self.assertEqual(fx.log, [('rebuild', 0)])
+            seen.append((fx.word(hal['state_offset']), get()))
+        self.assertEqual(seen, [(1, 1), (2, 2), (3, 3), (0, 0), (3, 3), (0, 0)])
+
+        # SETTING_SET writes via halation_select and clamps out-of-range
+        fx.call(ip.SETTING_SET[0], (vkey, 2))
+        self.assertEqual((fx.word(hal['state_offset']), get()), (2, 2))
+        fx.call(ip.SETTING_SET[0], (vkey, 99))
+        self.assertEqual((fx.word(hal['state_offset']), get()), (2, 2))
+
+        self.assertIn(CFG_CAMERA_PATH, files)
+        self.assertIn(0x31474C57, unpack_config(files[CFG_CAMERA_PATH]))
+
+        # 4 cell images registered
+        from test_fn_zebra import Image
+        im = Image(self.image)
+        self.assertEqual([im.words(int(b['cell_images'], 16) + 20 * k, 3) for k in range(4)],
+                         [(k, 0, int(b['images'], 16) + k) for k in range(4)])
+
+    def test_without_halation_keeps_imenu_clean(self):
+        _, plain_rep = build(self.stock, ['shutter-sound', 'imenu-page2'], menu_tab=True)
+        imenu = plain_rep['features']['imenu_page2']
+        self.assertEqual(imenu['items'], [])
+        self.assertEqual(imenu['borrows'], {})
 
 
 if __name__ == '__main__':

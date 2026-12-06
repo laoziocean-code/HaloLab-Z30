@@ -33,6 +33,9 @@ class GuiHelperTests(unittest.TestCase):
         self.assertEqual(gui.selected_presets({'full': True, 'nef-compressed': True}), ['full', 'nef-compressed'])
         self.assertEqual(gui.selected_presets({'nef-menu': True, 'm900': True}), ['m900', 'nef-menu'])
         self.assertEqual(gui.selected_presets({'wifi-5ghz': True, 'm900': True}), ['m900', 'wifi-5ghz'])
+        self.assertEqual(gui.selected_presets({'halolab': True}), ['halolab'])
+        self.assertEqual(gui.selected_presets({'full': True, 'halolab': True}), ['full'])
+        self.assertIn('halolab', gui.gui_states({'halolab': True, 'battery-percent': True}))
         self.assertEqual(gui.selected_presets({}), [])
 
     def test_next_free_kit(self):
@@ -344,8 +347,10 @@ class GuiHelperTests(unittest.TestCase):
         from z30_extensions.host import builtin_luts, photo_lut
 
         presets = builtin_luts.list_presets()
-        self.assertEqual(len(presets), 34)
-        self.assertEqual(len({p['id'] for p in presets}), 34)
+        self.assertEqual(len(presets), 44)
+        self.assertEqual(len({p['id'] for p in presets}), 44)
+        spektra = [p for p in presets if p['id'].startswith('spektra-')]
+        self.assertEqual(len(spektra), 10)
         for p in presets:
             self.assertTrue(p['title'].isascii())
             self.assertLessEqual(len(p['title']), photo_lut.LUT_NAME_BYTES)
@@ -359,7 +364,9 @@ class GuiHelperTests(unittest.TestCase):
             api = gui.Api()
             api._base = root
             init = api.initial()
-            self.assertEqual(len(init['builtin_luts']), 34)
+            self.assertEqual(len(init['builtin_luts']), 44)
+            self.assertIn('halolab', init['presets'])
+            self.assertIn('halation', init['presets'])
 
             def fake_build_from_text(cube_text, out_path, title=None, source='<cube>'):
                 size, _ = photo_lut.parse_cube_text(cube_text)

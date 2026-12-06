@@ -37,6 +37,12 @@
 - `src/z30_extensions/features/photo/film_grain.py`
 - `src/z30_extensions/features/photo/film_grain_ui.py`
 - `src/z30_extensions/features/photo/focal_length.py`
+- `src/z30_extensions/features/photo/halation.py`
+- `src/z30_extensions/features/photo/halation_payload.py`
+- `src/z30_extensions/features/photo/halation_ui.py`
+- `src/z30_extensions/features/photo/photo_lut.py`
+- `src/z30_extensions/features/photo/photo_lut_hud.py`
+- `src/z30_extensions/features/photo/photo_lut_ui.py`
 - `src/z30_extensions/features/photo/zebra.py`
 - `src/z30_extensions/features/photo/zebra_ui.py`
 - `src/z30_extensions/features/portrait/layout.py`
@@ -56,8 +62,11 @@
 - `src/z30_extensions/features/video/bitrate_ui.py`
 - `src/z30_extensions/host/date_stamp.py`
 - `src/z30_extensions/host/film_grain.py`
+- `src/z30_extensions/host/halation.py`
 - `src/z30_extensions/host/lut.py`
+- `src/z30_extensions/host/photo_lut.py`
 - `modules/film_grain/film_grain.c`
+- `modules/halation/halation.c`
 - `tools/verify_mask_firmware_qemu.py`
 
 上述文件采用 [Wonder Lantern Community License](licenses/Wonder-Lantern.txt)。该许可证允许使用、修改和免费分发，禁止收费分发，并要求公开分发的修改版本提供同许可证源码。完整条件以随附许可证为准。由于包含收费分发限制，该部分不是 OSI 意义上的开放源代码许可。
@@ -81,6 +90,10 @@
 中文菜单需要的、原厂字体缺少的字形（全部可打印 ASCII 和部分汉字；SD 卡加载的常驻 EG 还包括 GB2312 一级字和 Big5 常用字，约 7700 个字形）由 Noto Sans CJK SC/TC Regular 与 Noto Sans Mono CJK SC Regular（版本 2.004，© 2014-2021 Adobe，Reserved Font Name “Source”）的轮廓转换而来：缩放与平移到原厂字体坐标、三次曲线转二次曲线、套用原厂度量。转换结果为 `src/z30_extensions/platform/z30_120_extra_glyphs.json`，由 `tools/build_cjk_glyphs.py` 生成；构建时这些字形被加入原厂字体 0、2 的副本，写入输出固件。
 
 这些字形属于 Noto 字体的修改版本，按 [SIL Open Font License 1.1](licenses/OFL-Noto-CJK.txt) 授权，不适用本项目的 MIT 或 Wonder Lantern Community License；不得以 “Source” 为名，也不得单独出售。仓库不附 Noto 字体文件本身，生成数据时需自行下载到 `build/fonts/noto-cjk/`。
+
+## SpektraFilm 物理胶片 3D LUT
+
+`src/z30_extensions/builtin_luts.zip` 中包含的 10 套物理胶片模拟 LUT（`spektra-*.cube`，编号 35–44）衍生自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 项目，依 **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)** 许可证使用与再分发（完整许可文本见 [SPEKTRAFILM_LICENSE.txt](licenses/SPEKTRAFILM_LICENSE.txt)）。与原始 `.cube` 文件相比，HaloLab 针对机内相机直出对各 LUT 进行了中立灰曝光增益定标（neutral-gain calibration），以使 JFIF 中灰输入保持曝光平衡。
 
 ## 依赖
 

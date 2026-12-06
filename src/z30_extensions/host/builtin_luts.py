@@ -53,6 +53,17 @@ BUILTIN_LUTS = (
     dict(id='vintage-portrait', file='vintage-portrait.cube', zh='复古人像', en='Vintage Portrait', title='Vintage Portrait', size=33),
     dict(id='soft-matte', file='soft-matte.cube', zh='柔和哑光', en='Soft Matte', title='Soft Matte', size=33),
     dict(id='moonlight', file='moonlight.cube', zh='月光冷调', en='Moonlight', title='Moonlight', size=33),
+    # 10 neutral-gain calibrated physical film print LUTs from spektrafilm (CC BY-SA 4.0)
+    dict(id='spektra-portra-400', file='spektra-portra-400.cube', zh='物理胶片 Portra 400', en='Spektra Portra 400', title='Spk Portra 400', size=33),
+    dict(id='spektra-gold-200', file='spektra-gold-200.cube', zh='物理胶片 Gold 200', en='Spektra Gold 200', title='Spk Gold 200', size=33),
+    dict(id='spektra-pro400h', file='spektra-pro400h.cube', zh='物理胶片 Pro 400H', en='Spektra Pro 400H', title='Spk Pro 400H', size=33),
+    dict(id='spektra-v3-250d', file='spektra-v3-250d.cube', zh='物理胶片 Vision3 250D', en='Spektra V3 250D', title='Spk V3 250D', size=33),
+    dict(id='spektra-velvia-100', file='spektra-velvia-100.cube', zh='物理胶片 Velvia 100', en='Spektra Velvia 100', title='Spk Velvia 100', size=33),
+    dict(id='spektra-v3-500t', file='spektra-v3-500t.cube', zh='物理胶片 Vision3 500T', en='Spektra V3 500T', title='Spk V3 500T', size=33),
+    dict(id='spektra-ektar-100', file='spektra-ektar-100.cube', zh='物理胶片 Ektar 100', en='Spektra Ektar 100', title='Spk Ektar 100', size=33),
+    dict(id='spektra-portra-800', file='spektra-portra-800.cube', zh='物理胶片 Portra 800', en='Spektra Portra 800', title='Spk Portra 800', size=33),
+    dict(id='spektra-fujic200', file='spektra-fujic200.cube', zh='物理胶片 Fuji C200', en='Spektra Fuji C200', title='Spk Fuji C200', size=33),
+    dict(id='spektra-provia-100f', file='spektra-provia-100f.cube', zh='物理胶片 Provia 100F', en='Spektra Provia 100F', title='Spk Provia 100F', size=33),
 )
 
 _BY_ID = {item['id']: item for item in BUILTIN_LUTS}

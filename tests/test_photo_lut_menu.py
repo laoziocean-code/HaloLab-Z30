@@ -63,12 +63,18 @@ class LutMenuTest(unittest.TestCase):
         hook(core + 16, lambda: (fx.log.append(('preview', u.reg_read(UC_ARM_REG_R1))), fx.ret(1)))
         hook(core + 20, lambda: fx.ret(names + u.reg_read(UC_ARM_REG_R0) * 64))
         hook(core + 24, next_slot)
+        hook(core + 52, lambda: (fx.log.append(('strength', fx.word(self.control['state_offset'] + pl.ST_STRENGTH))), fx.ret(1)))
 
         def text_ascii():
             fx.texts[u.reg_read(UC_ARM_REG_R1)] = bytes(u.mem_read(u.reg_read(UC_ARM_REG_R0), 48)).split(b'\0')[0].decode()
             fx.ret(0)
+        def text_record():
+            rec = u.reg_read(UC_ARM_REG_R0)
+            ascii_ptr = struct.unpack('<I', u.mem_read(rec, 4))[0]
+            fx.texts[u.reg_read(UC_ARM_REG_R1)] = bytes(u.mem_read(ascii_ptr, 48)).split(b'\0')[0].decode()
+            fx.ret(0)
         hook(self.framework['text_ascii'], text_ascii)
-        hook(self.framework['text'], lambda: (fx.texts.__setitem__(u.reg_read(UC_ARM_REG_R1), 'text'), fx.ret(0)))
+        hook(self.framework['text'], text_record)
         hook(0x1045F732, lambda: fx.ret(0))
         hook(0x1045D54C, lambda: (fx.log.append(('focus', u.reg_read(UC_ARM_REG_R1))), fx.ret(0)))
         hook(self.framework['page_return'], lambda: (fx.log.append('return'), fx.ret(0)))
@@ -80,6 +86,9 @@ class LutMenuTest(unittest.TestCase):
     def slot(self, fx):
         return fx.word(self.control['state_offset'])
 
+    def strength(self, fx):
+        return fx.word(self.control['strength_offset'])
+
     def act(self, fx, row):
         fx.u.mem_write(PAGE_OBJECT + 22, struct.pack('<2H', row, 0))
         fx.log = []
@@ -89,10 +98,11 @@ class LutMenuTest(unittest.TestCase):
         fx = self.fixture()
         fx.call(self.fn['plut_open'])
         self.assertEqual(self.rows(fx), [('OFF', '*'), ('02 FILM 2', ''), ('05 FILM 5', ''), ('09 FILM 9', ''),
-                                         ('10 FILM 10', ''), ('11 FILM 11', ''), ('12 FILM 12', '')])
+                                         ('10 FILM 10', ''), ('11 FILM 11', '')])
+        self.assertEqual((fx.texts[pl.STRENGTH_LABEL_SLOT], fx.texts[pl.STRENGTH_VALUE_SLOT]), ('Strength', '100%'))
         self.assertEqual(fx.texts[pl.NEXT_VALUE_SLOT], '1/2')
         self.act(fx, pl.NEXT_ROW)
-        self.assertEqual(self.rows(fx), [('14 FILM 14', '')] + [('', '')] * 6)
+        self.assertEqual(self.rows(fx), [('12 FILM 12', ''), ('14 FILM 14', '')] + [('', '')] * 4)
         self.assertEqual(fx.texts[pl.NEXT_VALUE_SLOT], '2/2')
         self.act(fx, pl.NEXT_ROW)                       # wraps to the first page
         self.assertEqual(fx.texts[pl.NEXT_VALUE_SLOT], '1/2')
@@ -102,7 +112,7 @@ class LutMenuTest(unittest.TestCase):
         fx = self.fixture(files)
         fx.call(self.fn['plut_open'])
         self.act(fx, pl.NEXT_ROW)
-        self.act(fx, 0)                                 # 14 FILM 14
+        self.act(fx, 1)                                 # 14 FILM 14
         self.assertEqual((self.slot(fx), fx.log), (14, [('preview', 14), 'return']))
         self.assertTrue(files)
         self.act(fx, 3)                                 # an empty row: nothing chosen
@@ -110,13 +120,49 @@ class LutMenuTest(unittest.TestCase):
         # Reopened: the page holding LUT 14, its row focused and marked.
         fx.log = []
         fx.call(self.fn['plut_open'])
-        self.assertEqual(self.rows(fx)[0], ('14 FILM 14', '*'))
+        self.assertEqual(self.rows(fx)[1], ('14 FILM 14', '*'))
         ids = [fx.log[-1][1]]
         # Back to OFF.
         self.act(fx, pl.NEXT_ROW)
-        self.act(fx, 0)
+        self.act(fx, 0)                                 # OFF
         self.assertEqual((self.slot(fx), fx.log), (0, [('preview', 0), 'return']))
         self.assertTrue(ids[0])
+
+    def test_strength_cycle_and_wpl2_wpl1_persistence(self):
+        from z30_extensions.host.config import CFG_CAMERA_PATH, pack_config
+        files = {}
+        fx = self.fixture(files)
+        fx.call(self.fn['plut_open'])
+
+        # With slot == 0 (OFF), strength still cycles and persists, without live MIPU refresh.
+        self.assertEqual(self.strength(fx), 0)
+        self.act(fx, pl.STRENGTH_ROW)
+        self.assertEqual((self.strength(fx), fx.texts[pl.STRENGTH_VALUE_SLOT]), (1, '75%'))
+        self.assertFalse(any(isinstance(x, tuple) and x[0] == 'strength' for x in fx.log))
+
+        # Select slot 5, then cycle 75% -> 50% -> 25% -> 100% -> 75% and verify ENTRY_STRENGTH fires.
+        self.act(fx, 2)                                 # 05 FILM 5
+        self.assertEqual(self.slot(fx), 5)
+        for exp_idx, exp_label in ((2, '50%'), (3, '25%'), (0, '100%'), (1, '75%')):
+            self.act(fx, pl.STRENGTH_ROW)
+            self.assertEqual(self.strength(fx), exp_idx)
+            self.assertEqual(fx.texts[pl.STRENGTH_VALUE_SLOT], exp_label)
+            self.assertIn(('strength', exp_idx), fx.log)
+        self.assertIn(CFG_CAMERA_PATH, files)
+
+        # Fresh reboot restores slot 5 and strength 1 (75%) from WPL2.
+        fx2 = self.fixture(files)
+        self.assertEqual((self.slot(fx2), self.strength(fx2)), (5, 1))
+
+        # Legacy WPL1 record in WL.CFG restores slot 9 and defaults strength to 0 (100%).
+        legacy_files = {CFG_CAMERA_PATH: pack_config({pl.LEGACY_MAGIC: (9, 9, 0, 0)})}
+        fx3 = self.fixture(legacy_files)
+        self.assertEqual((self.slot(fx3), self.strength(fx3)), (9, 0))
+
+        # Out-of-range WPL2 strength in WL.CFG is rejected safely (stays 0).
+        bad_files = {CFG_CAMERA_PATH: pack_config({pl.MAGIC: (99, 9, 0, 0)})}
+        fx4 = self.fixture(bad_files)
+        self.assertEqual((self.slot(fx4), self.strength(fx4)), (0, 0))
 
 
 if __name__ == '__main__':

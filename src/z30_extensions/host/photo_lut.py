@@ -34,6 +34,7 @@ MIPU_TOTAL_BYTES = MIPU_BLOCK_BYTES + HSL_BLOCK_BYTES    # 408 bytes
 
 LUT_SLOTS = 16
 SLOTS = ('OFF',) + tuple(f'LUT {i:02d}' for i in range(1, LUT_SLOTS + 1))
+STRENGTH_LABELS = ('100%', '75%', '50%', '25%')
 # 1..16 -> A:\Z30\LUT\LUT01.YF4 .. LUT16.YF4 (1..9 fall back to legacy LUT1..LUT9.YF4)
 LUT_NAME_BYTES = 32
 
@@ -426,7 +427,70 @@ def build_yf4_file(cube_path, out_path, title=None):
     return build_yf4_from_cube_text(text, out_path, title=title or Path(cube_path).stem, source=str(cube_path))
 
 
-def apply_yf4_plane(y_plane, uv_plane, width, height, y_stride, uv_stride, fmt, table, vu=0):
+def blend_channel(orig, lut, strength_idx):
+    """Fixed-point blend between orig (0..255) and lut (0..255) for strength_idx in 0..3.
+
+    0 -> 100%, 1 -> 75%, 2 -> 50%, 3 -> 25%.
+    Exact ARM Thumb-2 contract: (strength_idx * orig + (4 - strength_idx) * lut + 2) >> 2.
+    """
+    if strength_idx == 0:
+        return lut
+    if not 1 <= strength_idx <= 3:
+        raise ValueError(f'Invalid strength_idx: {strength_idx}')
+    return (strength_idx * orig + (4 - strength_idx) * lut + 2) >> 2
+
+
+def blend_mipu_blob(raw_408, strength_idx):
+    """Fixed-point blend of a 408-byte MP01+HS01 block towards identity for strength_idx in 0..3."""
+    if len(raw_408) != MIPU_TOTAL_BYTES:
+        raise ValueError(f'Expected {MIPU_TOTAL_BYTES} bytes, got {len(raw_408)}')
+    if strength_idx not in (0, 1, 2, 3):
+        strength_idx = 0
+    magic, flags = struct.unpack_from('<2I', raw_408, 0)
+    if magic != MIPU_MAGIC:
+        return b'\0' * MIPU_TOTAL_BYTES
+    if strength_idx == 0:
+        return bytes(raw_408)
+
+    s = 4 - strength_idx
+    inv = strength_idx
+    out = bytearray(MIPU_TOTAL_BYTES)
+    struct.pack_into('<2I', out, 0, MIPU_MAGIC, flags & ~MIPU_FLAG_BW)
+
+    cmat = struct.unpack_from('<9h', raw_408, 8)
+    blended_cmat = [
+        (inv * (1024 if i in (0, 4, 8) else 0) + s * val + 2) >> 2
+        for i, val in enumerate(cmat)
+    ]
+    struct.pack_into('<9hH', out, 8, *blended_cmat, 0)
+
+    for ch_off in (28, 62, 96):
+        curve = struct.unpack_from('<17H', raw_408, ch_off)
+        blended_curve = [(inv * (i * 256) + s * val + 2) >> 2 for i, val in enumerate(curve)]
+        struct.pack_into('<17H', out, ch_off, *blended_curve)
+
+    y2c = struct.unpack_from('<5H', raw_408, 130)
+    blended_y2c = [(inv * 1024 + s * val + 2) >> 2 for val in y2c]
+    struct.pack_into('<5H2H', out, 130, *blended_y2c, 0, 0)
+
+    hs_magic, hs_flags = struct.unpack_from('<2I', raw_408, MIPU_BLOCK_BYTES)
+    if hs_magic == HSL_MAGIC and (hs_flags & HSL_FLAG_VALID):
+        struct.pack_into('<2I', out, MIPU_BLOCK_BYTES, HSL_MAGIC, hs_flags)
+        sectors = struct.unpack_from('<128h', raw_408, MIPU_BLOCK_BYTES + 8)
+        blended_hs = []
+        for k in range(HSL_SECTORS):
+            a, b, e, f = sectors[k * 4:k * 4 + 4]
+            blended_hs.extend((
+                (inv * 256 + s * a + 2) >> 2,
+                (s * b + 2) >> 2,
+                (s * e + 2) >> 2,
+                (s * f + 2) >> 2,
+            ))
+        struct.pack_into('<128h', out, MIPU_BLOCK_BYTES + 8, *blended_hs)
+    return bytes(out)
+
+
+def apply_yf4_plane(y_plane, uv_plane, width, height, y_stride, uv_stride, fmt, table, vu=0, strength_idx=0):
     """Exact pixel contract for the ARM Thumb-2 kernel (NV16 fmt=1 and NV12 fmt=2).
 
     `table` is a sequence/array of 2^24 uint32 entries (or a callable/dict for small tests),
@@ -439,6 +503,8 @@ def apply_yf4_plane(y_plane, uv_plane, width, height, y_stride, uv_stride, fmt, 
         raise ValueError('Width must be even')
     if fmt == 2 and (height & 1):
         raise ValueError('NV12 height must be even')
+    if strength_idx not in (0, 1, 2, 3):
+        raise ValueError(f'Invalid strength_idx: {strength_idx}')
 
     lookup = table if callable(table) else table.__getitem__
 
@@ -454,10 +520,19 @@ def apply_yf4_plane(y_plane, uv_plane, width, height, y_stride, uv_stride, fmt, 
                 idx = (cr << 16) | (cb << 8)
                 a = lookup(idx | y0)
                 b = a if y0 == y1 else lookup(idx | y1)
-                y_plane[yo + x] = a & 0xFF
-                y_plane[yo + x + 1] = b & 0xFF
-                uv_plane[uo + x + vu] = (((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + 1) >> 1
-                uv_plane[uo + x + 1 - vu] = (((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + 1) >> 1
+                ly0 = a & 0xFF
+                ly1 = b & 0xFF
+                lcb = (((a >> 8) & 0xFF) + ((b >> 8) & 0xFF) + 1) >> 1
+                lcr = (((a >> 16) & 0xFF) + ((b >> 16) & 0xFF) + 1) >> 1
+                if strength_idx:
+                    ly0 = blend_channel(y0, ly0, strength_idx)
+                    ly1 = blend_channel(y1, ly1, strength_idx)
+                    lcb = blend_channel(cb, lcb, strength_idx)
+                    lcr = blend_channel(cr, lcr, strength_idx)
+                y_plane[yo + x] = ly0
+                y_plane[yo + x + 1] = ly1
+                uv_plane[uo + x + vu] = lcb
+                uv_plane[uo + x + 1 - vu] = lcr
     else:
         for row in range(0, height, 2):
             yo0 = row * y_stride
@@ -467,22 +542,39 @@ def apply_yf4_plane(y_plane, uv_plane, width, height, y_stride, uv_stride, fmt, 
                 cb = uv_plane[uo + x + vu]
                 cr = uv_plane[uo + x + 1 - vu]
                 idx = (cr << 16) | (cb << 8)
-                a0 = lookup(idx | y_plane[yo0 + x])
-                a1 = lookup(idx | y_plane[yo0 + x + 1])
-                b0 = lookup(idx | y_plane[yo1 + x])
-                b1 = lookup(idx | y_plane[yo1 + x + 1])
-                y_plane[yo0 + x] = a0 & 0xFF
-                y_plane[yo0 + x + 1] = a1 & 0xFF
-                y_plane[yo1 + x] = b0 & 0xFF
-                y_plane[yo1 + x + 1] = b1 & 0xFF
-                uv_plane[uo + x + vu] = (
+                y00 = y_plane[yo0 + x]
+                y01 = y_plane[yo0 + x + 1]
+                y10 = y_plane[yo1 + x]
+                y11 = y_plane[yo1 + x + 1]
+                a0 = lookup(idx | y00)
+                a1 = lookup(idx | y01)
+                b0 = lookup(idx | y10)
+                b1 = lookup(idx | y11)
+                ly00 = a0 & 0xFF
+                ly01 = a1 & 0xFF
+                ly10 = b0 & 0xFF
+                ly11 = b1 & 0xFF
+                lcb = (
                     ((a0 >> 8) & 0xFF) + ((a1 >> 8) & 0xFF)
                     + ((b0 >> 8) & 0xFF) + ((b1 >> 8) & 0xFF) + 2
                 ) >> 2
-                uv_plane[uo + x + 1 - vu] = (
+                lcr = (
                     ((a0 >> 16) & 0xFF) + ((a1 >> 16) & 0xFF)
                     + ((b0 >> 16) & 0xFF) + ((b1 >> 16) & 0xFF) + 2
                 ) >> 2
+                if strength_idx:
+                    ly00 = blend_channel(y00, ly00, strength_idx)
+                    ly01 = blend_channel(y01, ly01, strength_idx)
+                    ly10 = blend_channel(y10, ly10, strength_idx)
+                    ly11 = blend_channel(y11, ly11, strength_idx)
+                    lcb = blend_channel(cb, lcb, strength_idx)
+                    lcr = blend_channel(cr, lcr, strength_idx)
+                y_plane[yo0 + x] = ly00
+                y_plane[yo0 + x + 1] = ly01
+                y_plane[yo1 + x] = ly10
+                y_plane[yo1 + x + 1] = ly11
+                uv_plane[uo + x + vu] = lcb
+                uv_plane[uo + x + 1 - vu] = lcr
 
 
 def _srgb_to_lab(rgb):

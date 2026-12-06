@@ -52,14 +52,14 @@ class PresetTests(unittest.TestCase):
         selected, features = resolve_presets(['shutter-sound', 'full', 'm900', 'full'])
         self.assertEqual(selected, ['shutter-sound', 'full', 'm900'])
         self.assertEqual(features, ['liveview-dual', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
+                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'halation', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
                           'nef-menu'])
         self.assertEqual(resolve_presets(['modular', 'full'])[1], features)
 
     def test_full_enables_all_features_and_modular_keeps_its_scope(self):
         self.assertEqual(resolve_presets('full')[1],
                          ['liveview-dual', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
+                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'halation', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
                           'nef-menu'])
         self.assertEqual(resolve_presets('modular')[1],
                          ['liveview-dual', 'm900', 'shutter-sound'])
@@ -71,7 +71,7 @@ class PresetTests(unittest.TestCase):
                          ['liveview-dual', 'm900'])
         self.assertEqual(resolve_presets(['mtp-fast', 'full'])[1],
                          ['liveview-dual', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
+                          'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'photo-lut', 'halation', 'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'focal-length',
                           'nef-menu'])
 
     def test_portrait_ui_is_in_full_and_brings_the_menu_framework(self):
@@ -136,6 +136,19 @@ class PresetTests(unittest.TestCase):
                  patch('sys.stdout', new=io.StringIO()):
                 main(['--extracted-eg', '--source', str(source), '--output', str(Path(folder) / 'out.bin')])
             builder.assert_called_once_with(b'eg', ['liveview-dual', 'm900'])
+
+    def test_halolab_preset_composition(self):
+        self.assertIn('halolab', PRESETS)
+        self.assertIn('halation', PRESETS)
+        self.assertIn('halation', resolve_presets('full')[1])
+        self.assertNotIn('halolab', resolve_presets('full')[1])
+        self.assertEqual(resolve_presets('halolab')[1],
+                         ['imenu-page2', 'photo-lut', 'halation', 'film-grain'])
+        self.assertEqual(resolve_presets(['halolab', 'm900'])[1],
+                         ['m900', 'imenu-page2', 'photo-lut', 'halation', 'film-grain'])
+        with patch('builtins.input', return_value=str(PRESETS.index('halolab') + 1)), \
+             patch('sys.stdout', new=io.StringIO()):
+            self.assertEqual(choose_presets(), ['halolab'])
 
 
 if __name__ == '__main__':
