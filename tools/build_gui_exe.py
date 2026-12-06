@@ -95,6 +95,7 @@ def package(folder, licences):
     for source, name in ((ROOT / 'LICENSE', 'LICENSE-MIT.txt'),
                          (ROOT / 'licenses' / 'Wonder-Lantern.txt', 'LICENSE-Wonder-Lantern.txt'),
                          (ROOT / 'licenses' / 'OFL-Noto-CJK.txt', 'OFL-Noto-CJK.txt'),
+                         (ROOT / 'licenses' / 'SPEKTRAFILM_LICENSE.txt', 'SPEKTRAFILM_LICENSE.txt'),
                          (ROOT / 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
                          (python_licence(), 'Python-LICENSE.txt'),
                          (dist_info_file(PyInstaller, 'pyinstaller-*.dist-info', 'COPYING.txt'),

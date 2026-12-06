@@ -1,14 +1,25 @@
-# Wonder Lantern Z30
+# HaloLab Z30（基于 Wonder Lantern Z30 的机内胶片直出增强衍生版）
 
 **简体中文** · [English](README.en.md)
 
-Wonder Lantern Z30 是 WonderLantern 组织面向 **Nikon Z30 C 1.20** 的固件扩展项目，探索类似 Magic Lantern 的机身端扩展能力。它是 Z30 专用项目，不是通用的跨机型框架，也不代表 Nikon 支持或认可。
+> [!IMPORTANT]
+> 本项目是基于上游开源项目 **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** 的社区衍生版本（**HaloLab Z30**），专门面向 **Nikon Z30 C 1.20** 完善机内电影胶片直出工作流（非 Wonder Lantern 官方发行版）。  
+> 上游基础固件框架、菜单系统、加载器与绝大部分机身扩展由 Wonder Lantern Z30 贡献者打造；本衍生版在此基础上新增了**高光柔光（Halation）**、**4 档 Photo LUT 强度混合与突发加速/协作让出**、**10 套中立灰曝光定标 SpektraFilm 物理胶片 LUT**、**i 菜单 1–16 槽位独立图标及选择条 `↑`/`↓` 键直接调强度**，以及 **`halolab` 一键胶片预设组合**。
+
+<p align="center">
+  <img src="docs/images/halolab/01-cover.jpg" width="48%" alt="HaloLab Z30 Cover" />
+  <img src="docs/images/halolab/02-samples.jpg" width="48%" alt="HaloLab Z30 Samples" />
+</p>
+
+Wonder Lantern Z30 / HaloLab Z30 面向 **Nikon Z30 C 1.20**，探索类似 Magic Lantern 的机身端扩展能力。它是 Z30 专用项目，不是通用的跨机型框架，也不代表 Nikon 支持或认可。
 
 **新功能从存储卡上的补丁文件加载。** 相机里只需刷一次**加载器固件**；之后添加、去掉或更新功能，都只是换卡上的 `Z30/WL.PATCH`，不用再刷机。只有加载器本身有底层更新时，才需要再刷一次加载器（打包工具会明确提示）。
 
 > [!TIP]
 > ### 📖 [图形界面打包教程 →](docs/gui-tutorial.md) · 🎨 [照片 LUT 教程 →](docs/lut-tutorial.md) · 🔊 [自定义快门声音教程 →](docs/shutter-sound-tutorial.md)
-> 第一次使用？跟着教程一步步完成：下载打包程序 → 选择 SD 卡盘符自动校验加载器 → 打包并刷入加载器 / 写入功能卡文件。打包程序同时内置 **「LUT 转换器」**（自带 34 款精选 3D LUT 预设并支持批量写入 16 个槽位）与 **「快门音频」**（支持 MP3/WAV/M4A 拖拽裁剪、8 kHz 试听与一键写卡）。
+> 第一次使用？跟着教程一步步完成：下载打包程序 → 选择 SD 卡盘符自动校验加载器 → 打包并刷入加载器 / 写入功能卡文件。打包程序同时内置 **「LUT 转换器」**（自带 **44 套**精选 3D LUT 预设并支持批量写入 16 个槽位）与 **「快门音频」**（支持 MP3/WAV/M4A 拖拽裁剪、8 kHz 试听与一键写卡）。
+>
+> **图文快速上手**：[机内交互与功能一览](docs/images/halolab/03-ui-features.jpg) · [详细安装教程](docs/images/halolab/04-install-guide.jpg) · [使用指南](docs/images/halolab/05-usage-guide.jpg) · [16 套预设与恢复方法](docs/images/halolab/06-presets-recovery.jpg)
 
 > [!NOTE]
 > ### 💬 QQ 交流与反馈群：`1134317265`
@@ -38,7 +49,7 @@ Wonder Lantern Z30 是 WonderLantern 组织面向 **Nikon Z30 C 1.20** 的固件
 
 ## 功能一览
 
-`full` 包含下表全部十八项功能，也可以单独选择或任意组合。画幅、斑马纹、码率、日期水印、胶片颗粒、竖拍显示、NEF 压缩菜单、陀螺仪电子防抖、3D 跟踪、对焦框颜色和 AF-C 跟踪会自动带上扩展菜单框架；菜单框架不再依赖快门声音，不选 `shutter-sound` 时不包含声音功能。
+`full` 包含下表全部二十二项功能（或用 `halolab` 仅开启照片 LUT、高光柔光、胶片颗粒与双页 i 菜单），也可以单独选择或任意组合。画幅、斑马纹、码率、日期水印、胶片颗粒、高光柔光、竖拍显示、NEF 压缩菜单、陀螺仪电子防抖、3D 跟踪、对焦框颜色和 AF-C 跟踪会自动带上扩展菜单框架；菜单框架不再依赖快门声音，不选 `shutter-sound` 时不包含声音功能。
 
 | 预设 | 功能 | 说明 |
 | --- | --- | --- |
@@ -61,8 +72,9 @@ Wonder Lantern Z30 是 WonderLantern 组织面向 **Nikon Z30 C 1.20** 的固件
 | `af-tracker` | AF-C 跟踪：仿 EXPEED 7 机型的无主体跟踪对焦。照片模式自动区域 AF-C 半按时，图像跟踪器锁定相机最先对上的区域并跟住它，把对焦点、搜索窗口和绿格引到主体上，画面里更近的物体不会抢焦点；场景无法跟踪（平坦、虚化、太暗）时交还原厂 AF；照片拍摄菜单 / 对焦与显示：关闭 / 开启（框组固定 3×3） | [文档](docs/af-tracker.md)，待实机确认 |
 | `focus-lock` | 对焦范围锁与距离显示：照片取景时转动对焦环会显示 EXPEED 7 式距离标尺（花朵 … ∞，标记上方显示 x.x m）；对焦与显示 → Focus limit 可把当前距离设为这支镜头的近限 / 远限，AF 不越过；每支镜头按序列号存在 `WL-FOCUS.CFG`；第三方镜头不报告距离时不可用 | [文档](docs/lens-focus-lock.md)，待实机确认 |
 | `focal-length` | 照片取景对所有 CPU 镜头显示当前焦距（原厂只对电动变焦镜头显示），常开 | [文档](docs/focal-length.md)，已有实机确认 |
-| `photo-lut` | 拍摄直出 64 MiB 预展开 3D LUT（`.YF4`），在 JPEG 编码前精确套用，并通过 EXPEED 6 MIPU 硬件实现 60fps 实时取景预览；支持 16 个卡槽（`Z30/LUT/LUT01..16.YF4`）与自定义名称 | [LUT 使用教程](docs/lut-tutorial.md) |
-| `imenu-page2` | 拍照 i 菜单扩展至两页 24 格（支持自定义设定 f1 自定义第 2 页） | — |
+| `photo-lut` | 拍摄直出 64 MiB 预展开 3D LUT（`.YF4`），在 JPEG 编码前精确套用，支持 **100% / 75% / 50% / 25%** 四档强度混合（全档位 32 字节突发搬运 + `PLD` 预取与每 128 行协作让出），并通过 EXPEED 6 MIPU 硬件实现 60fps 实时取景预览；支持 16 个卡槽（`Z30/LUT/LUT01..16.YF4`）与自定义名称，内置 **44 套**预设（含 10 套 SpektraFilm 物理胶片） | [LUT 使用教程](docs/lut-tutorial.md)，已有实机确认 |
+| `halation` | **高光柔光**（HaloLab 新增）：在 `photo-lut` 之后、`film-grain` 之前对高光区执行 1/16 降采样 EMA 辉光柔化与高光芯部保护（关 / 弱 / 中 / 强，去红边抑制），保存至 `WL.CFG` (`WLG1`) | 源码见 `modules/halation/halation.c`，已有实机与 Unicorn 校验 |
+| `imenu-page2` | 拍照 i 菜单扩展至两页 24 格（支持自定义设定 f1 自定义第 2 页）；底部照片 LUT 选择条支持 `1`–`16` 独立编号图标、常显当前强度百分比及 `↑`/`↓` 键实时调节四档浓度 | 已有实机确认 |
 
 ¹ `wifi-5ghz` 只改无线国家请求，不写整机销售地区或 NVRAM。原本可用 2.4 GHz 第 12、13 信道的机身可能无法再连接这些信道（推断，未实测）。它不保证相机自身的 5 GHz 热点，也不保证提速；有效信道与功率需符合使用地点的规定。
 
@@ -97,7 +109,7 @@ Wonder Lantern Z30 是 WonderLantern 组织面向 **Nikon Z30 C 1.20** 的固件
 
 每一步的截图和常见问题见 **[图形界面打包教程](docs/gui-tutorial.md)**。
 
-1. 从 [Releases](https://github.com/WonderLantern/wonder-lantern-z30/releases/latest) 按系统下载 `WonderLanternZ30-windows-x64.zip`、`WonderLanternZ30-linux-x64.tar.gz` 或 `WonderLanternZ30-macos-arm64.zip`（Apple 芯片原生），**完整解压**后再运行。
+1. 从本仓库 [Releases](https://github.com/laoziocean-code/HaloLab-Z30/releases/latest)（或自行从源码运行 `python patch_gui.py`）按系统下载 `WonderLanternZ30-windows-x64.zip`、`WonderLanternZ30-linux-x64.tar.gz` 或 `WonderLanternZ30-macos-arm64.zip`（Apple 芯片原生），**完整解压**后再运行。
 2. 把 `Z_30_0120.bin` 放进解压后的文件夹，或在程序里手动选择。
 3. 打开 `WonderLanternZ30`（Windows 是 `WonderLanternZ30.exe`，macOS 是 `WonderLanternZ30.app`），等待固件校验通过。界面可切换中文或英文、深色或浅色。
 4. **第一次：打包加载器固件。** 点“打包加载器 EG”，把 `output/card` 里的 `EG209020.BIN` 刷进相机（设定菜单 → 固件版本）。先不放卡文件，确认相机和原厂一样、固件版本页正常。
@@ -245,8 +257,9 @@ SD 卡根目录/
 
 ## 许可
 
-- **项目身份：** 本项目属于 **WonderLantern** 组织，是独立项目，不代表 Nikon 支持或认可。
-- **代码许可：** 原创代码和文档采用 [MIT License](LICENSE)。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 列出的文件（声音、菜单框架、画幅等实现）采用 [Wonder Lantern Community License](licenses/Wonder-Lantern.txt)：允许使用、修改和免费分发，禁止收费分发。
+- **项目身份与上游致谢：** 本仓库（**HaloLab Z30**）为基于 **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** 的社区衍生修改版本，**并非** Wonder Lantern 官方发行版，也不代表 Nikon 支持或认可。
+- **代码许可：** 原创代码和文档采用 [MIT License](LICENSE)。[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 列出的文件（声音、菜单框架、画幅、Photo LUT、高光柔光 Halation 等实现）采用 [Wonder Lantern Community License](licenses/Wonder-Lantern.txt)：允许使用、修改和免费分发，禁止收费分发，公开分发的衍生版本须附带同许可证源码。
+- **SpektraFilm 物理胶片 LUT：** `builtin_luts.zip` 中的 10 套 SpektraFilm 衍生 LUT 依 [CC BY-SA 4.0（SPEKTRAFILM_LICENSE.txt）](licenses/SPEKTRAFILM_LICENSE.txt) 授权，原始项目为 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm)。
 - **补字字形：** 由 Noto 字体转换的补字字形按 [SIL OFL 1.1](licenses/OFL-Noto-CJK.txt) 授权。
 - **以文件为准：** 各文件以 SPDX 标记和上述清单为准。
-- **不涉及的权利：** 本项目许可证不授予 Nikon 固件、原厂资源或商标的任何权利。
+- **不涉及的权利：** 本项目许可证不授予 Nikon 固件、原厂资源或商标的任何权利，仓库与 Release 均不附带 Nikon 原厂固件或编译固件包。

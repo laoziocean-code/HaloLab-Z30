@@ -1,14 +1,23 @@
-# Wonder Lantern Z30
+# HaloLab Z30 (Film Emulation Fork of Wonder Lantern Z30)
 
 [简体中文](README.md) · **English**
 
-Wonder Lantern Z30 is the WonderLantern organization's firmware extension project for the **Nikon Z30 C 1.20**, exploring Magic Lantern-style on-camera extensions. It is specific to the Z30, not a cross-model framework, and it is not supported or endorsed by Nikon.
+> [!IMPORTANT]
+> **HaloLab Z30** is a community derivative fork of **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** for the **Nikon Z30 C 1.20**, focused on an in-camera film-emulation JPEG workflow. **It is a modified derivative, not an official Wonder Lantern release.**  
+> Built on top of Wonder Lantern Z30's loader, menu framework and extensions, HaloLab Z30 adds **highlight soft-glow / halation (`halation`)**, **4-step Photo LUT strength blending (100% / 75% / 50% / 25%) with burst-copy & cooperative yield**, **10 neutral-gain calibrated SpektraFilm physical film LUTs (44 built-in presets total)**, **per-slot i-menu icons (`1`–`16`) with `Up`/`Down` strength control**, and the **`halolab` preset bundle**.
+
+<p align="center">
+  <img src="docs/images/halolab/01-cover.jpg" width="48%" alt="HaloLab Z30 Cover" />
+  <img src="docs/images/halolab/02-samples.jpg" width="48%" alt="HaloLab Z30 Samples" />
+</p>
+
+Wonder Lantern Z30 / HaloLab Z30 is specific to the **Nikon Z30 C 1.20**, exploring Magic Lantern-style on-camera extensions. It is not a cross-model framework, and it is not supported or endorsed by Nikon.
 
 **New features load from a patch file on the memory card.** You flash the **loader firmware** into the camera once; after that, adding, removing or updating features only means replacing `Z30/WL.PATCH` on the card, with no further flashing. The loader itself needs flashing again only when it gets a low-level update, and the packaging tool tells you when.
 
 > [!TIP]
 > ### 📖 [GUI packaging tutorial →](docs/gui-tutorial.en.md) · 🎨 [Photo LUT tutorial (ZH) →](docs/lut-tutorial.md) · 🔊 [Custom shutter sound tutorial (ZH) →](docs/shutter-sound-tutorial.md)
-> New here? Follow it step by step: download the packaging program → select your SD card to auto-check the loader → build and flash the loader / write the feature card file. The GUI app also includes a built-in **LUT Converter** (34 curated 3D LUT presets + batch write to 16 slots) and **Shutter Audio** converter.
+> New here? Follow it step by step: download the packaging program → select your SD card to auto-check the loader → build and flash the loader / write the feature card file. The GUI app also includes a built-in **LUT Converter** (**44 curated 3D LUT presets** + batch write to 16 slots) and **Shutter Audio** converter.
 
 > [!NOTE]
 > ### 💬 Community & Support QQ Group: `1134317265`
@@ -38,7 +47,7 @@ Design, log codes and camera records: [SD card loading](docs/card-loader.md) (Ch
 
 ## Features
 
-`full` enables all eighteen features below; each one can also be selected alone or in any combination. Aspect, zebra, bitrate, date stamp, film grain, portrait UI, the NEF compression menu, gyro e-VR, 3D tracking, AF frame colour and AF-C tracking automatically include the extension menu framework; the framework no longer depends on the shutter sound, so without `shutter-sound` no sound feature is built.
+`full` enables all twenty-two features below (or pick `halolab` for the film suite: `photo-lut`, `halation`, `film-grain` and `imenu-page2`); each one can also be selected alone or in any combination. Aspect, zebra, bitrate, date stamp, film grain, halation, portrait UI, the NEF compression menu, gyro e-VR, 3D tracking, AF frame colour and AF-C tracking automatically include the extension menu framework; the framework no longer depends on the shutter sound, so without `shutter-sound` no sound feature is built.
 
 | Preset | What it does | Notes |
 | --- | --- | --- |
@@ -61,8 +70,9 @@ Design, log codes and camera records: [SD card loading](docs/card-loader.md) (Ch
 | `af-tracker` | AF-C tracking: subject-free tracking AF after the EXPEED 7 bodies. In photo auto-area AF-C a half-press locks an image tracker on the region the camera first focused on and steers the focus point, the search window and the green zones with it, so nearer objects elsewhere do not take the focus; scenes it cannot track (flat, defocused, too dark) are left to stock AF; photo shooting menu / Focus & display: OFF / ON (zone group always 3x3) | [Doc](docs/af-tracker.md); to be confirmed on a camera |
 | `focus-lock` | Focus limit and distance scale: turning the focus ring shows an EXPEED 7-style distance scale on the photo live view (flower ... infinity, x.x m above the marker); Focus & display -> Focus limit sets the current distance as this lens's near / far limit and AF stays inside; kept per lens (serial number) in `WL-FOCUS.CFG`; lenses that report no distance (third-party) are not supported | [Doc](docs/lens-focus-lock.md); to be confirmed on a camera |
 | `focal-length` | Shows the focal length for every CPU lens in photo live view (stock: power-zoom lenses only); always on | [Doc](docs/focal-length.md), confirmed on a camera |
-| `photo-lut` | Direct-capture 64 MiB pre-expanded 3D LUT (`.YF4`) applied before JPEG encoding with EXPEED 6 MIPU live-view preview; 16 card slots (`Z30/LUT/LUT01..16.YF4`) and custom labels | [LUT tutorial (ZH)](docs/lut-tutorial.md) |
-| `imenu-page2` | Extends the photo i-menu to 2 pages (24 cells, customizable via Custom Setting f1) | — |
+| `photo-lut` | Direct-capture 64 MiB pre-expanded 3D LUT (`.YF4`) applied before JPEG encoding with **100% / 75% / 50% / 25%** strength blend (32-byte burst copy + `PLD` prefetch + cooperative yield) and EXPEED 6 MIPU 60fps live-view preview; 16 card slots (`Z30/LUT/LUT01..16.YF4`), custom labels, and **44 built-in presets** (including 10 SpektraFilm physical film LUTs) | [LUT tutorial (ZH)](docs/lut-tutorial.md), confirmed on camera |
+| `halation` | **Highlight soft-glow / halation** (HaloLab addition): 1/16 downsampled EMA highlight glow with highlight core protection & anti-red-fringe suppression (`OFF / Low / Medium / High`), running after `photo-lut` and before `film-grain`, saved to `WL.CFG` (`WLG1`) | Source in `modules/halation/halation.c`, confirmed on camera & Unicorn |
+| `imenu-page2` | Extends the photo i-menu to 2 pages (24 cells, customizable via Custom Setting f1); the Photo LUT bottom picker displays per-slot icons `1`–`16`, shows the active strength percentage, and lets you step strength with `Up` / `Down` | Confirmed on camera |
 
 ¹ `wifi-5ghz` only changes the wireless country request; it does not write the camera's sales region or NVRAM. Cameras that could use 2.4 GHz channels 12 and 13 may no longer connect on them (inferred, not tested). It does not promise a 5 GHz access point from the camera itself or faster transfers, and the channels and power in use must suit local rules.
 
@@ -97,7 +107,7 @@ You supply the firmware yourself; the repository contains neither stock firmware
 
 Screenshots of every step and common problems are in the **[GUI packaging tutorial](docs/gui-tutorial.en.md)**.
 
-1. Download `WonderLanternZ30-windows-x64.zip`, `WonderLanternZ30-linux-x64.tar.gz` or `WonderLanternZ30-macos-arm64.zip` (Apple silicon native) from [Releases](https://github.com/WonderLantern/wonder-lantern-z30/releases/latest) and **extract the whole archive** before running it.
+1. Download `WonderLanternZ30-windows-x64.zip`, `WonderLanternZ30-linux-x64.tar.gz` or `WonderLanternZ30-macos-arm64.zip` (Apple silicon native) from [Releases](https://github.com/laoziocean-code/HaloLab-Z30/releases/latest) (or run `python patch_gui.py` from source) and **extract the whole archive** before running it.
 2. Put `Z_30_0120.bin` into the extracted folder, or choose it in the program.
 3. Open `WonderLanternZ30` (`WonderLanternZ30.exe` on Windows, `WonderLanternZ30.app` on macOS) and wait for the firmware check to pass. The interface switches between Chinese and English, dark and light.
 4. **First time: build the loader firmware.** Click "Build loader EG" and flash `EG209020.BIN` from `output/card` into the camera (Setup menu → Firmware version). Without a card file, check that the camera behaves as stock and the firmware version page works.
@@ -245,8 +255,9 @@ Topic documents are mostly in Chinese; this English README covers the same conte
 
 ## License
 
-- **Project identity:** this project belongs to the **WonderLantern** organization and is an independent project, not supported or endorsed by Nikon.
-- **Code:** original code and documents are under the [MIT License](LICENSE). The files listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) are under the [Wonder Lantern Community License](licenses/Wonder-Lantern.txt), which allows use, modification and free redistribution but forbids paid distribution.
+- **Project identity & attribution:** this repository (**HaloLab Z30**) is a community derivative fork of **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)**. It is **not** an official Wonder Lantern release, and is not supported or endorsed by Nikon.
+- **Code:** original code and documents are under the [MIT License](LICENSE). The files listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (including Photo LUT and Halation) are under the [Wonder Lantern Community License](licenses/Wonder-Lantern.txt), which allows use, modification and free redistribution, forbids paid distribution, and requires public modified versions to provide source code under the same license.
+- **SpektraFilm physical film LUTs:** the 10 SpektraFilm-derived LUTs in `builtin_luts.zip` are licensed under [CC BY-SA 4.0 (SPEKTRAFILM_LICENSE.txt)](licenses/SPEKTRAFILM_LICENSE.txt), derived from Andrea Volpato's [spektrafilm](https://github.com/andreavolpato/spektrafilm).
 - **Added glyphs:** the glyphs converted from Noto fonts are under the [SIL OFL 1.1](licenses/OFL-Noto-CJK.txt).
 - **Per-file terms:** each file's SPDX tag and the list above decide.
-- **Nikon:** nothing here grants rights to Nikon firmware, Nikon resources or trademarks.
+- **Nikon:** nothing here grants rights to Nikon firmware, Nikon resources or trademarks; no stock or compiled firmware binaries are distributed in this repository or its releases.
