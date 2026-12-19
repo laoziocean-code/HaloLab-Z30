@@ -1,0 +1,198 @@
+"""Unit and Unicorn byte-parity tests for Pose Guide live-view overlay."""
+import hashlib
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from z30_extensions.build import build, resolve_presets
+from z30_extensions.host import pose_guide as host
+from z30_extensions.features.liveview import pose_guide_payload as payload
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / 'tools') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'tools'))
+
+try:
+    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_PROT_ALL
+    from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_R0, UC_ARM_REG_SP
+except ImportError:
+    Uc = None
+
+SOURCE = ROOT / 'Z_30_0120.bin'
+
+
+class HostPoseGuideTests(unittest.TestCase):
+    def test_template_table_compact_and_valid(self):
+        blob = host.pack_templates()
+        info = host.verify_template_table(blob)
+        self.assertEqual(info['poses'], 6)
+        self.assertLess(info['bytes'], 3072)
+        self.assertTrue(all(c >= 12 for c in info['segment_counts']))
+
+    def test_payload_hash_matches(self):
+        self.assertEqual(len(payload.CODE), payload.SIZE)
+        self.assertEqual(hashlib.sha256(payload.CODE).hexdigest(), payload.SHA256)
+
+    def test_draw_and_erase_preserve_stock_pixels(self):
+        buf = bytearray(host.CANVAS_W * host.CANVAS_H * 4)
+        sentinel = 0xFF112233
+        # Place a sentinel pixel in center and verify erase never wipes it unless overwritten by pose
+        s_off = (10 * host.CANVAS_W + 10) * 4
+        struct.pack_into('<I', buf, s_off, sentinel)
+        rect = host.draw_pose(buf, host.POSE_HALF, host.ORIENT_HORIZONTAL, aspect_idx=0)
+        self.assertEqual(rect, (0, 0, 720, 480))
+        self.assertEqual(struct.unpack_from('<I', buf, s_off)[0], sentinel)
+        # Expect both white and shadow pixels drawn
+        words = struct.unpack(f'<{host.CANVAS_W * host.CANVAS_H}I', buf)
+        self.assertIn(host.COLOR_WHITE, words)
+        self.assertIn(host.COLOR_SHADOW, words)
+        # Erase restores everything to zero except sentinel
+        host.draw_pose(buf, host.POSE_HALF, host.ORIENT_HORIZONTAL, aspect_idx=0, erase=True)
+        words2 = struct.unpack(f'<{host.CANVAS_W * host.CANVAS_H}I', buf)
+        self.assertNotIn(host.COLOR_WHITE, words2)
+        self.assertNotIn(host.COLOR_SHADOW, words2)
+        self.assertEqual(struct.unpack_from('<I', buf, s_off)[0], sentinel)
+
+    def test_aspect_ratios_produce_fitted_rects(self):
+        r_32 = host.active_viewport_rect(0)
+        r_43 = host.active_viewport_rect(1)
+        r_239 = host.active_viewport_rect(5)
+        r_xpan = host.active_viewport_rect(6)
+        self.assertEqual(r_32, (0, 0, 720, 480))
+        self.assertGreater(r_43[0], 0)   # pillarboxed sides
+        self.assertEqual(r_43[1], 0)
+        self.assertEqual(r_239[0], 0)
+        self.assertGreater(r_239[1], 0)  # letterboxed top/bottom
+        self.assertGreater(r_xpan[1], r_239[1])
+
+    def test_presets_include_pose_guide(self):
+        self.assertIn('pose-guide', resolve_presets('halolab')[1])
+        self.assertIn('pose-guide', resolve_presets('halolab-full')[1])
+        self.assertNotIn('pose-guide', resolve_presets('full')[1])
+
+
+@unittest.skipUnless(Uc, 'requires Unicorn')
+class NativePoseGuideParityTests(unittest.TestCase):
+    @staticmethod
+    def _build_host_test_bin(tmp_dir: Path) -> bytes:
+        from build_pose_guide import find_tool
+        gcc = find_tool('arm-none-eabi-gcc')
+        objcopy = find_tool('arm-none-eabi-objcopy')
+        elf = tmp_dir / 'pg_test.elf'
+        bin_p = tmp_dir / 'pg_test.bin'
+        ld = tmp_dir / 'pg_test.ld'
+        ld.write_text((ROOT / 'modules' / 'pose_guide' / 'module.ld').read_text(encoding='utf-8'), encoding='utf-8')
+        subprocess.run([
+            gcc, '-mthumb', '-mcpu=cortex-a7', '-mfloat-abi=soft', '-O2', '-std=c11',
+            '-DHOST_TEST', '-Wall', '-Wextra', '-Werror',
+            '-ffreestanding', '-fno-builtin', '-fPIE', '-fno-common', '-fno-jump-tables',
+            '-ffunction-sections', '-nostdlib', '-nostartfiles', '-static',
+            '-Wl,--no-dynamic-linker', f'-Wl,-T,{ld}', '-o', str(elf),
+            str(ROOT / 'modules' / 'pose_guide' / 'pose_guide.c'), '-lgcc',
+        ], check=True)
+        subprocess.run([objcopy, '-O', 'binary', '-j', '.text', str(elf), str(bin_p)], check=True)
+        return bin_p.read_bytes()
+
+    def test_c_kernel_byte_parity_and_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code = self._build_host_test_bin(Path(tmp))
+        tpl = host.pack_templates()
+        code_addr = 0x10000000
+        data_addr = 0x20000000
+        tpl_addr = data_addr
+        st_addr = (tpl_addr + len(tpl) + 63) & ~63
+        call_addr = st_addr + 64
+        surf1_addr = (call_addr + 64 + 0xFFF) & ~0xFFF
+        surf_sz = host.CANVAS_W * host.CANVAS_H * 4
+        surf2_addr = (surf1_addr + surf_sz + 0xFFF) & ~0xFFF
+        stack_top = 0x22008000
+        stop_addr = 0x1000FFF0
+
+        uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        uc.mem_map(code_addr, 0x20000, UC_PROT_ALL)
+        uc.mem_map(data_addr, (surf2_addr + surf_sz + 0x10000 - data_addr + 0xFFF) & ~0xFFF, UC_PROT_ALL)
+        uc.mem_map(0x22000000, 0x10000, UC_PROT_ALL)
+        uc.mem_write(code_addr, code)
+        uc.mem_write(tpl_addr, tpl)
+
+        def call_pg(pose_id, orient, asp, active, surf_addr):
+            uc.mem_write(st_addr + 0, struct.pack('<I', pose_id))
+            uc.mem_write(st_addr + 8, struct.pack('<I', orient))
+            uc.mem_write(call_addr, struct.pack('<7I', st_addr, tpl_addr, surf_addr, asp, active, host.CANVAS_W, host.CANVAS_H))
+            uc.reg_write(UC_ARM_REG_R0, call_addr)
+            uc.reg_write(UC_ARM_REG_SP, stack_top)
+            uc.reg_write(UC_ARM_REG_LR, stop_addr | 1)
+            uc.emu_start(code_addr | 1, stop_addr)
+            return uc.reg_read(UC_ARM_REG_R0)
+
+        cases = (
+            (1, 0, 0),  # Half Body, Horizontal, 3:2
+            (2, 0, 1),  # Full Body, Horizontal, 4:3
+            (3, 1, 0),  # Side Profile, Vertical, 3:2
+            (4, 0, 5),  # Seated, Horizontal, 2.39:1
+            (5, 0, 6),  # Couple, Horizontal, 65:24
+            (6, 1, 2),  # Overhead, Vertical, 5:4
+        )
+        empty = bytes(surf_sz)
+        for pose_id, orient, asp in cases:
+            uc.mem_write(surf1_addr, empty)
+            uc.mem_write(st_addr, bytes(48))
+            ret = call_pg(pose_id, orient, asp, 1, surf1_addr)
+            self.assertEqual(ret, 1)
+            c_rgba = bytes(uc.mem_read(surf1_addr, surf_sz))
+            h_rgba = bytearray(surf_sz)
+            host.draw_pose(h_rgba, pose_id, orient, asp)
+            self.assertEqual(c_rgba, bytes(h_rgba), f'Mismatch on case {(pose_id, orient, asp)}')
+
+        # Switching pose erases old pixels cleanly; deactivating erases remaining pixels
+        sentinel_off = (20 * host.CANVAS_W + 20) * 4
+        uc.mem_write(surf1_addr + sentinel_off, struct.pack('<I', 0xFFAA5500))
+        self.assertEqual(call_pg(1, 0, 0, 1, surf1_addr), 1)
+        expected_1 = bytearray(surf_sz)
+        host.draw_pose(expected_1, 1, 0, 0)
+        struct.pack_into('<I', expected_1, sentinel_off, 0xFFAA5500)
+        self.assertEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), bytes(expected_1))
+
+        # Retire (active=0): clears pose pixels while leaving sentinel intact
+        self.assertEqual(call_pg(1, 0, 0, 0, surf1_addr), 0)
+        cleared = bytes(uc.mem_read(surf1_addr, surf_sz))
+        self.assertEqual(struct.unpack_from('<I', cleared, sentinel_off)[0], 0xFFAA5500)
+        self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_WHITE)), 0)
+        self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_SHADOW)), 0)
+
+        # Changing surface pointer draws on surf2 without touching surf1
+        self.assertEqual(call_pg(2, 0, 0, 1, surf1_addr), 1)
+        uc.mem_write(surf2_addr, empty)
+        self.assertEqual(call_pg(2, 0, 0, 1, surf2_addr), 1)
+        self.assertEqual(struct.unpack_from('<I', uc.mem_read(surf1_addr + sentinel_off, 4))[0], 0xFFAA5500)
+
+
+@unittest.skipUnless(SOURCE.is_file(), 'requires stock Z_30_0120.bin')
+class PoseGuideBuildTests(unittest.TestCase):
+    def test_halolab_full_builds_with_pose_guide_and_imenu(self):
+        from z30_extensions.container import extract_eg
+        stock = extract_eg(SOURCE.read_bytes())
+        _image, report = build(stock, 'halolab-full')
+        self.assertIn('pose_guide', report['features'])
+        self.assertIn('pose_guide_control', report['features'])
+        pg = report['features']['pose_guide']
+        self.assertEqual(pg['payload_bytes'], payload.SIZE)
+        self.assertEqual(pg['payload_sha256'], payload.SHA256)
+        self.assertLess(pg['template_bytes'], 3072)
+        imenu = report['features']['imenu_page2']
+        keys = [item['key'] for item in imenu['items']]
+        self.assertIn('pose', keys)
+        self.assertIn('pose', imenu['borrows'])
+
+    def test_conflict_with_aspect_mask_is_rejected(self):
+        from z30_extensions.container import extract_eg
+        stock = extract_eg(SOURCE.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'aspect_mask'):
+            build(stock, 'halolab-full', aspect_mask=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

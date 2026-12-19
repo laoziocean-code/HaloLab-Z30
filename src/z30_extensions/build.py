@@ -6,19 +6,19 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 
 
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
-           'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'soft-focus', 'skin-soften', 'portrait-ui',
+           'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
            'battery-percent', 'net-priority', 'af-priority')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding', 'halolab', 'halolab-full')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'portrait-ui',
+                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
                  'battery-percent', 'net-priority', 'af-priority')
 # Opt-in builds, not part of full.
-EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile')
+EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile', 'pose-guide')
 # HaloLab film-camera bundle preset (expands to opt-in features on top of upstream base).
 HALOLAB_FEATURES = ('shutter-sound', 'imenu-page2', 'skin-soften', 'soft-focus', 'photo-lut',
-                    'film-grain', 'halation', 'date-stamp', 'camera-profile')
+                    'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide')
 # Replaced in full by custom-disp (still available as standalone opt-in presets).
 SUPERSEDED_FEATURES = ('liveview-dual', 'level-type-a')
 NEF_FIXED_FEATURES = ('nef-uncompressed', 'nef-compressed')
@@ -31,7 +31,7 @@ HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
-MENU_FEATURES = ('custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
+MENU_FEATURES = ('custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority')
 
 
@@ -204,6 +204,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             zebra='photo-zebra' in features, fnkey=('photo-zebra' in features or 'photo-lut' in features), imenu='imenu-page2' in features, stamp='date-stamp' in features, portrait='portrait-ui' in features,
             grain='film-grain' in features, plut='photo-lut' in features,
             soft='soft-focus' in features, skin='skin-soften' in features, halation='halation' in features, cam='camera-profile' in features,
+            pose='pose-guide' in features,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
@@ -220,6 +221,9 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         add(plan)
     if 'red-night' in features:
         from .features.liveview.red_night import add
+        add(plan)
+    if 'pose-guide' in features:
+        from .features.liveview.pose_guide import add
         add(plan)
     if 'level-type-a' in features or ('custom-disp' in features and 'focus-lock' in features):
         if 'focus-lock' not in features:

@@ -99,6 +99,8 @@ EXTENSIONS = (
          slot=BLOCKS['np3_root'][0], placeholder=0x0F),
     dict(key='cam', code=0x57, label='Film Camera', translations=('虚拟胶片相机', '虛擬膠片相機'),
          slot=BLOCKS['cam_root'][0], placeholder=0x16),
+    dict(key='pose', code=0x58, label='Pose guide', translations=('人像姿势框', '人像姿勢框'),
+         slot=BLOCKS['netpr_root'][0], placeholder=0x1B),
 )
 FIRST_EXTENSION = 0x50
 NO_ROW = 0x2548                         # lookup "no list row" (movie half)
@@ -180,6 +182,8 @@ BORROWS = dict(
              images=tuple(str(k) for k in range(17))),
     cam=dict(carrier=0x16, kind=0x06, setting=0x0505, index=0x02, vkey=0xFE08,
              images=tuple(str(k) for k in range(18))),
+    pose=dict(carrier=0x00, kind=0x17, setting=0x0528, index=0x0C, vkey=0xFE09,
+              images=tuple(str(k) for k in range(7))),
 )
 # Native State-2 horizontal dial-strip dispatcher (single hook at 0x103DFD66, right after bl 0x1042b65e).
 STRIP_DISPATCH = (0x103DFD66, bytes.fromhex('044641f68c0085f00afe'))  # mov r4,r0; movw r0,#0x188c; bl GET
@@ -212,7 +216,7 @@ STRIP_LCD_ACTIVE = 0x103DEDDA                 # () -> non-zero when LCD strip sh
 STRIP_CONT_REPAINT = 0x10454218               # (cont, 0x10453AFD) repaint strip container
 STRIP_REPAINT_CB = 0x10453AFD
 STRIP_CONSUME = 0x103DFF9E                    # (action: 0 = show, 0x45..0x48 = dial step)
-STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cam')
+STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cam', 'pose')
 CAM_PROFILES = 18                             # 5 Custom + 13 curated presets
 STEPPED = ()                                  # all 6 items use native State-2 dial strips (single or double row)
 GRAIN_STYLES = 3                              # host/film_grain.py STYLES: OFF, FUJI400, HP5
@@ -314,7 +318,7 @@ RECORD = 20                             # magic, 12 codes, ~(xor of the four wor
 PAGE, CODES, TITLE_KIND, STAMP_LAST, LENT, OVERRIDES, BADGE = 0, 4, 16, 20, 24, 28, 40
 LENT_CARRIER, STRIP_EXT, EXT_DESCS = 44, 52, 56
 BADGE_BOX = 56 + len(EXTENSIONS) * 48          # 440: 4 x s16 physical box of last drawn badge
-STRIP_DIRTY = BADGE_BOX + 8                   # 448: dirty bits (0=plut, 1=grain, 2=soft, 3=skin, 4=stamp, 5=np3, 6=cam) flushed on State-2 exit
+STRIP_DIRTY = BADGE_BOX + 8                   # dirty bits (0=plut, 1=grain, 2=soft, 3=skin, 4=stamp, 5=np3, 6=cam, 7=pose) flushed on State-2 exit
 STRIP_TW = STRIP_DIRTY + 4                    # widest strip title width since strip opened (space-padding)
 STRIP_CNT = STRIP_TW + 4                      # active bottom-row count in LUT/NP3/CAM strip (1..17)
 STRIP_VALS = STRIP_CNT + 4                    # u8[17] slot numbers in strip (padded to 20 bytes)
@@ -337,9 +341,9 @@ SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
              imenu_plut_title=96, imenu_plut_text=416,
              imenu_np3_title=96, imenu_np3_text=416,
              imenu_cam_title=96, imenu_cam_text=416,
-             imenu_strip_dispatch=2432, imenu_strip_move=320, imenu_strip_exit=384,
+             imenu_strip_dispatch=2816, imenu_strip_move=320, imenu_strip_exit=512,
              imenu_strip_dial_step=448,
-             imenu_strip_cb0=1408, imenu_strip_cb1=640, imenu_strip_cb3=256, imenu_strip_cb4=192)
+             imenu_strip_cb0=1664, imenu_strip_cb1=640, imenu_strip_cb3=256, imenu_strip_cb4=192)
 # The page badge (card builds with the overlay hook): "1/2" / "2/2" right of the i-menu title
 # (title clear 88..632 x 228..272), drawn after the stock images while the photo grid shows.
 BADGE_X, BADGE_Y, BADGE_W, BADGE_H = 644, 234, 64, 32
@@ -529,7 +533,8 @@ def add(plan):
     providers = dict(stamp=plan.features.get('date_stamp_control'), aspect=plan.features.get('aspect_profiles'),
                      grain=plan.features.get('film_grain_control'), plut=plan.features.get('photo_lut_control'),
                      soft=plan.features.get('soft_focus_control'), skin=plan.features.get('skin_soften_control'),
-                     np3=plan.features.get('cloud_np3_control'), cam=plan.features.get('camera_profile_control'))
+                     np3=plan.features.get('cloud_np3_control'), cam=plan.features.get('camera_profile_control'),
+                     pose=plan.features.get('pose_guide_control'))
     scatter = im.read(SCATTER_RAM, SCATTER_BYTES)
     carriers = []
     for c_code, c_idx, c_kind, c_set in CARRIER_POOL:
@@ -1346,6 +1351,12 @@ def add(plan):
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#64;str r0,[r7,#{STRIP_DIRTY}];"
                       f"{cam_prev_cb0}"
                       f"mov r0,r4;{fn('imenu_cam_title')}b c0_out;c0_nc:")
+    if 'pose' in by_key:
+        cb0_cases += (f"cmp r6,#{by_key['pose']['code']};bne c0_npg;"
+                      f"cmp r4,#{by_key['pose']['count'] - 1};bhi c0_out;"
+                      f"{n(fns['pose']['pose_get'])}cmp r0,#0;beq c0_out;ldr r1,[r0];cmp r1,r4;beq c0_out;"
+                      f"str r4,[r0];dmb ish;"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#128;str r0,[r7,#{STRIP_DIRTY}];b c0_out;c0_npg:")
     codes['imenu_strip_cb0'] = f'''push {{r4-r7,lr}};mov r4,r0;
         {fn('imenu_state')}cmp r0,#0;beq c0_out;mov r7,r0;ldr r6,[r7,#{STRIP_EXT}];
         {cb0_cases}
@@ -1543,6 +1554,16 @@ def add(plan):
             {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
             movs r0,#{CAM_PROFILES};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
             movw r7,#{b['slot']};b sd_finish;sd_nc:'''
+    if 'pose' in by_key:
+        b = by_key['pose']
+        sd_branches += f'''cmp r6,#{b['code']};bne sd_npg;
+            movs r0,#0;{n(fns['pose']['pose_get'])}cmp r0,#0;it ne;ldrne r0,[r0];
+            cmp r0,#{b['count'] - 1};it hi;movhi r0,#0;
+            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r0,r2,[r1,#4];str r3,[r1,#12];
+            movs r0,#4;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
+            movs r0,#{b['count']};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movw r7,#{b['slot']};b sd_finish;sd_npg:'''
     plut_finish_title = (
         (f"cmp r6,#{by_key['plut']['code']};bne sd_t_np3;ldr r0,[sp,#4];{fn('imenu_plut_title')}b sd_t_done;sd_t_np3:"
          if 'plut' in by_key else '')
@@ -1632,6 +1653,8 @@ def add(plan):
         flush_cases += f"tst r5,#32;beq se_nn;{n(fns['np3']['np3_save'])}se_nn:"
     if 'cam' in by_key:
         flush_cases += f"tst r5,#64;beq se_nc;ldr r0,[r4,#{STRIP_CAM_SEL}];movs r1,#0;{n(fns['cam']['cam_apply'])}se_nc:"
+    if 'pose' in by_key:
+        flush_cases += f"tst r5,#128;beq se_npg;{n(fns['pose']['pose_save'])}se_npg:"
     codes['imenu_strip_exit'] = f'''push {{r0-r5,lr}};
         {fn('imenu_state')}cmp r0,#0;beq se_done;mov r4,r0;
         movs r1,#0;str r1,[r4,#{STRIP_EXT}];str r1,[r4,#{STRIP_TW}];

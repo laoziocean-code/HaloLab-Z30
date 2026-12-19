@@ -26,7 +26,7 @@ from .slots import BLOCKS, check_refresh, shared
 CATEGORIES = (('camera', None, ('cam',)),
               ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'halation', 'grain', 'stamp')),
-              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait')),
+              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait', 'pose')),
               ('video', 'Video', ('bitrate', 'gyro')),
               ('sound', None, ('sound',)),
               ('net', None, ('netpr',)),     # v96: network priority, always a root row
@@ -143,10 +143,12 @@ def seed_record(plan, menu_object, callback, name):
         plan.edit(record, struct.pack('<I', callback | 1), name)
 
 
-def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, halation=False, cam=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, lut_sd=False, lut_cube_text=None, lut_size=17,
+def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, halation=False, cam=False, pose=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, lut_sd=False, lut_cube_text=None, lut_size=17,
         build_tag='dev', resident_id=None, feature_count=None):
     if cdisp and level:
         raise ValueError('Custom DISP replaces the standalone Level type page: choose one')
+    if pose and netpr:
+        raise ValueError('pose-guide and net-priority share text slots 278..279: choose one')
     if lut_sd and (wireless or bitrate or precapture_probe):
         raise ValueError('SD LUT research menu requires the independent experimental page slot')
     if precapture_probe and (wireless or bitrate):
@@ -162,7 +164,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         raise ValueError('The card Mods page and the research SD module host share one text slot block')
     bitrate = bitrate or wireless or precapture_probe or lut_sd or cmos_dump
     # A menu tab is always grouped, so its root has the status page even without feature pages.
-    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or halation or cam or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or isodbl)
+    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or halation or cam or pose or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or isodbl)
     if not (sound or grouped):
         raise ValueError('The extension menu needs the shutter sound or at least one feature page')
     if sound:
@@ -222,6 +224,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     if rednight:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
+    if pose:
+        sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
+                     route=sizes['route'] + 64, action=sizes['action'] + 128,
+                     render=sizes['render'] + 64)
     if fnkey:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
@@ -236,13 +242,13 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         sizes.update(ensure=sizes['ensure'] + 256, getter=sizes['getter'] + 128,
                      route=sizes['route'] + 128, action=sizes['action'] + 256,
                      render=sizes['render'] + 64)
-    has_picker = bool(soft or halation or grain or stamp or gyro or cdisp)
+    has_picker = bool(soft or halation or grain or stamp or gyro or cdisp or pose)
     if has_picker:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     # Research builds keep their single-purpose page inside the custom menu only.
-    present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin, halation=halation, cam=cam,
+    present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin, halation=halation, cam=cam, pose=pose,
                portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, isodbl=isodbl, sound=sound and grouped).items() if on}
     root_keys, categories = root_layout(present) if grouped else ([], [])
     card = bool(getattr(plan, 'card', False))
@@ -489,6 +495,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Astro Red Night Mode: pure red LCD Output Y2R matrix (OFF / Red light / Dim red / Ultra-dim).
         from ..liveview import red_night_ui as rnu
         register('rednight', rnu, rnu.ROWS, restore=('rednight_restore',))
+    if pose:
+        # Pose Guide live-view overlay: dashed human-pose outlines (OFF / 6 poses + orientation).
+        from ..liveview import pose_guide_ui as pgu
+        register('pose', pgu, pgu.ROWS, restore=('pose_restore',))['draw'] = 'pose_page_labels'
     if isodbl:
         # ISO double press -> Auto ISO (v100): Enable / Disable, a row of the photo category.
         from ..photo import iso_double_click_ui as idu
@@ -503,7 +513,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Experimental: the i menu's second page (photo/imenu_page2.py).
         from ..photo import imenu_page2 as ip
         states.append(ip.prepare_state(plan, f, allocation_size,
-                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cam=cam)))
+                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cam=cam, pose=pose)))
         allocation_size = states[-1]['allocation_size']
     by_key = {page['key']: page for page in pages}
     # Scan stock row IDs now: direct rows need theirs before the row hook assembles.
