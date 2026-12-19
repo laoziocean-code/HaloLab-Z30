@@ -321,18 +321,22 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
     u32 fmt = desc[0];
     if (fmt != 1u && fmt != 2u)
         return 0u;
-    u32 width = rd_u16(desc + 2);
-    u32 height = rd_u16(desc + 4);
-    u32 yb_addr = rd_u32(desc + 8);
-    u32 cb_addr = rd_u32(desc + 12);
-    u32 pitch_y = rd_u16(desc + 16);
-    u32 pitch_c = rd_u16(desc + 18);
-    if (width < 64u || height < 64u || !yb_addr || !cb_addr || pitch_y < width || pitch_c < width)
+    /* Z30 stock JPEG encode descriptor layout (matches date_stamp.py & halation.c). */
+    u32 pitch_y = rd_u16(desc + 2);
+    u32 pitch_c = rd_u16(desc + 4);
+    u32 width = rd_u16(desc + 10);
+    u32 height = rd_u16(desc + 12);
+    u32 yb_addr = rd_u32(desc + 20);
+    u32 cb_addr = rd_u32(desc + 24);
+    u32 c_span = (width + 1u) & ~1u;
+    if (width < 64u || height < 64u || !yb_addr || !cb_addr || pitch_y < width || pitch_c < c_span)
         return 0u;
 
-    u32 y_end = yb_addr + pitch_y * height;
+    u32 y_end = yb_addr + (height - 1u) * pitch_y + width;
     u32 c_rows = (fmt == 2u) ? ((height + 1u) >> 1) : height;
-    u32 c_end = cb_addr + pitch_c * c_rows;
+    u32 c_end = cb_addr + (c_rows - 1u) * pitch_c + c_span;
+    if (y_end <= yb_addr || c_end <= cb_addr || (cb_addr < y_end && yb_addr < c_end))
+        return 0u;
     u32 pk_y = check_pages(yb_addr, y_end);
     u32 pk_c = check_pages(cb_addr, c_end);
     if (!pk_y || !pk_c)

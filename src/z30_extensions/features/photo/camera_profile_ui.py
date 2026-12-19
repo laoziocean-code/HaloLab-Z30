@@ -27,7 +27,7 @@ from ...assembly import assemble, constant as c, invoke as n
 from ...host import camera_profiles as host
 from ...host import film_finish as ff_host
 from ..menu.config_store import CACHE_CLEAN_INVALIDATE, CLOSE, FD_CLOSE, MEMSET, OPEN, READ, SET_PATH
-from ..menu.layout import EMPTY_SLOT, MAX_ROWS, RESULT, SOUND_GROUP_INDEX, SUCCESS
+from ..menu.layout import EMPTY_SLOT, ENABLED as SND_EN, MAX_ROWS, RESULT, SOUND_GROUP_INDEX, SUCCESS
 from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
@@ -126,7 +126,7 @@ SIZES = dict(
     cam_save_w3=256,
     cam_toggle_wm=256,
     cam_set_wm_pos=256,
-    cam_apply=64,
+    cam_apply=128,
     cam_capture=64,
     cam_check_mod=64,
     cam_parse_names=64,
@@ -325,8 +325,13 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     '''
 
     codes['cam_apply'] = (
-        f'push {{r4,lr}};{c("r2", ops_cell)}ldr r2,[r2,#0];cmp r2,#0;beq fail;'
-        'blx r2;pop {r4,pc};fail:movs r0,#3;pop {r4,pc};'
+        f'push {{r4-r5,lr}};{c("r2", ops_cell)}ldr r2,[r2,#0];cmp r2,#0;beq fail;'
+        f'blx r2;mov r4,r0;cmp r4,#1;bne ca_ret;'
+        f'{call("get")}cmp r0,#0;beq ca_ret;'
+        f'ldr r1,[r0,#{SND_EN}];cmp r1,#1;bne ca_ret;'
+        f'{c("r0", 0x57B)}{n(0x10465984)}cmp r0,#1;beq ca_ret;'
+        f'{c("r0", 0x57B)}movs r1,#1;{n(0x10465990)}'
+        'ca_ret:mov r0,r4;pop {r4-r5,pc};fail:movs r0,#3;pop {r4-r5,pc};'
     )
     codes['cam_capture'] = (
         f'push {{r4,lr}};{c("r2", ops_cell)}ldr r2,[r2,#4];cmp r2,#0;beq fail;'

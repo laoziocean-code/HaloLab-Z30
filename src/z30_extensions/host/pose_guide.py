@@ -3,9 +3,11 @@
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Host reference model and compact vector template pack for Pose Guide live-view overlay.
 
-Draws crisp dashed human-pose outlines directly onto the 720x480 RGBA live-view
-image surface (y-down in memory, matching aspect/mask.py's IMAGE_SLOT = 0xC18200C0).
-Never modifies JPEG or NEF output files.
+Draws smooth, crisp 2px dashed human-pose outlines sourced from CC0 Openclipart
+vectors (host/pose_guide_data.py) directly onto the 720x480 RGBA live-view image
+surface (y-down in memory, matching aspect/mask.py's IMAGE_SLOT = 0xC18200C0).
+Supports Auto gravity-sensor orientation (POSE_BYTE = 0xC1D413A8) with CCW/CW
+rotation and aspect-profile letterboxing. Never modifies JPEG or NEF output files.
 
 Wire format (little-endian, read directly by modules/pose_guide/pose_guide.c):
   Header:
@@ -16,15 +18,12 @@ Wire format (little-endian, read directly by modules/pose_guide/pose_guide.c):
     u16 seg_count (number of line segments, each 4 x u16: x0, y0, x1, y1 in 0..1000)
     u16 pad (0)
     u16 coords[seg_count * 4]
-Coordinates are normalized to a 1000x1000 square design canvas (y=0 top, y=1000 bottom).
-When projected onto the 720x480 viewport (or the cropped aspect-profile sub-rect),
-the pose preserves its aspect ratio (uniform fit inside the active box) and rotates
-90 degrees CCW for Vertical orientation.
 """
 from __future__ import annotations
 
-import math
 import struct
+
+from .pose_guide_data import POSE_TEMPLATES, Seg
 
 CANVAS_W = 720
 CANVAS_H = 480
@@ -38,7 +37,8 @@ POSE_FULL = 2
 POSE_SIDE = 3
 POSE_SEATED = 4
 POSE_COUPLE = 5
-POSE_OVERHEAD = 6
+POSE_FASHION = 6
+POSE_OVERHEAD = POSE_FASHION  # backward-compatible alias
 
 POSE_NAMES = (
     'OFF',
@@ -47,34 +47,40 @@ POSE_NAMES = (
     'Side Profile',
     'Seated',
     'Couple',
-    'Overhead',
+    'Fashion',
 )
 POSE_LABELS_ZH = (
     ('关闭', '關閉'),
     ('半身人像', '半身人像'),
     ('全身显高', '全身顯高'),
-    ('侧颜回眸', '側顏回眸'),
+    ('侧颜剪影', '側顏剪影'),
     ('坐姿构图', '坐姿構圖'),
     ('情侣双人', '情侶雙人'),
-    ('俯拍打卡', '俯拍打卡'),
+    ('时尚街拍', '時尚街拍'),
 )
 POSE_COUNT = len(POSE_NAMES)  # 7 (0=OFF, 1..6 active poses)
 
-ORIENT_HORIZONTAL = 0
-ORIENT_VERTICAL = 1
-ORIENT_NAMES = ('Horizontal', 'Vertical')
+ORIENT_AUTO = 0
+ORIENT_HORIZONTAL = 1
+ORIENT_VERTICAL = 2
+ORIENT_NAMES = ('Auto', 'Horizontal', 'Vertical')
 ORIENT_LABELS_ZH = (
+    ('自动感应', '自動感應'),
     ('横屏', '橫屏'),
     ('竖屏', '豎屏'),
 )
 
-# RGBA8888 (0xAABBGGRR) matching Z30 live-view image surface.
-COLOR_WHITE = 0xCCFFFFFF   # ~80% alpha crisp white dash
-COLOR_SHADOW = 0x80000000  # ~50% alpha dark backing shifted +1px down for bright walls
+RENDER_HORIZ = 0
+RENDER_CCW = 1
+RENDER_CW = 2
 
-# Dash pattern along segment step count (in pixels).
-DASH_ON = 7
-DASH_PERIOD = 12
+# RGBA8888 (0xAABBGGRR) matching Z30 live-view image surface.
+COLOR_WHITE = 0xD8FFFFFF   # ~85% alpha crisp soft-white 2px dash
+COLOR_SHADOW = 0x66000000  # ~40% alpha subtle dark backing for bright walls
+
+# Dash pattern along connected polyline step count (in pixels).
+DASH_ON = 12
+DASH_PERIOD = 20
 
 # Aspect profile ratios matching aspect/geometry.py (0=3:2, 1=4:3, 2=5:4, 3=2:1, 4=2.35:1, 5=2.39:1, 6=65:24)
 ASPECT_RATIOS = (
@@ -87,184 +93,21 @@ ASPECT_RATIOS = (
     (65, 24),
 )
 
-Seg = tuple[int, int, int, int]
-
-
-def _clamp_c(v: float) -> int:
-    return max(0, min(COORD_MAX, int(round(v))))
-
-
-def _poly(pts: list[tuple[float, float]], closed: bool = False) -> list[Seg]:
-    segs: list[Seg] = []
-    n = len(pts)
-    limit = n if closed else n - 1
-    for i in range(limit):
-        x0, y0 = pts[i]
-        x1, y1 = pts[(i + 1) % n]
-        segs.append((_clamp_c(x0), _clamp_c(y0), _clamp_c(x1), _clamp_c(y1)))
-    return segs
-
-
-def _ellipse(cx: float, cy: float, rx: float, ry: float, steps: int = 16,
-             a0: float = 0.0, a1: float = 2.0 * math.pi, closed: bool = True) -> list[Seg]:
-    pts = [
-        (cx + rx * math.cos(a0 + (a1 - a0) * i / steps),
-         cy + ry * math.sin(a0 + (a1 - a0) * i / steps))
-        for i in range(steps if closed else steps + 1)
-    ]
-    return _poly(pts, closed=closed)
-
-
-def _pose_half_body() -> list[Seg]:
-    """Classic head-and-shoulders / waist-up editorial portrait frame."""
-    segs: list[Seg] = []
-    # Head centered slightly above rule-of-thirds upper line
-    segs += _ellipse(500, 270, 96, 122, steps=16)
-    # Soft hairline / jaw hint
-    segs += _poly([(430, 215), (470, 175), (535, 178), (575, 222)])
-    # Neck
-    segs += _poly([(466, 386), (464, 444)])
-    segs += _poly([(534, 386), (536, 444)])
-    # Relaxed asymmetric shoulders + upper arms down to frame bottom
-    segs += _poly([(464, 444), (350, 480), (296, 540), (255, 720), (236, 940)])
-    segs += _poly([(536, 444), (648, 492), (702, 558), (748, 740), (772, 940)])
-    # Subtle torso taper inside arms
-    segs += _poly([(352, 650), (364, 940)])
-    segs += _poly([(644, 660), (630, 940)])
-    # Rule-of-thirds subtle eye-line ticks
-    segs += _poly([(160, 285), (225, 285)])
-    segs += _poly([(775, 285), (840, 285)])
-    return segs
-
-
-def _pose_full_body() -> list[Seg]:
-    """Head-to-toe contrapposto stance encouraging generous headroom & long legs."""
-    segs: list[Seg] = []
-    # Head (compact for full-length)
-    segs += _ellipse(500, 155, 58, 74, steps=14)
-    # Neck & shoulders
-    segs += _poly([(482, 226), (480, 265)])
-    segs += _poly([(518, 226), (520, 265)])
-    segs += _poly([(480, 265), (402, 290), (368, 360), (350, 490), (370, 560)])
-    segs += _poly([(520, 265), (598, 282), (636, 355), (656, 485), (636, 570)])
-    # Torso / waist
-    segs += _poly([(414, 345), (432, 485), (408, 575)])
-    segs += _poly([(582, 340), (566, 478), (592, 570)])
-    # Waist line guide
-    segs += _poly([(432, 485), (566, 478)])
-    # Contrapposto legs down to ground baseline
-    segs += _poly([(408, 575), (420, 745), (412, 925)])
-    segs += _poly([(498, 600), (486, 745), (470, 925)])
-    segs += _poly([(592, 570), (582, 735), (618, 925)])
-    segs += _poly([(516, 600), (532, 735), (564, 925)])
-    # Ground anchor bar
-    segs += _poly([(315, 938), (695, 938)])
-    return segs
-
-
-def _pose_side_profile() -> list[Seg]:
-    """Over-the-shoulder / side-profile looking toward leading negative space."""
-    segs: list[Seg] = []
-    # Head facing right with slight tilt
-    segs += _ellipse(415, 295, 86, 114, steps=14)
-    # Profile nose/chin hint
-    segs += _poly([(496, 280), (518, 312), (492, 332), (498, 360), (466, 396)])
-    # Looking direction guide ticks on the right
-    segs += _poly([(565, 295), (645, 295)])
-    segs += _poly([(615, 270), (645, 295), (615, 320)])
-    # Neck and turned shoulder
-    segs += _poly([(372, 395), (366, 460)])
-    segs += _poly([(448, 398), (458, 458)])
-    segs += _poly([(366, 460), (265, 515), (225, 650), (218, 925)])
-    segs += _poly([(458, 458), (578, 515), (616, 645), (590, 925)])
-    # Back curve & tucked arm
-    segs += _poly([(295, 610), (355, 760), (455, 800)])
-    segs += _poly([(515, 585), (528, 760), (508, 925)])
-    return segs
-
-
-def _pose_seated() -> list[Seg]:
-    """Relaxed cafe / bench seated pose with folded knee line."""
-    segs: list[Seg] = []
-    # Head
-    segs += _ellipse(440, 215, 72, 92, steps=14)
-    # Neck & leaning shoulders
-    segs += _poly([(414, 305), (410, 350)])
-    segs += _poly([(468, 305), (474, 352)])
-    segs += _poly([(410, 350), (318, 396), (295, 520), (355, 608)])
-    segs += _poly([(474, 352), (558, 390), (586, 510), (540, 595)])
-    # Torso slightly leaning forward
-    segs += _poly([(346, 460), (364, 622)])
-    segs += _poly([(528, 455), (512, 608)])
-    # Forearm resting across lap
-    segs += _poly([(355, 608), (508, 616)])
-    # Seated thighs & bent calves
-    segs += _poly([(364, 622), (568, 618), (682, 646), (722, 825), (728, 925)])
-    segs += _poly([(374, 688), (565, 690), (636, 718), (654, 925)])
-    # Seat / stool horizontal hint
-    segs += _poly([(245, 705), (515, 705)])
-    return segs
-
-
-def _pose_couple() -> list[Seg]:
-    """Balanced two-person portrait framing with gentle inward tilt."""
-    segs: list[Seg] = []
-    # Left person (slightly taller)
-    segs += _ellipse(368, 255, 74, 94, steps=14)
-    segs += _poly([(342, 348), (340, 398)])
-    segs += _poly([(398, 348), (402, 398)])
-    segs += _poly([(340, 398), (225, 448), (186, 565), (176, 925)])
-    segs += _poly([(402, 398), (488, 438)])
-    segs += _poly([(270, 590), (278, 925)])
-    # Right person (slightly closer & lower, leaning in)
-    segs += _ellipse(622, 305, 70, 88, steps=14)
-    segs += _poly([(598, 392), (595, 438)])
-    segs += _poly([(648, 392), (652, 438)])
-    segs += _poly([(595, 438), (508, 476), (476, 615), (472, 925)])
-    segs += _poly([(652, 438), (762, 488), (806, 608), (818, 925)])
-    segs += _poly([(728, 625), (720, 925)])
-    # Subtle joining shoulder-line hint
-    segs += _poly([(478, 520), (508, 476)])
-    return segs
-
-
-def _pose_overhead() -> list[Seg]:
-    """Top-down flatlay / cafe table framing brackets + center subject circle."""
-    segs: list[Seg] = []
-    # Four corner crop brackets
-    segs += _poly([(130, 230), (130, 120), (240, 120)])
-    segs += _poly([(760, 120), (870, 120), (870, 230)])
-    segs += _poly([(130, 770), (130, 880), (240, 880)])
-    segs += _poly([(760, 880), (870, 880), (870, 770)])
-    # Center focal ring (plate / face / prop)
-    segs += _ellipse(500, 500, 210, 210, steps=20)
-    # Crosshair ticks
-    segs += _poly([(455, 500), (545, 500)])
-    segs += _poly([(500, 455), (500, 545)])
-    # Subtle upper-left & lower-right secondary prop hints
-    segs += _ellipse(265, 290, 62, 62, steps=12)
-    segs += _ellipse(745, 715, 70, 70, steps=12)
-    return segs
-
-
-POSE_BUILDERS = (
-    _pose_half_body,
-    _pose_full_body,
-    _pose_side_profile,
-    _pose_seated,
-    _pose_couple,
-    _pose_overhead,
-)
-
-POSE_TEMPLATES: tuple[tuple[Seg, ...], ...] = tuple(tuple(b()) for b in POSE_BUILDERS)
+__all__ = [
+    'ASPECT_RATIOS', 'CANVAS_H', 'CANVAS_W', 'COLOR_SHADOW', 'COLOR_WHITE', 'COORD_MAX',
+    'DASH_ON', 'DASH_PERIOD', 'ORIENT_AUTO', 'ORIENT_HORIZONTAL', 'ORIENT_LABELS_ZH',
+    'ORIENT_NAMES', 'ORIENT_VERTICAL', 'POSE_COUNT', 'POSE_COUPLE', 'POSE_FASHION',
+    'POSE_FULL', 'POSE_HALF', 'POSE_LABELS_ZH', 'POSE_NAMES', 'POSE_OFF', 'POSE_OVERHEAD',
+    'POSE_SEATED', 'POSE_SIDE', 'POSE_TEMPLATES', 'RENDER_CCW', 'RENDER_CW', 'RENDER_HORIZ',
+    'Seg', 'TABLE_MAGIC', 'active_viewport_rect', 'draw_pose', 'fit_square_box',
+    'pack_templates', 'resolve_render_orient', 'verify_template_table',
+]
 
 
 def pack_templates() -> bytes:
     """Serialize all 6 active pose templates into the compact binary table."""
     count = len(POSE_TEMPLATES)
-    header_size = 4 + count * 2
-    # Pad header to 4 bytes
-    header_size = (header_size + 3) & ~3
+    header_size = (4 + count * 2 + 3) & ~3
     body = bytearray()
     offsets: list[int] = []
     for segs in POSE_TEMPLATES:
@@ -303,30 +146,52 @@ def fit_square_box(rect: tuple[int, int, int, int]) -> tuple[int, int, int]:
     x0, y0, x1, y1 = rect
     rw = x1 - x0
     rh = y1 - y0
-    side = min(rw, rh)
-    # Leave ~2% margin so bottom ground line doesn't clip edge
-    side = (side * 96) // 100
+    side = (min(rw, rh) * 96) // 100
     ox = x0 + (rw - side) // 2
     oy = y0 + (rh - side) // 2
     return ox, oy, side
 
 
-def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, orient: int) -> tuple[int, int]:
-    if orient == ORIENT_VERTICAL:
-        # Rotate 90° CCW so upright portrait aligns with camera rotated to shoot vertically
-        rx = ny
-        ry = COORD_MAX - nx
+def resolve_render_orient(orient_mode: int, sensor_pose: int = 0) -> int:
+    """Map menu orientation mode + live POSE_BYTE (0 level, 1/2 upright, 3 inv) to RENDER_*."""
+    sp = sensor_pose & 3
+    if orient_mode == ORIENT_HORIZONTAL:
+        return RENDER_HORIZ
+    if orient_mode == ORIENT_VERTICAL:
+        return RENDER_CW if sp == 2 else RENDER_CCW
+    if sp == 1:
+        return RENDER_CCW
+    if sp == 2:
+        return RENDER_CW
+    return RENDER_HORIZ
+
+
+def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, render_ori: int) -> tuple[int, int]:
+    if render_ori == RENDER_CCW:
+        rx, ry = ny, COORD_MAX - nx
+    elif render_ori == RENDER_CW:
+        rx, ry = COORD_MAX - ny, nx
     else:
-        rx = nx
-        ry = ny
+        rx, ry = nx, ny
     px = ox + (rx * side) // COORD_MAX
     py = oy + (ry * side) // COORD_MAX
     return px, py
 
 
+def _put_px(buf: bytearray, w: int, h: int, x: int, y: int, color: int, pass_kind: int) -> None:
+    if x < 0 or y < 0 or x >= w or y >= h:
+        return
+    off = (y * w + x) * 4
+    if pass_kind == 2:
+        if struct.unpack_from('<I', buf, off)[0] in (COLOR_SHADOW, COLOR_WHITE):
+            struct.pack_into('<I', buf, off, 0)
+    else:
+        struct.pack_into('<I', buf, off, color)
+
+
 def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, y1: int,
-                     *, pass_kind: int) -> None:
-    """pass_kind: 0=draw shadow, 1=draw white, 2=erase both."""
+                     dash_in: int, *, pass_kind: int) -> int:
+    """pass_kind: 0=draw shadow, 1=draw 2px white, 2=erase both."""
     dx = x1 - x0
     adx = -dx if dx < 0 else dx
     sx = 1 if x0 < x1 else -1
@@ -334,30 +199,25 @@ def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, 
     ady = -dy if dy < 0 else dy
     sy = 1 if y0 < y1 else -1
     err = adx - ady
-    step = 0
+    horiz = adx >= ady
+    dash = dash_in
     x, y = x0, y0
     while True:
-        if (step % DASH_PERIOD) < DASH_ON:
-            if 0 <= x < w:
-                if pass_kind == 0:
-                    sy1 = y + 1
-                    if 0 <= sy1 < h:
-                        off_s = (sy1 * w + x) * 4
-                        struct.pack_into('<I', buf, off_s, COLOR_SHADOW)
-                elif pass_kind == 1:
-                    if 0 <= y < h:
-                        off = (y * w + x) * 4
-                        struct.pack_into('<I', buf, off, COLOR_WHITE)
+        if dash < DASH_ON:
+            if pass_kind == 0:
+                _put_px(buf, w, h, x, y + 1, COLOR_SHADOW, 0)
+                _put_px(buf, w, h, x + 1, y + 1, COLOR_SHADOW, 0)
+            elif pass_kind == 1:
+                _put_px(buf, w, h, x, y, COLOR_WHITE, 1)
+                if horiz:
+                    _put_px(buf, w, h, x, y + 1, COLOR_WHITE, 1)
                 else:
-                    if 0 <= y < h:
-                        off = (y * w + x) * 4
-                        if struct.unpack_from('<I', buf, off)[0] in (COLOR_SHADOW, COLOR_WHITE):
-                            struct.pack_into('<I', buf, off, 0)
-                    sy1 = y + 1
-                    if 0 <= sy1 < h:
-                        off_s = (sy1 * w + x) * 4
-                        if struct.unpack_from('<I', buf, off_s)[0] in (COLOR_SHADOW, COLOR_WHITE):
-                            struct.pack_into('<I', buf, off_s, 0)
+                    _put_px(buf, w, h, x + 1, y, COLOR_WHITE, 1)
+            else:
+                _put_px(buf, w, h, x, y, 0, 2)
+                _put_px(buf, w, h, x + 1, y, 0, 2)
+                _put_px(buf, w, h, x, y + 1, 0, 2)
+                _put_px(buf, w, h, x + 1, y + 1, 0, 2)
         if x == x1 and y == y1:
             break
         e2 = err * 2
@@ -367,15 +227,20 @@ def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, 
         if e2 < adx:
             err += adx
             y += sy
-        step += 1
+        dash += 1
+        if dash >= DASH_PERIOD:
+            dash = 0
+    return dash
 
 
-def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_HORIZONTAL,
-              aspect_idx: int = 0, *, width: int = CANVAS_W, height: int = CANVAS_H,
+def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_AUTO,
+              aspect_idx: int = 0, *, sensor_pose: int = 0,
+              width: int = CANVAS_W, height: int = CANVAS_H,
               erase: bool = False) -> tuple[int, int, int, int] | None:
     """Render (or erase) pose_id (1..6) onto a width*height*4 RGBA8888 bytearray."""
     if not (1 <= pose_id < POSE_COUNT):
         return None
+    render_ori = resolve_render_orient(orient, sensor_pose)
     rect = active_viewport_rect(aspect_idx, width, height)
     ox, oy, side = fit_square_box(rect)
     if side < 16:
@@ -383,10 +248,15 @@ def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_HORIZONTAL,
     segs = POSE_TEMPLATES[pose_id - 1]
     passes = (2,) if erase else (0, 1)
     for pass_kind in passes:
+        dash = 0
+        prev_p1: tuple[int, int] | None = None
         for x0, y0, x1, y1 in segs:
-            px0, py0 = _project_point(x0, y0, ox, oy, side, orient)
-            px1, py1 = _project_point(x1, y1, ox, oy, side, orient)
-            _draw_dashed_seg(rgba, width, height, px0, py0, px1, py1, pass_kind=pass_kind)
+            px0, py0 = _project_point(x0, y0, ox, oy, side, render_ori)
+            px1, py1 = _project_point(x1, y1, ox, oy, side, render_ori)
+            if prev_p1 != (px0, py0):
+                dash = 0
+            dash = _draw_dashed_seg(rgba, width, height, px0, py0, px1, py1, dash, pass_kind=pass_kind)
+            prev_p1 = (px1, py1)
     return rect
 
 

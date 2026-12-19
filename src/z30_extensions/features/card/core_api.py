@@ -28,7 +28,7 @@ MAX_LEASES, MAX_POOL_LISTENERS, MAX_MODS, MOD_LIST_BUF = 16, 4, 32, 2048
 TICK_STRIDE, OVERLAY_STRIDE, PTP_STRIDE, JPEG_STRIDE = 16, 16, 12, 16
 JPEG_KIND_RAW, JPEG_KIND_MOD = 0, 1
 JPEG_BUILTINS = (('skin_soften', 10), ('soft_focus', 20), ('photo_lut', 30), ('film_grain', 40),
-                 ('date_stamp', 50))
+                 ('halation', 44), ('film_finish', 46), ('cam_watermark', 48), ('date_stamp', 50))
 BUSES = (('tick', MAX_TICK_CBS, TICK_STRIDE), ('overlay', MAX_OVERLAY_CBS, OVERLAY_STRIDE),
          ('ptp', MAX_PTP_CBS, PTP_STRIDE), ('jpeg', MAX_JPEG_CBS, JPEG_STRIDE), ('hook', MAX_HOOK_CBS, 16),
          ('service', MAX_SERVICES, 16))

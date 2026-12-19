@@ -119,11 +119,12 @@ class NativeFilmFinishParityTests(unittest.TestCase):
                 uc.mem_write(info + 0x228, bytes([3]))
                 uc.mem_write(info + 0x2615, bytes([ori]))
                 uc.mem_write(ctx + 0x3A4, struct.pack('<I', info))
-                desc_bytes = bytearray(24)
+                desc_bytes = bytearray(28)
                 desc_bytes[0] = fmt
-                struct.pack_into('<HH', desc_bytes, 2, width, height)
-                struct.pack_into('<II', desc_bytes, 8, yb, cb)
-                struct.pack_into('<HH', desc_bytes, 16, width, width)
+                # Real Z30 stock JPEG encode descriptor layout (matches date_stamp.py & halation.c).
+                struct.pack_into('<HH', desc_bytes, 2, width, width)
+                struct.pack_into('<HH', desc_bytes, 10, width, height)
+                struct.pack_into('<II', desc_bytes, 20, yb, cb)
                 uc.mem_write(desc, bytes(desc_bytes))
                 uc.mem_write(args, struct.pack('<I', desc))
 

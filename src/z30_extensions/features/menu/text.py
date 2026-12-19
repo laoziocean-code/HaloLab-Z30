@@ -156,6 +156,7 @@ TRANSLATIONS = {
     'Preview sound': ('播放声音', '播放聲音'),
     'Reload sound': ('重新加载', '重新載入'),
     'OFF': ('关闭', '關閉'), 'ON': ('开启', '開啟'),
+    'ON (Silent)': ('开启(静音)', '開啟(靜音)'),
     'None': ('未选择', '未選擇'),
     'File not found': ('找不到文件', '找不到檔案'),
     'Read failed': ('读取失败', '讀取失敗'),

@@ -161,7 +161,7 @@ def _np3_core_asm(np3_cache, np3_hdr_buf, np3_mipu_buf, off_str, empty_str, stoc
         'cmp r10,#0;it ne;movne r6,#1;'
         f'{c("r0", pl.PICTURE_CONTROL_KEY)}mov r1,r6;{n(pl.PROP_SET)}'
         'nap_ret:movs r0,#1;pop {r3-r10,pc};'
-        'nap_fail:movs r0,#0;pop {r3-r10,pc};'
+        f'nap_fail:{c("r8", np3_mipu_buf)}movs r0,#0;str r0,[r8,#0];str r0,[r8,#{MIPU_TOTAL_BYTES}];dmb sy;pop {{r3-r10,pc}};'
 
         # np3_slot_name(r0=slot) -> ascii_ptr
         f'np3_slot_name:cmp r0,#0;bne nsn_chk;{c("r0", off_str)}bx lr;'

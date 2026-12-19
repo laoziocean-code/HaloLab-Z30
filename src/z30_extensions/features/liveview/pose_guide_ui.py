@@ -6,7 +6,7 @@
 State after the 44-byte page object (48 bytes, 12 words, matching modules/pose_guide/pose_guide.c):
   +0  pose_id (0=OFF, 1..6 active poses)
   +4  settings fd
-  +8  orient  (0=Horizontal, 1=Vertical)
+  +8  orient  (0=Auto, 1=Horizontal, 2=Vertical)
   +12 lock    (try-lock for GPU submit hook)
   +16 drawn   (1 if pixels currently owned on live-view RGBA surface)
   +20 last_img
@@ -43,7 +43,7 @@ MAGIC = 0x31475057  # 'WPG1'
 POSE_FIELD = 0
 FD_FIELD = 4
 ORIENT_FIELD = 8
-STATE_BYTES = 48
+STATE_BYTES = 56
 
 TITLE = 'Pose guide'
 TITLE_ZH = ('人像姿势框', '人像姿勢框')

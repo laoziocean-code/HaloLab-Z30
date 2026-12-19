@@ -22,6 +22,7 @@ from ..aspect.mask import (
     UI_SERVICE_PHASE,
     VIEW_KIND,
 )
+from ..portrait.layout import POSE_BYTE
 from .pose_guide_payload import CODE, SHA256, SIZE
 
 ST_LOCK = 12
@@ -65,6 +66,7 @@ def _submit_asm(pose_get, aspect_get, code_addr, tpl_addr):
         str r6,[sp,#16];
         movw r1,#{host.CANVAS_W};str r1,[sp,#20];
         movw r1,#{host.CANVAS_H};str r1,[sp,#24];
+        {c('r1', POSE_BYTE)}ldrb r1,[r1];and r1,r1,#3;str r1,[sp,#28];
         mov r0,sp;{c('r12', code_addr | 1)}blx r12;
         pg_unlock:movs r0,#0;dmb ish;str r0,[r4,#{ST_LOCK}];
         pg_out:add sp,#32;pop {{r0-r3,r4-r6,lr}};

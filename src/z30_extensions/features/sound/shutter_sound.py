@@ -19,7 +19,7 @@ SIZES = {'validate': 384, 'convert': 192, 'load': 1024, 'start': 448, 'stop': 19
          'save_settings': 640, 'restore_settings': 640, 'settings_close': 128, 'rescale': 320}
 TEXTS = dict(entry='Shutter sound', title='Shutter sound', volume='Volume',
              enable='Enabled', file='Sound file', preview='Preview sound', reload='Reload sound',
-             off='OFF', on='ON', none='None', root='SHUTTER.WAV',
+             off='OFF', on='ON (Silent)', none='None', root='SHUTTER.WAV',
              one='1.WAV', two='2.WAV', three='3.WAV', four='4.WAV',
              missing='File not found', read='Read failed', invalid='Invalid WAV', close='Close failed',
              busy='Sound busy', queue='Play failed', audio='Audio failed')

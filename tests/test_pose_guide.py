@@ -29,7 +29,7 @@ class HostPoseGuideTests(unittest.TestCase):
         blob = host.pack_templates()
         info = host.verify_template_table(blob)
         self.assertEqual(info['poses'], 6)
-        self.assertLess(info['bytes'], 3072)
+        self.assertLess(info['bytes'], 4096)
         self.assertTrue(all(c >= 12 for c in info['segment_counts']))
 
     def test_payload_hash_matches(self):
@@ -39,17 +39,14 @@ class HostPoseGuideTests(unittest.TestCase):
     def test_draw_and_erase_preserve_stock_pixels(self):
         buf = bytearray(host.CANVAS_W * host.CANVAS_H * 4)
         sentinel = 0xFF112233
-        # Place a sentinel pixel in center and verify erase never wipes it unless overwritten by pose
         s_off = (10 * host.CANVAS_W + 10) * 4
         struct.pack_into('<I', buf, s_off, sentinel)
         rect = host.draw_pose(buf, host.POSE_HALF, host.ORIENT_HORIZONTAL, aspect_idx=0)
         self.assertEqual(rect, (0, 0, 720, 480))
         self.assertEqual(struct.unpack_from('<I', buf, s_off)[0], sentinel)
-        # Expect both white and shadow pixels drawn
         words = struct.unpack(f'<{host.CANVAS_W * host.CANVAS_H}I', buf)
         self.assertIn(host.COLOR_WHITE, words)
         self.assertIn(host.COLOR_SHADOW, words)
-        # Erase restores everything to zero except sentinel
         host.draw_pose(buf, host.POSE_HALF, host.ORIENT_HORIZONTAL, aspect_idx=0, erase=True)
         words2 = struct.unpack(f'<{host.CANVAS_W * host.CANVAS_H}I', buf)
         self.assertNotIn(host.COLOR_WHITE, words2)
@@ -62,10 +59,10 @@ class HostPoseGuideTests(unittest.TestCase):
         r_239 = host.active_viewport_rect(5)
         r_xpan = host.active_viewport_rect(6)
         self.assertEqual(r_32, (0, 0, 720, 480))
-        self.assertGreater(r_43[0], 0)   # pillarboxed sides
+        self.assertGreater(r_43[0], 0)
         self.assertEqual(r_43[1], 0)
         self.assertEqual(r_239[0], 0)
-        self.assertGreater(r_239[1], 0)  # letterboxed top/bottom
+        self.assertGreater(r_239[1], 0)
         self.assertGreater(r_xpan[1], r_239[1])
 
     def test_presets_include_pose_guide(self):
@@ -118,10 +115,10 @@ class NativePoseGuideParityTests(unittest.TestCase):
         uc.mem_write(code_addr, code)
         uc.mem_write(tpl_addr, tpl)
 
-        def call_pg(pose_id, orient, asp, active, surf_addr):
+        def call_pg(pose_id, orient, asp, active, surf_addr, sensor_pose=0):
             uc.mem_write(st_addr + 0, struct.pack('<I', pose_id))
             uc.mem_write(st_addr + 8, struct.pack('<I', orient))
-            uc.mem_write(call_addr, struct.pack('<7I', st_addr, tpl_addr, surf_addr, asp, active, host.CANVAS_W, host.CANVAS_H))
+            uc.mem_write(call_addr, struct.pack('<8I', st_addr, tpl_addr, surf_addr, asp, active, host.CANVAS_W, host.CANVAS_H, sensor_pose))
             uc.reg_write(UC_ARM_REG_R0, call_addr)
             uc.reg_write(UC_ARM_REG_SP, stack_top)
             uc.reg_write(UC_ARM_REG_LR, stop_addr | 1)
@@ -129,45 +126,57 @@ class NativePoseGuideParityTests(unittest.TestCase):
             return uc.reg_read(UC_ARM_REG_R0)
 
         cases = (
-            (1, 0, 0),  # Half Body, Horizontal, 3:2
-            (2, 0, 1),  # Full Body, Horizontal, 4:3
-            (3, 1, 0),  # Side Profile, Vertical, 3:2
-            (4, 0, 5),  # Seated, Horizontal, 2.39:1
-            (5, 0, 6),  # Couple, Horizontal, 65:24
-            (6, 1, 2),  # Overhead, Vertical, 5:4
+            (1, host.ORIENT_HORIZONTAL, 0, 0),  # Half Body, Horizontal, 3:2
+            (2, host.ORIENT_HORIZONTAL, 1, 0),  # Full Body, Horizontal, 4:3
+            (3, host.ORIENT_VERTICAL,   0, 1),  # Side Profile, Vertical CCW, 3:2
+            (4, host.ORIENT_AUTO,       5, 2),  # Seated, Auto CW, 2.39:1
+            (5, host.ORIENT_AUTO,       6, 0),  # Couple, Auto Horiz, 65:24
+            (6, host.ORIENT_VERTICAL,   2, 2),  # Fashion, Vertical CW, 5:4
         )
         empty = bytes(surf_sz)
-        for pose_id, orient, asp in cases:
+        for pose_id, orient, asp, spose in cases:
             uc.mem_write(surf1_addr, empty)
-            uc.mem_write(st_addr, bytes(48))
-            ret = call_pg(pose_id, orient, asp, 1, surf1_addr)
+            uc.mem_write(st_addr, bytes(56))
+            ret = call_pg(pose_id, orient, asp, 1, surf1_addr, sensor_pose=spose)
             self.assertEqual(ret, 1)
             c_rgba = bytes(uc.mem_read(surf1_addr, surf_sz))
             h_rgba = bytearray(surf_sz)
-            host.draw_pose(h_rgba, pose_id, orient, asp)
-            self.assertEqual(c_rgba, bytes(h_rgba), f'Mismatch on case {(pose_id, orient, asp)}')
+            host.draw_pose(h_rgba, pose_id, orient, asp, sensor_pose=spose)
+            self.assertEqual(c_rgba, bytes(h_rgba), f'Mismatch on case {(pose_id, orient, asp, spose)}')
+
+        # Auto gravity debounce: 5 frames of CCW keep Horizontal; 6th frame switches to CCW.
+        uc.mem_write(surf1_addr, empty)
+        uc.mem_write(st_addr, bytes(56))
+        self.assertEqual(call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=0), 1)
+        for _ in range(5):
+            call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=1)
+        self.assertEqual(struct.unpack('<I', uc.mem_read(st_addr + 52, 4))[0], host.RENDER_HORIZ)
+        call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=1)
+        self.assertEqual(struct.unpack('<I', uc.mem_read(st_addr + 52, 4))[0], host.RENDER_CCW)
 
         # Switching pose erases old pixels cleanly; deactivating erases remaining pixels
+        uc.mem_write(surf1_addr, empty)
+        uc.mem_write(st_addr, bytes(56))
         sentinel_off = (20 * host.CANVAS_W + 20) * 4
         uc.mem_write(surf1_addr + sentinel_off, struct.pack('<I', 0xFFAA5500))
-        self.assertEqual(call_pg(1, 0, 0, 1, surf1_addr), 1)
+        self.assertEqual(call_pg(1, host.ORIENT_HORIZONTAL, 0, 1, surf1_addr), 1)
         expected_1 = bytearray(surf_sz)
-        host.draw_pose(expected_1, 1, 0, 0)
+        host.draw_pose(expected_1, 1, host.ORIENT_HORIZONTAL, 0)
         struct.pack_into('<I', expected_1, sentinel_off, 0xFFAA5500)
         self.assertEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), bytes(expected_1))
 
         # Retire (active=0): clears pose pixels while leaving sentinel intact
-        self.assertEqual(call_pg(1, 0, 0, 0, surf1_addr), 0)
+        self.assertEqual(call_pg(1, host.ORIENT_HORIZONTAL, 0, 0, surf1_addr), 0)
         cleared = bytes(uc.mem_read(surf1_addr, surf_sz))
         self.assertEqual(struct.unpack_from('<I', cleared, sentinel_off)[0], 0xFFAA5500)
         self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_WHITE)), 0)
         self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_SHADOW)), 0)
 
         # Changing surface pointer draws on surf2 without touching surf1
-        self.assertEqual(call_pg(2, 0, 0, 1, surf1_addr), 1)
+        self.assertEqual(call_pg(2, host.ORIENT_HORIZONTAL, 0, 1, surf1_addr), 1)
         uc.mem_write(surf2_addr, empty)
-        self.assertEqual(call_pg(2, 0, 0, 1, surf2_addr), 1)
-        self.assertEqual(struct.unpack_from('<I', uc.mem_read(surf1_addr + sentinel_off, 4))[0], 0xFFAA5500)
+        self.assertEqual(call_pg(2, host.ORIENT_HORIZONTAL, 0, 1, surf2_addr), 1)
+        self.assertEqual(struct.unpack('<I', uc.mem_read(surf1_addr + sentinel_off, 4))[0], 0xFFAA5500)
 
 
 @unittest.skipUnless(SOURCE.is_file(), 'requires stock Z_30_0120.bin')
@@ -181,7 +190,7 @@ class PoseGuideBuildTests(unittest.TestCase):
         pg = report['features']['pose_guide']
         self.assertEqual(pg['payload_bytes'], payload.SIZE)
         self.assertEqual(pg['payload_sha256'], payload.SHA256)
-        self.assertLess(pg['template_bytes'], 3072)
+        self.assertLess(pg['template_bytes'], 4096)
         imenu = report['features']['imenu_page2']
         keys = [item['key'] for item in imenu['items']]
         self.assertIn('pose', keys)

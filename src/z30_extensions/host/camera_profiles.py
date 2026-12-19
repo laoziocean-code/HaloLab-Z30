@@ -227,7 +227,7 @@ CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
         id=PROFILE_CLOUD_PORTRAIT, slug='cloud-portrait', name='Cloud Portrait', zh='云创 清透人像',
         np3_slot=1, skin_level=1, soft_style=1, soft_level=0, halation=1,
-        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='ClrPortrait_TSakai.NP3',
     ),
     CameraProfile(
@@ -240,7 +240,7 @@ CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
         id=PROFILE_CLOUD_VIVID, slug='cloud-vivid', name='Cloud Vivid', zh='云创 极清直出',
         np3_slot=3,  # Pure 0 ms hardware Direct-ISP: all post-hooks OFF
-        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='CRYSClear_Eisuke.NP3',
     ),
     CameraProfile(
@@ -261,7 +261,7 @@ CLOUD_PROFILES: tuple[CameraProfile, ...] = (
         id=PROFILE_CLOUD_MONO, slug='cloud-mono', name='Cloud Mono', zh='云创 纪实黑白',
         np3_slot=6, aspect_idx=6, halation=0, vignette=2,
         grain_style=2, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='BritFilmBW_Vincent.NP3',
     ),
 )
@@ -273,7 +273,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=1, lut_strength=0, skin_level=1, soft_style=1, soft_level=0, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         vignette=0, leak_mode=0, frame_mode=1,  # Gallery white bottom bar
-        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='spektra-portra-400',
     ),
     CameraProfile(
@@ -307,7 +307,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=5, lut_strength=0, halation=0,
         grain_style=0, grain_strength_code=0,
         vignette=0, leak_mode=0, frame_mode=0,  # Clean slide film
-        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='spektra-velvia-100',
     ),
     CameraProfile(
@@ -323,7 +323,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=12, lut_strength=0, aspect_idx=1, halation=0,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
         vignette=1, leak_mode=0, frame_mode=0,  # Crisp street positive
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[75],
+        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='ricoh-gr3-p',
     ),
 )

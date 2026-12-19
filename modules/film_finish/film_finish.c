@@ -49,10 +49,12 @@ enum {
 #define FRAME_CR 128u
 
 #ifdef HOST_TEST
+#define CACHE_CLEAN_INVALIDATE(p, n) do { (void)(p); (void)(n); } while (0)
 #define CACHE_CLEAN(p, n) do { (void)(p); (void)(n); } while (0)
 #define MS_CLOCK_VAL (0u)
 #define ENTRY_ATTR __attribute__((section(".text.entry")))
 #else
+#define CACHE_CLEAN_INVALIDATE ((void (*)(void *, u32))0x10204B7Du)
 #define CACHE_CLEAN ((void (*)(void *, u32))0x10204B0Du)
 #define MS_CLOCK_VAL (*(volatile u32 *)0xC18EB098u)
 #define ENTRY_ATTR __attribute__((section(".text.entry")))
@@ -162,6 +164,7 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
         s32 ny = (ny0_q + (s32)y * step_y) >> 16;
         s32 ny2 = (ny * ny) >> 8;
         u8 *yr = yb + y * pitch_y;
+        if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, x_hi - x_lo);
         s32 nx_q = row_nx_start;
         u32 touched = 0u;
         for (u32 x = x_lo; x < x_hi; ++x) {
@@ -212,6 +215,10 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
             u8 *cr = cb + cy_row * pitch_c;
+            if (maintain) {
+                CACHE_CLEAN_INVALIDATE(yr + x0, span);
+                if (do_c) CACHE_CLEAN_INVALIDATE(cr + x0, span);
+            }
             for (u32 x = x0; x < x1; ++x) {
                 u32 dist = (mapped == 0u) ? (x - x0) : (x1 - 1u - x);
                 u32 t = ((span - dist) * 256u) / span;
@@ -251,6 +258,10 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
             u8 *cr = cb + cy_row * pitch_c;
+            if (maintain) {
+                CACHE_CLEAN_INVALIDATE(yr, width);
+                if (do_c) CACHE_CLEAN_INVALIDATE(cr, width);
+            }
             for (u32 x = 0u; x < width; ++x) {
                 s32 vx = (s32)x - cx;
                 if (vx < 0) vx = -vx;
@@ -304,19 +315,23 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     u32 fmt = desc[0];
     if (fmt != 1u && fmt != 2u)
         return 0u;
-    u32 width = rd_u16(desc + 2);
-    u32 height = rd_u16(desc + 4);
-    u32 yb_addr = rd_u32(desc + 8);
-    u32 cb_addr = rd_u32(desc + 12);
-    u32 pitch_y = rd_u16(desc + 16);
-    u32 pitch_c = rd_u16(desc + 18);
+    /* Z30 stock JPEG encode descriptor layout (matches date_stamp.py & halation.c). */
+    u32 pitch_y = rd_u16(desc + 2);
+    u32 pitch_c = rd_u16(desc + 4);
+    u32 width = rd_u16(desc + 10);
+    u32 height = rd_u16(desc + 12);
+    u32 yb_addr = rd_u32(desc + 20);
+    u32 cb_addr = rd_u32(desc + 24);
+    u32 c_span = (width + 1u) & ~1u;
     if (width < 64u || height < 64u || (width & 1u) || (height & 1u) ||
-        !yb_addr || !cb_addr || pitch_y < width || pitch_c < width)
+        !yb_addr || !cb_addr || pitch_y < width || pitch_c < c_span)
         return 0u;
 
-    u32 y_end = yb_addr + pitch_y * height;
+    u32 y_end = yb_addr + (height - 1u) * pitch_y + width;
     u32 c_rows = (fmt == 2u) ? ((height + 1u) >> 1) : height;
-    u32 c_end = cb_addr + pitch_c * c_rows;
+    u32 c_end = cb_addr + (c_rows - 1u) * pitch_c + c_span;
+    if (y_end <= yb_addr || c_end <= cb_addr || (cb_addr < y_end && yb_addr < c_end))
+        return 0u;
     u32 pk_y = check_pages(yb_addr, y_end);
     u32 pk_c = check_pages(cb_addr, c_end);
     if (!pk_y || !pk_c)
