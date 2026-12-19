@@ -222,47 +222,31 @@ DEFAULT_CUSTOMS: tuple[CameraProfile, ...] = (
 )
 DEFAULT_CUSTOM = DEFAULT_CUSTOMS[0]
 
-# 6 Nikon Imaging Cloud (.NP3 Direct-ISP) presets (IDs 5..10): lut_slot=0, np3_slot=1..6
+# 6 Popular All-Scenario Cloud Color presets (IDs 5..10): PURE Direct-ISP filter (0 ms, no extra hooks)
 CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
-        id=PROFILE_CLOUD_PORTRAIT, slug='cloud-portrait', name='Cloud Portrait', zh='云创 清透人像',
-        np3_slot=1, skin_level=1, soft_style=1, soft_level=0, halation=1,
-        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='ClrPortrait_TSakai.NP3',
+        id=PROFILE_CLOUD_PORTRAIT, slug='cloud-portrait', name='Cloud Portrait', zh='云创 哈苏人像',
+        np3_slot=1, shutter_en=0, lut_hint='hasselblad-portrait',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_STREET, slug='cloud-street', name='Cloud Street', zh='云创 复古街拍',
-        np3_slot=2, aspect_idx=1, vignette=1,
-        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='FilmPop_Leno.NP3',
+        id=PROFILE_CLOUD_STREET, slug='cloud-scenery', name='Cloud Scenery', zh='云创 自然风光',
+        np3_slot=2, shutter_en=0, lut_hint='natural-landscape',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_VIVID, slug='cloud-vivid', name='Cloud Vivid', zh='云创 极清直出',
-        np3_slot=3,  # Pure 0 ms hardware Direct-ISP: all post-hooks OFF
-        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='CRYSClear_Eisuke.NP3',
+        id=PROFILE_CLOUD_VIVID, slug='cloud-classic', name='Cloud Classic', zh='云创 富士正片',
+        np3_slot=3, shutter_en=0, lut_hint='fuji-cc',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_CINE, slug='cloud-cine', name='Cloud Cine', zh='云创 电影青橙',
-        np3_slot=4, aspect_idx=5, soft_style=2, soft_level=0, halation=2, vignette=1,
-        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='CineBias-TC.NP3',
+        id=PROFILE_CLOUD_CINE, slug='cloud-airy', name='Cloud Airy', zh='云创 日系清新',
+        np3_slot=4, shutter_en=0, lut_hint='airy-day',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_NIGHT, slug='cloud-night', name='Cloud Night', zh='云创 霓虹夜景',
-        np3_slot=5, aspect_idx=3, soft_style=2, soft_level=0, halation=2, vignette=2,
-        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='NeonGlow_BrandonW.NP3',
+        id=PROFILE_CLOUD_NIGHT, slug='cloud-cine', name='Cloud Cine', zh='云创 青橙电影',
+        np3_slot=5, shutter_en=0, lut_hint='cinema-teal',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_MONO, slug='cloud-mono', name='Cloud Mono', zh='云创 纪实黑白',
-        np3_slot=6, aspect_idx=6, halation=0, vignette=2,
-        grain_style=2, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='BritFilmBW_Vincent.NP3',
+        id=PROFILE_CLOUD_MONO, slug='cloud-mono', name='Cloud Mono', zh='云创 徕卡黑白',
+        np3_slot=6, shutter_en=0, lut_hint='leica-mono',
     ),
 )
 

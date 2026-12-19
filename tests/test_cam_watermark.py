@@ -38,37 +38,46 @@ class HostWatermarkTests(unittest.TestCase):
         self.assertEqual(len(CODE), P_SIZE)
         self.assertEqual(hashlib.sha256(CODE).hexdigest(), P_SHA)
 
-        count = struct.unpack_from('<I', DATA, 0)[0]
+        count, exif_off = struct.unpack_from('<II', DATA, 0)
         self.assertEqual(count, 18)
+        self.assertGreater(exif_off, 8 + 18 * 16)
+        self.assertEqual(struct.unpack_from('<I', DATA, exif_off)[0], host.EXIF_MAGIC)
         for i in range(count):
-            w, h = struct.unpack_from('<HH', DATA, 4 + i * 16)
-            self.assertEqual(h, 156)
-            self.assertTrue(320 <= w <= 560, f'badge {i} width {w}')
+            w, h = struct.unpack_from('<HH', DATA, 8 + i * 16)
+            self.assertEqual(h, 204)
+            self.assertTrue(420 <= w <= 680, f'badge {i} width {w}')
 
     def test_bottom_right_matches_date_stamp_rotation_contract(self):
-        # Verify our portrait math matches date_stamp.layout() for lower-right across all 3 orientations.
-        w, h, dw, dh = 5568, 3712, 420, 156
-        mx, my = w // 28, h // 20
+        # Verify v2 portrait math matches lower-right physical bottom edge across all 3 orientations.
+        w, h, dw, dh = 5568, 3712, 520, 204
         for ori in (host.ORIENT_LANDSCAPE, host.ORIENT_CCW, host.ORIENT_CW):
             bw, bh = (dh, dw) if ori else (dw, dh)
+            up_w, up_h = (h, w) if ori else (w, h)
+            mx, my = max(12, up_w // 28), max(10, up_h // 20)
             x0, y0 = host.compute_origin(w, h, bw, bh, ori, host.POS_BR)
-            exp_x = (mx if ori == ds_host.ORIENT_CCW else w - mx - bw) & ~1
-            exp_y = (my if ori == ds_host.ORIENT_CW else h - my - bh) & ~1
+            if ori == ds_host.ORIENT_LANDSCAPE:
+                exp_x, exp_y = (w - mx - bw) & ~1, (h - my - bh) & ~1
+            elif ori == ds_host.ORIENT_CCW:
+                exp_x, exp_y = my & ~1, (h - mx - bh) & ~1
+            else:
+                exp_x, exp_y = (w - my - bw) & ~1, mx & ~1
             self.assertEqual((x0, y0), (exp_x, exp_y), f'ori={ori}')
 
     def test_all_eight_positions_stay_in_bounds_and_distinct(self):
         from z30_extensions.features.photo.cam_watermark_atlas import DATA
-        w, h = 2000, 1200
+        w, h = 2400, 1600
         y_in = bytes([100]) * (w * h)
         c_in = bytes([128]) * (w * h)
-        origins = set()
-        for pos in range(host.POS_COUNT):
-            bw, bh = 202, 78
-            origins.add(host.compute_origin(w, h, bw, bh, host.ORIENT_LANDSCAPE, pos))
-            yo, _ = host.apply_frame(y_in, c_in, w, h, w, w, 1, DATA, 5, host.ORIENT_LANDSCAPE, pos=pos)
-            changed = sum(1 for a, b in zip(yo, y_in) if a != b)
-            self.assertGreater(changed, 500, f'pos={pos}')
-        self.assertEqual(len(origins), 8)
+        for fmode in (0, 1, 2):
+            base_y = bytes([248 if fmode else 100]) * (w * h)
+            yo, _ = host.apply_frame(
+                base_y, c_in, w, h, w, w, 1, DATA, 10, host.ORIENT_LANDSCAPE,
+                frame_mode=fmode, exif=(350, 10, 180, 100, 1, 250, 400),
+            )
+            left_changed = sum(1 for y in range(h) for x in range(w // 2) if yo[y * w + x] != base_y[y * w + x])
+            right_changed = sum(1 for y in range(h) for x in range(w // 2, w) if yo[y * w + x] != base_y[y * w + x])
+            self.assertGreater(left_changed, 1000, f'left logo missing fmode={fmode}')
+            self.assertGreater(right_changed, 500, f'right exif missing fmode={fmode}')
 
 
 @unittest.skipUnless(Uc, 'requires Unicorn')
@@ -107,19 +116,15 @@ class NativeWatermarkParityTests(unittest.TestCase):
             stop_addr = 0x200F0000
 
             cases = [
-                (2000, 1200, 1, 0,  host.ORIENT_LANDSCAPE, host.POS_BL, 0),   # Custom 1, BL
-                (2000, 1200, 2, 4,  host.ORIENT_LANDSCAPE, host.POS_BC, 0),   # Custom 5, BC
-                (2000, 1200, 1, 5,  host.ORIENT_LANDSCAPE, host.POS_BR, 0),   # Cloud Portrait, BR
-                (2000, 1200, 2, 10, host.ORIENT_LANDSCAPE, host.POS_TL, 0),   # Cloud Mono, TL
-                (2000, 1200, 1, 13, host.ORIENT_LANDSCAPE, host.POS_TC, 0),   # Vision3 500T, TC
-                (2000, 1200, 2, 17, host.ORIENT_LANDSCAPE, host.POS_TR, 0),   # GR3 Positive, TR
-                (2000, 1200, 1, 16, host.ORIENT_LANDSCAPE, host.POS_ML, 0),   # HP5 400, ML
-                (2000, 1200, 2, 11, host.ORIENT_CCW,       host.POS_BL, 1),   # Portra 400 CCW BL on Bar frame!
-                (2000, 1200, 1, 12, host.ORIENT_CW,        host.POS_BL, 2),   # Gold 200 CW BL on Polaroid!
-                (2000, 1200, 2, 14, host.ORIENT_LANDSCAPE, host.POS_BR, 1),   # Classic Neg BR on Bar frame!
-                (3800, 2400, 2, 12, host.ORIENT_LANDSCAPE, host.POS_TR, 0),   # full-size (step=1) TR
+                (2000, 1200, 1, 0,  host.ORIENT_LANDSCAPE, 0, (350, 10, 180, 100, 1, 250, 400)),   # Custom 1 + EXIF
+                (2000, 1200, 2, 5,  host.ORIENT_LANDSCAPE, 0, (0, 0, 0, 0, 0, 0, 0)),              # Cloud Portrait, no EXIF
+                (2000, 1200, 1, 10, host.ORIENT_LANDSCAPE, 1, (350, 10, 200, 100, 1, 500, 100)),   # Leica Mono, Bar
+                (2000, 1200, 2, 11, host.ORIENT_CCW,       1, (500, 10, 180, 100, 1, 125, 200)),   # Portra 400 CCW Bar
+                (2000, 1200, 1, 12, host.ORIENT_CW,        2, (280, 10, 280, 100, 25, 10, 800)),   # Gold 200 CW Polaroid (2.5s)
+                (2000, 1200, 2, 16, host.ORIENT_LANDSCAPE, 1, (165, 10, 560, 100, 1, 60, 1600)),   # HP5 400 (16.5mm) Bar
+                (3800, 2400, 2, 12, host.ORIENT_LANDSCAPE, 2, (500, 10, 140, 100, 1, 1000, 400)),  # Full-size (step=1) Polaroid
             ]
-            for width, height, fmt, badge, ori, pos, fmode in cases:
+            for width, height, fmt, badge, ori, fmode, exif in cases:
                 ysz = width * height
                 csz = (width * ((height + 1) // 2)) if fmt == 2 else ysz
                 y_in = bytes([248 if fmode else 110]) * ysz
@@ -154,14 +159,13 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 struct.pack_into('<II', desc_bytes, 20, yb, cb)
                 uc.mem_write(desc, bytes(desc_bytes))
                 uc.mem_write(args, struct.pack('<I', desc))
-                # CS_ACTIVE_ID=0, CS_WM_ENABLED=6 (+24), CS_WM_POS=8 (+32), CS_FRAME=76 (+304)
+                # CS_ACTIVE_ID=0, CS_WM_ENABLED=6 (+24), CS_FRAME=76 (+304)
                 st_words = [0] * 80
                 st_words[0] = badge
                 st_words[6] = 1
-                st_words[8] = pos
                 st_words[76] = fmode
                 uc.mem_write(st, struct.pack(f'<{len(st_words)}I', *st_words))
-                uc.mem_write(call, struct.pack('<5I', args, ctx, 0x100A619D, st, atlas_addr))
+                uc.mem_write(call, struct.pack('<12I', args, ctx, 0x100A619D, st, atlas_addr, *exif))
 
                 uc.reg_write(UC_ARM_REG_R0, call)
                 uc.reg_write(UC_ARM_REG_SP, stack_top)
@@ -170,9 +174,9 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 1)
                 cy = bytes(uc.mem_read(yb, ysz))
                 cc = bytes(uc.mem_read(cb, csz))
-                hy, hc = host.apply_frame(y_in, c_in, width, height, width, width, fmt, DATA, badge, ori, pos, fmode)
-                self.assertEqual(cy, hy, f'Y mismatch {(width, height, fmt, badge, ori, pos, fmode)}')
-                self.assertEqual(cc, hc, f'C mismatch {(width, height, fmt, badge, ori, pos, fmode)}')
+                hy, hc = host.apply_frame(y_in, c_in, width, height, width, width, fmt, DATA, badge, ori, frame_mode=fmode, exif=exif)
+                self.assertEqual(cy, hy, f'Y mismatch {(width, height, fmt, badge, ori, fmode, exif)}')
+                self.assertEqual(cc, hc, f'C mismatch {(width, height, fmt, badge, ori, fmode, exif)}')
 
 
 @unittest.skipUnless(Uc and SOURCE.is_file(), 'requires Unicorn and stock Z_30_0120.bin')

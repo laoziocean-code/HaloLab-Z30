@@ -168,9 +168,9 @@ def resolve_render_orient(orient_mode: int, sensor_pose: int = 0) -> int:
 
 def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, render_ori: int) -> tuple[int, int]:
     if render_ori == RENDER_CCW:
-        rx, ry = ny, COORD_MAX - nx
-    elif render_ori == RENDER_CW:
         rx, ry = COORD_MAX - ny, nx
+    elif render_ori == RENDER_CW:
+        rx, ry = ny, COORD_MAX - nx
     else:
         rx, ry = nx, ny
     px = ox + (rx * side) // COORD_MAX

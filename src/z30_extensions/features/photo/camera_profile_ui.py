@@ -10,7 +10,7 @@ Pages (zero extra dedicated slots beyond cam_root = 286):
                             Light Leak (cycle OFF/Subtle/Warm/Random),
                             White Frame (cycle OFF/Bar/Polaroid),
                             Logo Mark (ON/OFF),
-                            Logo Position (-> 998),
+                            Shutter Vol (cycle 100/150/200/25/50/75%),
                             Save to Custom (-> 997).
   - SELECT   (995, 18 rows scrolling, 8/screen): Custom 1..5, Cloud 1..6, Film 1..7.
   - SETTINGS (996, up to 10 rows scrolling, 8/screen): Quick jump hub to Photo LUT,
@@ -27,7 +27,7 @@ from ...assembly import assemble, constant as c, invoke as n
 from ...host import camera_profiles as host
 from ...host import film_finish as ff_host
 from ..menu.config_store import CACHE_CLEAN_INVALIDATE, CLOSE, FD_CLOSE, MEMSET, OPEN, READ, SET_PATH
-from ..menu.layout import EMPTY_SLOT, ENABLED as SND_EN, MAX_ROWS, RESULT, SOUND_GROUP_INDEX, SUCCESS
+from ..menu.layout import EMPTY_SLOT, ENABLED as SND_EN, MAX_ROWS, RESULT, SOUND_GROUP_INDEX, SUCCESS, VOLUME as SND_VOL, VOLUME_LEVELS
 from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
@@ -223,11 +223,17 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         resources.alloc('Light Leak', ('胶片烧边', '膠片燒邊')),
         resources.alloc('White Frame', ('白边相框', '白邊相框')),
         resources.alloc('Logo Mark', ('品牌水印', '品牌水印')),
-        wmpos_title,
+        resources.alloc('Shutter Vol', ('快门音量', '快門音量')),
         save_title,
     ]
     root_labels = plan.alloc(struct.pack(f'<{ROOT_ROWS}I', *root_label_ptrs))
     root_slot_tbl = plan.alloc(struct.pack(f'<{2 * ROOT_ROWS}H', *ROOT_LABEL_SLOTS, *ROOT_MARK_SLOTS))
+
+    has_sound = ('rescale' in f and 'save_settings' in f)
+    vol_labels = plan.alloc(struct.pack(
+        f'<{len(VOLUME_LEVELS)}I',
+        *(resources.alloc(f'{lvl}%') for lvl in VOLUME_LEVELS),
+    ))
 
     vig_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.VIGNETTE_NAMES, ff_host.VIGNETTE_ZH))))
     leak_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.LEAK_NAMES, ff_host.LEAK_ZH))))
@@ -474,11 +480,16 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         # Row 5: Logo Mark ON/OFF
         f'ldr r1,[r7,#{WM_FIELD}];cmp r1,#0;{c("r0", s_on)}bne put_wm;{c("r0", s_off)}'
         f'put_wm:ldrh r1,[r8,#{(ROOT_ROWS + 5) * 2}];movs r2,#0;{call("text")}'
-        # Row 6: Logo Position
-        f'ldr r1,[r7,#{WM_POS_FIELD}];cmp r1,#{host.WM_POS_COUNT};it hs;movhs r1,#0;'
-        f'{c("r0", wmpos_labels)}ldr r0,[r0,r1,lsl #2];ldrh r1,[r8,#{(ROOT_ROWS + 6) * 2}];movs r2,#0;{call("text")}'
+        # Row 6: Shutter Volume (replaces Logo Position)
+        + (
+            f'{call("get")}movs r1,#0;cmp r0,#0;beq put_vol;'
+            f'ldr r1,[r0,#{SND_VOL}];cmp r1,#{len(VOLUME_LEVELS) - 1};it hi;movhi r1,#0;'
+            f'put_vol:{c("r0", vol_labels)}ldr r0,[r0,r1,lsl #2];ldrh r1,[r8,#{(ROOT_ROWS + 6) * 2}];movs r2,#0;{call("text")}'
+            if has_sound else
+            f'{c("r0", s_off)}ldrh r1,[r8,#{(ROOT_ROWS + 6) * 2}];movs r2,#0;{call("text")}'
+        )
         # Row 0: Current camera name (+ ' *' if modified)
-        f'ldr r1,[r7];and r4,r1,#0xFF;cmp r4,#{SELECT_ROWS};bhs show_none;'
+        + f'ldr r1,[r7];and r4,r1,#0xFF;cmp r4,#{SELECT_ROWS};bhs show_none;'
         f'{call("cam_check_mod")}mov r6,r0;'
         f'mov r0,r4;{call("cam_name_ptr")}mov r1,r0;mov r2,sp;movs r3,#0;'
         'cp:ldrb r0,[r1,r3];cmp r0,#0;beq cp_end;strb r0,[r2,r3];adds r3,#1;cmp r3,#21;blo cp;'
@@ -502,7 +513,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         f'ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;cmp r5,#{ROOT_ROWS};bhs done;'
         'cmp r5,#0;beq open_sel;cmp r5,#1;beq open_set;'
         'cmp r5,#2;beq cyc_vig;cmp r5,#3;beq cyc_leak;cmp r5,#4;beq cyc_frame;'
-        'cmp r5,#5;beq do_wm;cmp r5,#6;beq open_pos;'
+        'cmp r5,#5;beq do_wm;cmp r5,#6;beq cyc_vol;'
         f'{call("camsave_open")}b done;'
         f'cyc_vig:{call("cam_get")}cmp r0,#0;beq done;mov r6,r0;ldr r5,[r6,#{VIGNETTE_FIELD}];'
         f'adds r1,r5,#1;and r1,r1,#3;str r1,[r6,#{VIGNETTE_FIELD}];dmb ish;'
@@ -519,8 +530,18 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         f'refresh:{call("cam_page_labels")}movs r0,#2;{c("r1", ROOT_PAGE_INDEX)}{n(0x1045f732)}b done;'
         f'open_sel:{call("camsel_open")}b done;'
         f'open_set:{call("camset_open")}b done;'
-        f'open_pos:{call("camwmpos_open")}'
-        'done:movs r0,#0;pop {r4-r6,pc};'
+        + (
+            f'cyc_vol:{call("get")}cmp r0,#0;beq done;mov r6,r0;ldr r5,[r6,#{SND_VOL}];'
+            f'cmp r5,#{len(VOLUME_LEVELS) - 1};it hi;movhi r5,#0;'
+            f'adds r1,r5,#1;cmp r1,#{len(VOLUME_LEVELS) - 1};it hi;movhi r1,#0;'
+            f'str r1,[r6,#{SND_VOL}];movs r0,#0;str r0,[r6,#{RESULT}];'
+            f'{call("rescale")}cmp r0,#1;beq cv_save;'
+            f'str r5,[r6,#{SND_VOL}];b popup;'
+            f'cv_save:{call("save_settings")}cmp r0,#1;beq refresh;b popup;'
+            if has_sound else
+            'cyc_vol:b done;'
+        )
+        + 'done:movs r0,#0;pop {r4-r6,pc};'
     )
 
     codes['camsel_rows'] = (

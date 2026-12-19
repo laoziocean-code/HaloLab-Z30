@@ -54,10 +54,16 @@ class HostCameraProfileTests(unittest.TestCase):
         v500t = by_id[host.PROFILE_V3_500T]
         self.assertEqual((v500t.lut_slot, v500t.aspect_idx, v500t.leak_mode, v500t.frame_mode), (6, 5, 2, 0))
         cmono = by_id[host.PROFILE_CLOUD_MONO]
-        self.assertEqual((cmono.np3_slot, cmono.aspect_idx, cmono.halation, cmono.vignette), (6, 6, 0, 2))
+        self.assertEqual((cmono.np3_slot, cmono.aspect_idx, cmono.halation, cmono.vignette), (6, 0, 0, 0))
         cvivid = by_id[host.PROFILE_CLOUD_VIVID]
         self.assertEqual((cvivid.np3_slot, cvivid.vignette, cvivid.leak_mode, cvivid.frame_mode, cvivid.skin_level),
                          (3, 0, 0, 0, 0))
+        # All 6 Cloud presets are pure Direct-ISP filters (zero extra post-processing or shutter sound)
+        for cp in host.CLOUD_PROFILES:
+            self.assertEqual((cp.aspect_idx, cp.skin_level, cp.soft_style, cp.halation,
+                              cp.grain_style, cp.vignette, cp.leak_mode, cp.frame_mode,
+                              cp.stamp_mode, cp.shutter_en),
+                             (0, 0, 0, 0, 0, 0, 0, 0, 0, 0), cp.name)
 
         for p in (*host.DEFAULT_CUSTOMS, *host.BUILTIN_PROFILES):
             w1, w2 = host.pack_profile_words(p)
@@ -254,7 +260,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
                 self.assertEqual(st['hal'], p.halation, p.name)
                 self.assertEqual((st['soft_style'], st['soft_level']), (p.soft_style, p.soft_level), p.name)
                 self.assertEqual(fx.call(self.cam_check_mod, ()), 0, f'{p.name} should match cleanly')
-            self.assertEqual(len(snd_calls), 13)
+            self.assertEqual(len(snd_calls), len(host.FILM_PROFILES))
 
             # Tweak vignette on top of GR3 Positive -> modified must report 1.
             fx.u.mem_write(fx.state + self.cam['state_offset'] + 296, struct.pack('<I', 3))
@@ -282,7 +288,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
                 self.assertEqual(fx2.call(self.cam_apply, (0, 0)), 1)          # Custom 1 = Cloud Mono
                 self.assertEqual(fx2.word(self.plut['state_offset']), 0)
                 self.assertEqual(fx2.word(self.np3['state_offset']), 6)
-                self.assertEqual(fx2.word(self.aspect['state_offset']), 6)
+                self.assertEqual(fx2.word(self.aspect['state_offset']), 0)
             finally:
                 for h in hooks2:
                     fx2.u.hook_del(h)

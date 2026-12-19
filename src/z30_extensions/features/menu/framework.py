@@ -23,10 +23,10 @@ from .slots import BLOCKS, check_refresh, shared
 # whose build has one member puts that member straight on the root; an empty one
 # is left out; a root that would hold a single category lists its members instead.
 # A None title marks a member that is always a root row (the sound's own group page).
-CATEGORIES = (('camera', None, ('cam',)),
+CATEGORIES = (('camera', None, ('cam', 'pose')),
               ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'halation', 'grain', 'stamp')),
-              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait', 'pose')),
+              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait')),
               ('video', 'Video', ('bitrate', 'gyro')),
               ('sound', None, ('sound',)),
               ('net', None, ('netpr',)),     # v96: network priority, always a root row

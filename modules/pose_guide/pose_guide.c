@@ -211,11 +211,11 @@ static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
         s32 ny1 = (s32)rd_u16(s + 6u);
         s32 r0x, r0y, r1x, r1y;
         if (render_ori == RENDER_CCW) {
-            r0x = ny0; r0y = COORD_MAX - nx0;
-            r1x = ny1; r1y = COORD_MAX - nx1;
-        } else if (render_ori == RENDER_CW) {
             r0x = COORD_MAX - ny0; r0y = nx0;
             r1x = COORD_MAX - ny1; r1y = nx1;
+        } else if (render_ori == RENDER_CW) {
+            r0x = ny0; r0y = COORD_MAX - nx0;
+            r1x = ny1; r1y = COORD_MAX - nx1;
         } else {
             r0x = nx0; r0y = ny0;
             r1x = nx1; r1y = ny1;

@@ -227,7 +227,7 @@ class NativeFilmFinishParityTests(unittest.TestCase):
 
             out_y = bytes(uc.mem_read(yb, ysz))
             short = min(w, h)
-            bot = (short // 10 if frame_mode == 1 else short // 8) & ~1
+            bot = (short // 11 if frame_mode == 1 else short // 9) & ~1
             # Assert dark ink (Y=44) exists CENTERED inside the white bottom bar, nowhere else!
             dark_xs = []
             dark_ys = []

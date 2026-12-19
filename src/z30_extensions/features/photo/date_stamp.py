@@ -268,7 +268,7 @@ def _draw(table, get=None, cam_frame_offset=None):
         # pos_bar: center inside white bottom bar across landscape / CCW / CW orientations.
         f'pos_bar:ldrh r3,[r4,#0xA];ldrh r10,[r4,#0xC];'
         f'mov r6,r3;cmp r10,r6;it lo;movlo r6,r10;'
-        f'ldr r12,[r11,#{F_FRAME}];cmp r12,#1;bne pb_pol;movs r12,#10;b pb_div;pb_pol:movs r12,#8;'
+        f'ldr r12,[r11,#{F_FRAME}];cmp r12,#1;bne pb_pol;movs r12,#11;b pb_div;pb_pol:movs r12,#9;'
         f'pb_div:udiv r6,r6,r12;bic r6,r6,#1;'
         f'ldr r2,[r11,#{F_ORIENT}];cmp r2,#{host.ORIENT_CCW};beq pb_ccw;cmp r2,#{host.ORIENT_CW};beq pb_cw;'
         # Landscape: x centered in width, y centered in [h-bot..h]

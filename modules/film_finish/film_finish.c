@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
- * Film Finish post-hook: optical vignette, soft warm light leak, and white
- * gallery/Polaroid border frames rendered directly onto the main JPEG Y/C
- * planes (NV16 / NV12). Never touches NEF sensor data.
+ * Film Finish post-hook (v7 fast edition): optical vignette (center-skipping),
+ * rich amber-orange film light leak (1D precomputed lookup, zero inner division),
+ * and refined gallery/Polaroid white border frames (u32 word fills) rendered
+ * directly onto the main JPEG Y/C planes (NV16 / NV12). Never touches NEF.
  * Pixel contract matches z30_extensions.host.film_finish.apply_film_finish.
  */
+
+#include <stdint.h>
 
 typedef unsigned int u32;
 typedef int s32;
@@ -19,7 +22,6 @@ struct ff_call {
     u32 *cam_state;     /* camera_profile state block */
 };
 
-/* Offsets inside camera_profile state block (must match camera_profile.c v3). */
 enum {
     CS_ACTIVE_ID = 0,
     CS_VIGNETTE  = 74,  /* +296: 0=OFF, 1=Low, 2=Mid, 3=High */
@@ -39,14 +41,18 @@ enum {
 #define ORIENT_CW        2u
 
 #define VIGNETTE_START    128
-#define VIGNETTE_MIN_GAIN 96
+#define VIGNETTE_MIN_GAIN 92
 
-#define LEAK_CB 92u
-#define LEAK_CR 178u
+/* Rich amber-orange film burn (saturated warm chroma, restrained Y lift). */
+#define LEAK_CB 52u
+#define LEAK_CR 212u
+#define LEAK_LUT_MAX 1600u
 
 #define FRAME_Y  248u
 #define FRAME_CB 128u
 #define FRAME_CR 128u
+#define FRAME_Y4 0xF8F8F8F8u
+#define FRAME_C4 0x80808080u
 
 #ifdef HOST_TEST
 #define CACHE_CLEAN_INVALIDATE(p, n) do { (void)(p); (void)(n); } while (0)
@@ -75,6 +81,23 @@ static inline u8 clamp_u8(s32 v)
     if (v < 0) return 0u;
     if (v > 255) return 255u;
     return (u8)v;
+}
+
+static inline u32 isqrt_u32(u32 v)
+{
+    u32 res = 0u;
+    u32 bit = 1u << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= res + bit) {
+            v -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
 }
 
 #ifndef HOST_TEST
@@ -120,6 +143,33 @@ static u32 check_pages(u32 begin, u32 end)
 }
 #endif
 
+static void fill_span_u32(u8 *dst, u32 span, u32 pat4, u8 b0, u8 b1)
+{
+    u32 i = 0u;
+    while (i < span && (((u32)(uintptr_t)(dst + i)) & 3u)) {
+        dst[i] = (i & 1u) ? b1 : b0;
+        i++;
+    }
+    if (i < span && (i & 1u)) {
+        /* Swap pattern phase if unaligned start was odd (chroma never hits this since rx0 is even). */
+        u32 pswap = ((pat4 & 0xFFu) << 8) | ((pat4 >> 8) & 0xFFu);
+        pswap |= (pswap << 16);
+        while (i + 4u <= span) {
+            *(u32 *)(dst + i) = pswap;
+            i += 4u;
+        }
+    } else {
+        while (i + 4u <= span) {
+            *(u32 *)(dst + i) = pat4;
+            i += 4u;
+        }
+    }
+    while (i < span) {
+        dst[i] = (i & 1u) ? b1 : b0;
+        i++;
+    }
+}
+
 static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
                       u32 fmt, u32 rx0, u32 ry0, u32 rx1, u32 ry1, u32 maintain)
 {
@@ -132,15 +182,12 @@ static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pi
     u32 is_420 = (fmt == 2u);
     for (u32 y = ry0; y < ry1; ++y) {
         u8 *yr = yb + y * pitch_y + rx0;
-        for (u32 i = 0u; i < span; ++i) yr[i] = FRAME_Y;
+        fill_span_u32(yr, span, FRAME_Y4, FRAME_Y, FRAME_Y);
         if (maintain) CACHE_CLEAN(yr, span);
         if (!is_420 || ((y & 1u) == 0u)) {
             u32 cy = is_420 ? (y >> 1) : y;
             u8 *cr = cb + cy * pitch_c + rx0;
-            for (u32 i = 0u; i < span; i += 2u) {
-                cr[i] = FRAME_CB;
-                cr[i + 1u] = FRAME_CR;
-            }
+            fill_span_u32(cr, span, FRAME_C4, FRAME_CB, FRAME_CR);
             if (maintain) CACHE_CLEAN(cr, span);
         }
     }
@@ -149,46 +196,90 @@ static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pi
 static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level,
                            u32 x_lo, u32 x_hi, u32 y_lo, u32 y_hi, u32 maintain)
 {
-    static const s32 K_TBL[4] = { 0, 42, 88, 140 };
+    static const s32 K_TBL[4] = { 0, 44, 92, 148 };
     s32 k = K_TBL[level & 3u];
     if (!k || x_lo >= x_hi || y_lo >= y_hi) return;
     s32 w = (s32)width;
     s32 h = (s32)height;
-    /* Division-free Q16 incremental stepping across inner loop (~10x faster on Cortex-A7). */
+    /* Division-free Q16 stepping + exact center-circle skip (zero I/O on untouched center!). */
     s32 step_x = (512 << 16) / w;
     s32 step_y = (512 << 16) / h;
     s32 nx0_q = (s32)((((long long)(1 - w)) * (256LL << 16)) / w);
     s32 ny0_q = (s32)((((long long)(1 - h)) * (256LL << 16)) / h);
-    s32 row_nx_start = nx0_q + (s32)x_lo * step_x;
+
     for (u32 y = y_lo; y < y_hi; ++y) {
         s32 ny = (ny0_q + (s32)y * step_y) >> 16;
         s32 ny2 = (ny * ny) >> 8;
+        s32 rem = VIGNETTE_START - ny2;
         u8 *yr = yb + y * pitch_y;
-        if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, x_hi - x_lo);
-        s32 nx_q = row_nx_start;
-        u32 touched = 0u;
-        for (u32 x = x_lo; x < x_hi; ++x) {
-            s32 nx = nx_q >> 16;
-            nx_q += step_x;
-            s32 r2 = ((nx * nx) >> 8) + ny2;
-            if (r2 > VIGNETTE_START) {
-                s32 d = r2 - VIGNETTE_START;
-                s32 gain = 256 - ((d * k) >> 9);
+        if (rem < 0) {
+            /* Entire row outside center circle. */
+            if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, x_hi - x_lo);
+            s32 nx_q = nx0_q + (s32)x_lo * step_x;
+            for (u32 x = x_lo; x < x_hi; ++x) {
+                s32 nx = nx_q >> 16;
+                nx_q += step_x;
+                s32 r2 = ((nx * nx) >> 8) + ny2;
+                s32 gain = 256 - (((r2 - VIGNETTE_START) * k) >> 9);
                 if (gain < VIGNETTE_MIN_GAIN) gain = VIGNETTE_MIN_GAIN;
                 yr[x] = (u8)(((s32)yr[x] * gain) >> 8);
-                touched = 1u;
+            }
+            if (maintain) CACHE_CLEAN(yr + x_lo, x_hi - x_lo);
+        } else {
+            /* Compute max |nx| strictly inside center circle: ((nx*nx)>>8) <= rem. */
+            u32 max_nx = isqrt_u32((u32)((rem + 1) << 8) - 1u);
+            s32 inner_l_q = (-(s32)max_nx << 16) - nx0_q;
+            s32 inner_r_q = (((s32)max_nx + 1) << 16) - nx0_q;
+            s32 il = (inner_l_q + step_x - 1) / step_x;
+            s32 ir = inner_r_q / step_x;
+            if (il < (s32)x_lo) il = (s32)x_lo;
+            if (ir > (s32)x_hi) ir = (s32)x_hi;
+            /* Process left wing [x_lo, il) */
+            if ((s32)x_lo < il) {
+                u32 lw = (u32)il - x_lo;
+                if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, lw);
+                s32 nx_q = nx0_q + (s32)x_lo * step_x;
+                for (u32 x = x_lo; x < (u32)il; ++x) {
+                    s32 nx = nx_q >> 16;
+                    nx_q += step_x;
+                    s32 r2 = ((nx * nx) >> 8) + ny2;
+                    if (r2 > VIGNETTE_START) {
+                        s32 gain = 256 - (((r2 - VIGNETTE_START) * k) >> 9);
+                        if (gain < VIGNETTE_MIN_GAIN) gain = VIGNETTE_MIN_GAIN;
+                        yr[x] = (u8)(((s32)yr[x] * gain) >> 8);
+                    }
+                }
+                if (maintain) CACHE_CLEAN(yr + x_lo, lw);
+            }
+            /* Process right wing [ir, x_hi) */
+            if (ir < (s32)x_hi) {
+                u32 rx0 = (ir < (s32)x_lo) ? x_lo : (u32)ir;
+                u32 rw = x_hi - rx0;
+                if (maintain) CACHE_CLEAN_INVALIDATE(yr + rx0, rw);
+                s32 nx_q = nx0_q + (s32)rx0 * step_x;
+                for (u32 x = rx0; x < x_hi; ++x) {
+                    s32 nx = nx_q >> 16;
+                    nx_q += step_x;
+                    s32 r2 = ((nx * nx) >> 8) + ny2;
+                    if (r2 > VIGNETTE_START) {
+                        s32 gain = 256 - (((r2 - VIGNETTE_START) * k) >> 9);
+                        if (gain < VIGNETTE_MIN_GAIN) gain = VIGNETTE_MIN_GAIN;
+                        yr[x] = (u8)(((s32)yr[x] * gain) >> 8);
+                    }
+                }
+                if (maintain) CACHE_CLEAN(yr + rx0, rw);
             }
         }
-        if (maintain && touched) CACHE_CLEAN(yr + x_lo, x_hi - x_lo);
     }
 }
 
 static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
-                       u32 fmt, u32 mode, u32 ori, u32 seed, u32 maintain)
+                       u32 fmt, u32 mode, u32 ori, u32 seed,
+                       u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
 {
-    static const u32 PEAK_TBL[4] = { 0u, 60u, 122u, 92u };
+    static const u32 PEAK_TBL[4] = { 0u, 112u, 184u, 148u };
     u32 peak = PEAK_TBL[mode & 3u];
-    if (!peak) return;
+    if (!peak || fx_lo >= fx_hi || fy_lo >= fy_hi) return;
     u32 edge = (mode == 3u) ? (seed & 3u) : ((mode == 1u) ? 0u : 1u);
     u32 mapped = edge;
     if (ori == ORIENT_CCW) {
@@ -199,90 +290,108 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
         mapped = M_CW[edge];
     }
     u32 is_420 = (fmt == 2u);
+    u16 w_lut[LEAK_LUT_MAX];
+
     if (mapped == 0u || mapped == 1u) {
         u32 span = (width / 5u) & ~1u;
         if (span < 2u) span = 2u;
+        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
+        for (u32 d = 0u; d < span; ++d) {
+            u32 t = ((span - d) * 256u) / span;
+            w_lut[d] = (u16)((t * t) >> 8);
+        }
         u32 x0 = (mapped == 0u) ? 0u : (width - span);
         u32 x1 = x0 + span;
+        u32 ax0 = (x0 < fx_lo) ? fx_lo : x0;
+        u32 ax1 = (x1 > fx_hi) ? fx_hi : x1;
+        if (ax0 >= ax1) return;
         s32 cy = (seed & 4u) ? (s32)(height / 3u) : (s32)((2u * height) / 3u);
         s32 half_h = (s32)(height / 2u);
         if (half_h < 1) half_h = 1;
-        for (u32 y = 0u; y < height; ++y) {
+        u32 c_x0 = ax0 & ~1u;
+        u32 c_span = ((ax1 + 1u) & ~1u) - c_x0;
+        for (u32 y = fy_lo; y < fy_hi; ++y) {
             s32 vy = (s32)y - cy;
             if (vy < 0) vy = -vy;
-            s32 v_w = (vy >= half_h) ? 128 : (128 + ((half_h - vy) * 128) / half_h);
+            u32 v_w = (vy >= half_h) ? 112u : (112u + (u32)(((half_h - vy) * 144) / half_h));
+            u32 row_pk = (v_w * peak) >> 8;
             u8 *yr = yb + y * pitch_y;
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
             u8 *cr = cb + cy_row * pitch_c;
             if (maintain) {
-                CACHE_CLEAN_INVALIDATE(yr + x0, span);
-                if (do_c) CACHE_CLEAN_INVALIDATE(cr + x0, span);
+                CACHE_CLEAN_INVALIDATE(yr + ax0, ax1 - ax0);
+                if (do_c) CACHE_CLEAN_INVALIDATE(cr + c_x0, c_span);
             }
-            for (u32 x = x0; x < x1; ++x) {
+            for (u32 x = ax0; x < ax1; ++x) {
                 u32 dist = (mapped == 0u) ? (x - x0) : (x1 - 1u - x);
-                u32 t = ((span - dist) * 256u) / span;
-                u32 w = (t * t) >> 8;
-                w = (w * (u32)v_w) >> 8;
-                u32 a = (w * peak) >> 8;
+                u32 a = ((u32)w_lut[dist] * row_pk) >> 8;
                 if (!a) continue;
+                /* Restrained luma lift + full warm amber-orange chroma blend (zero milky haze). */
                 u32 yv = yr[x];
-                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a) >> 8));
+                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
                 if (do_c && ((x & 1u) == 0u)) {
-                    u32 ac = a >> 1;
-                    if (ac) {
-                        u32 inv = 256u - ac;
-                        cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
-                        cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
-                    }
+                    u32 ac = a;
+                    if (ac > 240u) ac = 240u;
+                    u32 inv = 256u - ac;
+                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
+                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
                 }
             }
             if (maintain) {
-                CACHE_CLEAN(yr + x0, span);
-                if (do_c) CACHE_CLEAN(cr + x0, span);
+                CACHE_CLEAN(yr + ax0, ax1 - ax0);
+                if (do_c) CACHE_CLEAN(cr + c_x0, c_span);
             }
         }
     } else {
         u32 span = (height / 5u) & ~1u;
         if (span < 2u) span = 2u;
+        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
+        for (u32 d = 0u; d < span; ++d) {
+            u32 t = ((span - d) * 256u) / span;
+            w_lut[d] = (u16)((t * t) >> 8);
+        }
         u32 y0 = (mapped == 2u) ? 0u : (height - span);
         u32 y1 = y0 + span;
+        u32 ay0 = (y0 < fy_lo) ? fy_lo : y0;
+        u32 ay1 = (y1 > fy_hi) ? fy_hi : y1;
+        if (ay0 >= ay1) return;
         s32 cx = (seed & 4u) ? (s32)(width / 3u) : (s32)((2u * width) / 3u);
         s32 half_w = (s32)(width / 2u);
         if (half_w < 1) half_w = 1;
-        for (u32 y = y0; y < y1; ++y) {
+        /* Precompute horizontal envelope once (zero division inside row loop!). */
+        u32 inv_half_w = ((u32)(144u << 16)) / (u32)half_w;
+        for (u32 y = ay0; y < ay1; ++y) {
             u32 dist = (mapped == 2u) ? (y - y0) : (y1 - 1u - y);
-            u32 t = ((span - dist) * 256u) / span;
-            u32 wy = (t * t) >> 8;
+            u32 wy = ((u32)w_lut[dist] * peak) >> 8;
+            if (!wy) continue;
             u8 *yr = yb + y * pitch_y;
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
             u8 *cr = cb + cy_row * pitch_c;
             if (maintain) {
-                CACHE_CLEAN_INVALIDATE(yr, width);
-                if (do_c) CACHE_CLEAN_INVALIDATE(cr, width);
+                CACHE_CLEAN_INVALIDATE(yr + fx_lo, fx_hi - fx_lo);
+                if (do_c) CACHE_CLEAN_INVALIDATE(cr + (fx_lo & ~1u), ((fx_hi + 1u) & ~1u) - (fx_lo & ~1u));
             }
-            for (u32 x = 0u; x < width; ++x) {
+            for (u32 x = fx_lo; x < fx_hi; ++x) {
                 s32 vx = (s32)x - cx;
                 if (vx < 0) vx = -vx;
-                s32 v_w = (vx >= half_w) ? 128 : (128 + ((half_w - vx) * 128) / half_w);
-                u32 w = (wy * (u32)v_w) >> 8;
-                u32 a = (w * peak) >> 8;
+                u32 v_w = (vx >= half_w) ? 112u : (112u + (((u32)(half_w - vx) * inv_half_w) >> 16));
+                u32 a = (wy * v_w) >> 8;
                 if (!a) continue;
                 u32 yv = yr[x];
-                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a) >> 8));
+                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
                 if (do_c && ((x & 1u) == 0u)) {
-                    u32 ac = a >> 1;
-                    if (ac) {
-                        u32 inv = 256u - ac;
-                        cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
-                        cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
-                    }
+                    u32 ac = a;
+                    if (ac > 240u) ac = 240u;
+                    u32 inv = 256u - ac;
+                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
+                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
                 }
             }
             if (maintain) {
-                CACHE_CLEAN(yr, width);
-                if (do_c) CACHE_CLEAN(cr, width);
+                CACHE_CLEAN(yr + fx_lo, fx_hi - fx_lo);
+                if (do_c) CACHE_CLEAN(cr + (fx_lo & ~1u), ((fx_hi + 1u) & ~1u) - (fx_lo & ~1u));
             }
         }
     }
@@ -342,8 +451,9 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     u32 top = 0u, bottom = 0u, left = 0u, right = 0u;
     if (frame) {
         u32 short_s = (width < height) ? width : height;
-        u32 bot = (frame == 1u) ? ((short_s / 10u) & ~1u) : ((short_s / 8u) & ~1u);
-        u32 side = (frame == 1u) ? 0u : ((short_s / 28u) & ~1u);
+        /* Refined gallery proportions matching mobile-camera Leica/Hasselblad frames. */
+        u32 bot = (frame == 1u) ? ((short_s / 11u) & ~1u) : ((short_s / 9u) & ~1u);
+        u32 side = (frame == 1u) ? 0u : ((short_s / 30u) & ~1u);
         top = side; bottom = side; left = side; right = side;
         if (ori == ORIENT_CCW) right = bot;
         else if (ori == ORIENT_CW) left = bot;
@@ -356,12 +466,12 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     }
     if (leak) {
 #ifdef HOST_TEST
-        u32 seed = c->cam_state[CS_ACTIVE_ID] >> 16; /* deterministic test hook */
+        u32 seed = c->cam_state[CS_ACTIVE_ID] >> 16;
 #else
         u32 seed = MS_CLOCK_VAL ^ (width << 3) ^ (height << 1);
 #endif
         apply_leak((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt,
-                   leak, ori, seed, maintain);
+                   leak, ori, seed, left, width - right, top, height - bottom, maintain);
     }
     if (frame) {
         if (top) fill_rect((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt, 0u, 0u, width, top, maintain);
