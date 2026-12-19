@@ -148,6 +148,7 @@ def _np3_core_asm(np3_cache, np3_hdr_buf, np3_mipu_buf, off_str, empty_str, stoc
         f'dmb sy;{c("r0", MIPU_MAGIC)}str r0,[r8,#0];dmb sy;'
         f'nap_refresh:{c("r4", stock_snap)}ldr r0,[r4,#{pl.SNAP_GEN}];adds r0,#1;str r0,[r4,#{pl.SNAP_GEN}];'
         f'{c("r1", stock_snap + pl.STOCK_SNAP_BYTES)}str r0,[r1,#{pl.SNAP_GEN}];dmb sy;mov r5,r0;'
+        'tst r9,#2;bne nap_ret;'
         f'{c("r0", pl.VG_UI_PHASE)}ldrb r0,[r0];cmp r0,#1;beq nap_ph_ok;cmp r0,#2;bne nap_ret;'
         # Never call PROP_SET + RTOS_SLEEP inside i-menu (VG_VIEW_KIND == IMENU_VIEW).
         'nap_ph_ok:'

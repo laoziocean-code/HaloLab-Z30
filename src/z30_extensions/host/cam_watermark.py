@@ -57,7 +57,7 @@ BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], s
     ('HALOLAB Z30',     'CUSTOM 3',       (116, 206, 158), (246, 248, 246), 'aperture',   False),
     ('HALOLAB Z30',     'CUSTOM 4',       (236, 146, 112), (248, 246, 242), 'aperture',   False),
     ('HALOLAB Z30',     'CUSTOM 5',       (194, 160, 232), (248, 248, 250), 'aperture',   False),
-    ('HASSELBLAD LOOK', 'C-HASSY-PORT',   (240, 116, 36),  (248, 246, 242), 'hasselblad', False),  # 5
+    ('HASSELBLAD LOOK', 'C-HASSY-PORT',   (240, 116, 36),  (248, 246, 242), 'hasselblad', True),   # 5
     ('NIKON Z COLOR',   'C-NIKON-SCENE',  (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 6
     ('CLASSIC CHROME',  'C-FUJI-CC',      (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 7
     ('JAPANESE AIRY',   'C-FUJI-AIRY',    (72, 178, 224),  (248, 250, 252), 'fujifilm',   True),   # 8
@@ -188,14 +188,18 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         dt.text((tx, ty), txt, fill=255, font=f_nk)
 
     elif kind == 'hasselblad':
-        # Classic Hasselblad orange geometric crest + crisp bold serif 'H'
+        # Classic Hasselblad solid orange rounded badge with white inner frame & crisp bold 'H'
         r = min(ew, eh) // 2 - 4 * s
-        da.rectangle((cx - r, cy - r, cx + r, cy + r), outline=255, width=6 * s)
-        da.rectangle((cx - r + 11 * s, cy - r + 11 * s, cx + r - 11 * s, cy + r - 11 * s), outline=255, width=3 * s)
-        f_h = _find_font(int(r * 1.18), bold=True, serif=False)
-        bb = da.textbbox((0, 0), 'H', font=f_h)
+        x0, y0, x1, y1 = cx - r, cy - r, cx + r, cy + r
+        da.rounded_rectangle((x0, y0, x1, y1), radius=12 * s, fill=255)
+        dt.rounded_rectangle((x0 + 9 * s, y0 + 9 * s, x1 - 9 * s, y1 - 9 * s),
+                             radius=7 * s, outline=255, width=3 * s)
+        f_h = _find_font(int(r * 1.16), bold=True, serif=False)
+        bb = dt.textbbox((0, 0), 'H', font=f_h)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        da.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1] - 2 * s), 'H', fill=255, font=f_h)
+        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1] - 2 * s), 'H', fill=255, font=f_h)
+        # Signature bottom accent bar below the 'H'
+        dt.rectangle((x0 + 22 * s, y1 - 16 * s, x1 - 22 * s, y1 - 12 * s), fill=255)
 
     elif kind == 'ilford':
         # Classic Ilford darkroom solid rectangle with stark white bold 'ILFORD'

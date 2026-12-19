@@ -1334,34 +1334,13 @@ def add(plan):
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#32;str r0,[r7,#{STRIP_DIRTY}];"
                       f"c0_n_title:mov r0,r4;{fn('imenu_np3_title')}b c0_out;c0_nn:")
     if 'cam' in by_key:
-        # Defer full apply + WL.CFG write to imenu_strip_exit; update LUT/NP3 live preview + title live.
-        cam_prev_cb0 = ''
-        if plut_core_cell and 'plut' in fns:
-            cam_np3_prev = (
-                f"{n(fns['np3']['np3_get'])}cmp r0,#0;beq c0_c_pgo;"
-                f"{c('r3', np3_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
-                f"mov r1,r8;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;adds r3,#5;blx r3;"
-                if np3_core_cell and 'np3' in fns else ''
-            )
-            cam_prev_cb0 = (
-                f"push {{r8}};"
-                f"cmp r4,#{cp_host.CUSTOM_COUNT};bhs c0_c_preset;"
-                f"{n(fns['cam']['cam_get'])}cmp r0,#0;beq c0_c_pgo;"
-                f"add r0,r0,r4,lsl #3;ldr r1,[r0,#36];and r5,r1,#0x1F;ubfx r8,r1,#19,#5;b c0_c_ps;"
-                f"c0_c_preset:subs r5,r4,#{cp_host.PRESET_START};"
-                f"{c('r1', cam_lut_slots_addr)}ldrb r1,[r1,r5];"
-                f"{c('r2', cam_np3_slots_addr)}ldrb r8,[r2,r5];mov r5,r1;"
-                f"c0_c_ps:cmp r5,#0;beq c0_c_np3;movs r8,#0;"
-                f"c0_c_np3:{n(fns['plut']['plut_get'])}cmp r0,#0;beq c0_c_pgo;"
-                f"{c('r3', plut_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
-                f"adds r3,#{ENTRY_PREVIEW + 1};mov r1,r5;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;blx r3;"
-                f"{cam_np3_prev}c0_c_pgo:pop {{r8}};"
-            )
+        # Defer full apply (including plut/np3 switch, sound load, and WL.CFG write) to
+        # imenu_strip_exit so scrolling/tapping inside State-2 never races live-view MIPU
+        # or triggers PROP_SET/RTOS_SLEEP in the i-menu callback.
         cb0_cases += (f"cmp r6,#{by_key['cam']['code']};bne c0_nc;"
                       f"cmp r4,#{CAM_PROFILES - 1};bhi c0_out;"
                       f"str r4,[r7,#{STRIP_CAM_SEL}];"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#64;str r0,[r7,#{STRIP_DIRTY}];"
-                      f"{cam_prev_cb0}"
                       f"mov r0,r4;{fn('imenu_cam_title')}b c0_out;c0_nc:")
     if 'pose' in by_key:
         cb0_cases += (f"cmp r6,#{by_key['pose']['code']};bne c0_npg;"
