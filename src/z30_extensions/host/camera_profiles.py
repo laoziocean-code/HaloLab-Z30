@@ -225,32 +225,33 @@ DEFAULT_CUSTOM = DEFAULT_CUSTOMS[0]
 # 6 Popular All-Scenario Cloud Color presets (IDs 5..10): PURE Direct-ISP filter (0 ms, no extra hooks)
 CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
-        id=PROFILE_CLOUD_PORTRAIT, slug='cloud-portrait', name='Cloud Portrait', zh='云创 哈苏人像',
+        id=PROFILE_CLOUD_PORTRAIT, slug='cloud-hassy-port', name='C-Hassy-Port', zh='C-哈苏-人像',
         np3_slot=1, shutter_en=0, lut_hint='hasselblad-portrait',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_STREET, slug='cloud-scenery', name='Cloud Scenery', zh='云创 自然风光',
+        id=PROFILE_CLOUD_STREET, slug='cloud-nikon-scene', name='C-Nikon-Scene', zh='C-尼康-风光',
         np3_slot=2, shutter_en=0, lut_hint='natural-landscape',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_VIVID, slug='cloud-classic', name='Cloud Classic', zh='云创 富士正片',
+        id=PROFILE_CLOUD_VIVID, slug='cloud-fuji-cc', name='C-Fuji-CC', zh='C-富士-正片',
         np3_slot=3, shutter_en=0, lut_hint='fuji-cc',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_CINE, slug='cloud-airy', name='Cloud Airy', zh='云创 日系清新',
+        id=PROFILE_CLOUD_CINE, slug='cloud-fuji-airy', name='C-Fuji-Airy', zh='C-富士-清新',
         np3_slot=4, shutter_en=0, lut_hint='airy-day',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_NIGHT, slug='cloud-cine', name='Cloud Cine', zh='云创 青橙电影',
+        id=PROFILE_CLOUD_NIGHT, slug='cloud-cine-teal', name='C-Cine-Teal', zh='C-电影-青橙',
         np3_slot=5, shutter_en=0, lut_hint='cinema-teal',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_MONO, slug='cloud-mono', name='Cloud Mono', zh='云创 徕卡黑白',
+        id=PROFILE_CLOUD_MONO, slug='cloud-leica-mono', name='C-Leica-Mono', zh='C-徕卡-黑白',
         np3_slot=6, shutter_en=0, lut_hint='leica-mono',
     ),
 )
 
 # 7 Curated Virtual Film Camera presets (IDs 11..17): np3_slot=0, full 65^3 DLTP v5 LUT
+# Default stamp_mode=0 so the sleek dual-line EXIF+DateTime watermark owns the bottom bar cleanly.
 FILM_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
         id=PROFILE_PORTRA_400, slug='portra-400', name='Portra 400', zh='柯达 Portra 400',
@@ -264,8 +265,8 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=PROFILE_GOLD_200, slug='gold-200', name='Gold 200', zh='柯达 Gold 200',
         lut_slot=2, lut_strength=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, leak_mode=1, frame_mode=2,  # Subtle leak + Polaroid frame
-        stamp_mode=1, stamp_style=0 | STAMP_GLOW_FLAG,
+        vignette=1, leak_mode=1, frame_mode=2,  # Subtle dual-corner leak + Polaroid frame
+        stamp_mode=0, stamp_style=0,
         shutter_en=1, shutter_idx=1, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='spektra-gold-200',
     ),
@@ -273,7 +274,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=PROFILE_V3_500T, slug='v3-500t', name='Vision3 500T', zh='柯达 Vision3 500T',
         lut_slot=6, lut_strength=0, aspect_idx=5, soft_style=2, soft_level=0, halation=3,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=1, leak_mode=2, frame_mode=0,  # Warm film burn + full 2.39:1 frame
+        vignette=1, leak_mode=2, frame_mode=0,  # Warm dual-edge burn + full 2.39:1 frame
         shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='spektra-v3-500t',
     ),
@@ -282,7 +283,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=11, lut_strength=0, aspect_idx=1, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         vignette=2, leak_mode=0, frame_mode=1,  # Mid vignette + gallery white bar
-        stamp_mode=3, stamp_style=1,  # M D Y, Red
+        stamp_mode=0, stamp_style=0,
         shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
         lut_hint='fuji-nc',
     ),

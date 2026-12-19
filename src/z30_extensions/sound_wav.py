@@ -8,10 +8,12 @@ import struct
 from pathlib import Path
 
 SAMPLE_RATE = 8000
+VALID_SAMPLE_RATES = (8000, 16000, 24000, 48000)
 CHANNELS = 1
 SAMPLE_WIDTH = 2
 HEADER_SIZE = 44
-MAX_DATA_BYTES = 17280
+MAX_DATA_BYTES = 103680       # Up to 1.08 s @ 48 kHz mono 16-bit PCM
+MAX_PCM_BYTES = 207360        # 1.08 s @ 48 kHz stereo 16-bit PCM
 MAX_SAMPLES = MAX_DATA_BYTES // SAMPLE_WIDTH
 MAX_FILE_BYTES = HEADER_SIZE + MAX_DATA_BYTES
 
@@ -24,8 +26,10 @@ SOUND_SLOTS = {
 }
 
 
-def encode_canonical_wav(pcm_bytes):
-    """Wrap signed 16-bit little-endian 8 kHz mono PCM bytes in a 44-byte WAV header."""
+def encode_canonical_wav(pcm_bytes, sample_rate=SAMPLE_RATE):
+    """Wrap signed 16-bit little-endian mono PCM bytes (8/16/24/48 kHz) in a 44-byte WAV header."""
+    if sample_rate not in VALID_SAMPLE_RATES:
+        raise ValueError(f'Sample rate must be one of {VALID_SAMPLE_RATES}, got {sample_rate}')
     if not isinstance(pcm_bytes, (bytes, bytearray, memoryview)):
         raise ValueError('PCM payload must be bytes')
     data = bytes(pcm_bytes)
@@ -34,8 +38,9 @@ def encode_canonical_wav(pcm_bytes):
         raise ValueError('Audio selection is empty')
     if size % SAMPLE_WIDTH != 0:
         raise ValueError('PCM byte length must be even')
-    if size > MAX_DATA_BYTES:
-        raise ValueError(f'Audio exceeds 1.08 s limit ({size} > {MAX_DATA_BYTES} bytes)')
+    factor = 48000 // sample_rate
+    if size > MAX_DATA_BYTES or size * factor * 2 > MAX_PCM_BYTES:
+        raise ValueError(f'Audio exceeds 1.08 s limit ({size} bytes @ {sample_rate} Hz)')
     header = struct.pack(
         '<4sI4s4sIHHIIHH4sI',
         b'RIFF',
@@ -45,8 +50,8 @@ def encode_canonical_wav(pcm_bytes):
         16,
         1,
         CHANNELS,
-        SAMPLE_RATE,
-        SAMPLE_RATE * CHANNELS * SAMPLE_WIDTH,
+        sample_rate,
+        sample_rate * CHANNELS * SAMPLE_WIDTH,
         CHANNELS * SAMPLE_WIDTH,
         SAMPLE_WIDTH * 8,
         b'data',
@@ -59,7 +64,7 @@ def validate_canonical_wav(wav_bytes):
     """Verify exact camera WAV header and bounds (matches firmware audio.py validate)."""
     size = len(wav_bytes)
     if size < HEADER_SIZE + SAMPLE_WIDTH or size > MAX_FILE_BYTES:
-        raise ValueError('WAV file size out of camera bounds (46..17324 bytes)')
+        raise ValueError(f'WAV file size out of camera bounds (46..{MAX_FILE_BYTES} bytes)')
     fields = struct.unpack_from('<4sI4s4sIHHIIHH4sI', wav_bytes, 0)
     (riff, riff_size, wave_id, fmt_id, fmt_size, audio_fmt, channels,
      rate, byte_rate, block_align, bits, data_id, data_size) = fields
@@ -67,11 +72,14 @@ def validate_canonical_wav(wav_bytes):
         raise ValueError('Invalid RIFF/WAVE header')
     if fmt_id != b'fmt ' or fmt_size != 16 or audio_fmt != 1:
         raise ValueError('WAV must be uncompressed PCM with a 16-byte fmt chunk')
-    if (channels, rate, byte_rate, block_align, bits) != (1, 8000, 16000, 2, 16):
-        raise ValueError('WAV must be 8000 Hz, mono, 16-bit signed PCM')
+    if rate not in VALID_SAMPLE_RATES:
+        raise ValueError(f'WAV sample rate must be one of {VALID_SAMPLE_RATES} Hz')
+    if (channels, byte_rate, block_align, bits) != (1, rate * 2, 2, 16):
+        raise ValueError('WAV must be mono, 16-bit signed PCM with matching byte rate')
     if data_id != b'data' or data_size == 0 or data_size % 2 != 0:
         raise ValueError('Invalid or empty WAV data chunk')
-    if data_size > MAX_DATA_BYTES or data_size + HEADER_SIZE != size:
+    factor = 48000 // rate
+    if data_size > MAX_DATA_BYTES or data_size * factor * 2 > MAX_PCM_BYTES or data_size + HEADER_SIZE != size:
         raise ValueError('WAV data chunk length mismatch or exceeds 1.08 s')
     return data_size
 

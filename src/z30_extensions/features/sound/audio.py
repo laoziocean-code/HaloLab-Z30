@@ -9,7 +9,7 @@ from ...assembly import constant, invoke
 # FS_READ (0x10338414) uses SD DMA and audio playback (0x1006b7b2) reads PCM via DMA.
 CACHE_CLEAN = 0x10204B0C
 CACHE_CLEAN_INVALIDATE = 0x10204B7C
-WAV_BUF_SIZE = PCM_OFFSET - WAV_OFFSET  # 17344 bytes (64B-aligned, >= 17325)
+WAV_BUF_SIZE = PCM_OFFSET - WAV_OFFSET  # 103744 bytes (64B-aligned, >= 103725)
 # Volume gain in quarters per code, one nibble each (100% = 4/4); convert scales by it.
 if any(level % 25 or not 0 < level <= 375 for level in VOLUME_LEVELS) or len(VOLUME_LEVELS) > 8:
     raise ValueError('Volume levels must be multiples of 25% up to 375%')
@@ -32,33 +32,47 @@ def audio_code(addresses, path_table, anchor_table):
             ldr r1,[r0,#32]; {c('r2',addresses['complete']|1)} cmp r1,r2; bne {else_label};
             {call('get')} cmp r0,#0; beq {else_label}; ldr r1,[r0,#{LENGTH}]; cmp r1,#0; beq {else_label};"""
     codes['validate']=f"""
-            push {{r4,lr}}; cmp r1,#46; blo bad;
-            {c('r2',17324)} cmp r1,r2; bhi bad;
+            push {{r4-r5,lr}}; cmp r1,#46; blo bad;
+            {c('r2',MAX_DATA + 44)} cmp r1,r2; bhi bad;
             ldr r2,[r0]; {c('r3',0x46464952)} cmp r2,r3; bne bad;
             ldr r2,[r0,#4]; adds r2,#8; cmp r2,r1; bne bad;
             ldr r2,[r0,#8]; {c('r3',0x45564157)} cmp r2,r3; bne bad;
             ldr r2,[r0,#12]; {c('r3',0x20746d66)} cmp r2,r3; bne bad;
             ldr r2,[r0,#16]; cmp r2,#16; bne bad;
             ldr r2,[r0,#20]; {c('r3',0x00010001)} cmp r2,r3; bne bad;
-            ldr r2,[r0,#24]; {c('r3',8000)} cmp r2,r3; bne bad;
-            ldr r2,[r0,#28]; {c('r3',16000)} cmp r2,r3; bne bad;
+            ldr r2,[r0,#24];
+            {c('r3',48000)} cmp r2,r3; beq rate_ok;
+            {c('r3',24000)} cmp r2,r3; beq rate_ok;
+            {c('r3',16000)} cmp r2,r3; beq rate_ok;
+            {c('r3',8000)} cmp r2,r3; bne bad;
+            rate_ok:
+            udiv r5,r3,r2;
+            ldr r3,[r0,#28]; lsls r2,r2,#1; cmp r3,r2; bne bad;
             ldr r2,[r0,#32]; {c('r3',0x00100002)} cmp r2,r3; bne bad;
             ldr r2,[r0,#36]; {c('r3',0x61746164)} cmp r2,r3; bne bad;
             ldr r4,[r0,#40]; cmp r4,#0; beq bad; tst r4,#1; bne bad;
             {c('r2',MAX_DATA)} cmp r4,r2; bhi bad;
-            add r2,r4,#44; cmp r2,r1; bne bad; mov r0,r4; pop {{r4,pc}};
-            bad: movs r0,#0; pop {{r4,pc}};
+            mul r2,r4,r5; lsls r2,r2,#1; {c('r3',MAX_PCM_BYTES)} cmp r2,r3; bhi bad;
+            add r2,r4,#44; cmp r2,r1; bne bad; mov r0,r4; pop {{r4-r5,pc}};
+            bad: movs r0,#0; pop {{r4-r5,pc}};
         """
 
-    codes['convert']="""
-            push {r4-r11,lr}; sub sp,#4; mov r4,r0; mov r5,r1; lsrs r6,r2,#1;
-            add r11,r2,r2,lsl #1; lsl r11,r11,#2; movs r10,#6;
+    # Note: reads WAV sample rate from [r0, #-20] (header offset 24) to support 8/16/24/48 kHz!
+    codes['convert']=f"""
+            push {{r4-r11,lr}}; sub sp,#4; mov r4,r0; mov r5,r1; lsrs r6,r2,#1;
+            ldr r10,[r4,#-20]; {c('r0',48000)} udiv r10,r0,r10;
+            mul r11,r2,r10; lsls r11,r11,#1;
+            cmp r10,#1; bne interp_path;
+            fast48: ldrsh r0,[r4],#2; mul r0,r0,r3; asr r0,r0,#2; ssat r0,#16,r0;
+            strh r0,[r5],#2; strh r0,[r5],#2; subs r6,#1; bne fast48;
+            b conv_done;
+            interp_path:
             outer: ldrsh r7,[r4]; mov r8,r7; cmp r6,#1; beq last;
             ldrsh r8,[r4,#2]; last: sub r8,r8,r7; mul r7,r7,r10; movs r9,#0;
             inner: mla r0,r8,r9,r7; sdiv r0,r0,r10; mul r0,r0,r3; asr r0,r0,#2; ssat r0,#16,r0;
-            strh r0,[r5],#2; strh r0,[r5],#2; adds r9,#1; cmp r9,#6; bne inner;
+            strh r0,[r5],#2; strh r0,[r5],#2; adds r9,#1; cmp r9,r10; bne inner;
             adds r4,#2; subs r6,#1; bne outer;
-            mov r0,r11; add sp,#4; pop {r4-r11,pc};
+            conv_done: mov r0,r11; add sp,#4; pop {{r4-r11,pc}};
         """
 
     codes['load']=f"""
@@ -74,7 +88,7 @@ def audio_code(addresses, path_table, anchor_table):
             ldr r8,[sp,#8]; movs r0,#0; str r0,[r4,#{WAV_READY}];
             add r0,r4,#{WAV_OFFSET}; {c('r1',WAV_BUF_SIZE)} {native(CACHE_CLEAN_INVALIDATE)}
             movs r5,#0;
-            read_loop: {c('r2',17325)} subs r2,r2,r5; beq read_end;
+            read_loop: {c('r2',MAX_DATA + 45)} subs r2,r2,r5; beq read_end;
             movs r0,#0; str r0,[sp,#48];
             mov r0,sp; add r1,r4,#{WAV_OFFSET}; add r1,r1,r5; add r3,sp,#48; {native(0x10338414)}
             mov r6,r0; {c('r1',SUCCESS)} cmp r6,r1; bne read_end;
@@ -112,7 +126,8 @@ def audio_code(addresses, path_table, anchor_table):
             ldr r0,[r4,#{LENGTH}]; cmp r0,#0; beq ok;
             ldr r0,[r4,#{WAV_READY}]; cmp r0,#1; bne reload;
             add r0,r4,#{BUSY}; movs r1,#0; movs r2,#1; {call('cas')} cmp r0,#1; bne busy;
-            ldr r2,[r4,#{WAV_OFFSET+40}]; add r0,r2,r2,lsl #1; lsls r0,r0,#2;
+            ldr r2,[r4,#{WAV_OFFSET+40}]; ldr r1,[r4,#{WAV_OFFSET+24}]; cmp r1,#0; beq stale;
+            {c('r0',48000)} udiv r1,r0,r1; mul r0,r2,r1; lsls r0,r0,#1;
             ldr r1,[r4,#{LENGTH}]; cmp r0,r1; bne stale;
             {volume_factor()} add r0,r4,#{WAV_OFFSET+44}; {c('r1',PCM_OFFSET)} add r1,r4,r1; {call('convert')}
             mov r5,r0; {c('r0',PCM_OFFSET)} add r0,r4,r0; mov r1,r5; {native(CACHE_CLEAN)}

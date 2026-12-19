@@ -233,7 +233,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
         # Also check that full 411-byte default CAM_NAMES.TXT template parses all 11 entries cleanly!
         full_tpl = host.default_cam_names_template().replace('\n', '\r\n').encode('utf-8')
         fx_tpl = self._fixture({host.NAMES_CAMERA_PATH: full_tpl})
-        self.assertEqual(self._read_cstr(fx_tpl, fx_tpl.call(self.cam_name_ptr, (10,))), 'Cloud Mono')
+        self.assertEqual(self._read_cstr(fx_tpl, fx_tpl.call(self.cam_name_ptr, (10,))), 'C-Leica-Mono')
 
     def test_all_5c_6n_7f_apply_names_mutual_exclusion_and_reboot(self):
         names_file = (

@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
- * Mobile-style camera-brand logo + live EXIF watermark (v2).
- *   - Bottom-Left  : large stylized camera-brand emblem + simulated model name
- *   - Bottom-Right : live shooting EXIF specs (e.g. "35mm  f/1.8  1/250s  ISO400")
- * On white frames (Bar: short/11, Polaroid: short/9 + side short/30), both left
- * logo and right EXIF align vertically centered on the white bottom bar in crisp
- * charcoal ink (Y=38) with no muddy drop shadow, preserving brand accent colors.
+ * Classic camera-brand logo + dual-line live EXIF/date watermark (v3).
+ *   - Bottom-Left  : large classic brand logo + simulated model name
+ *   - Bottom-Right : Line 1 (Bold)    "21mm  f/4.0  1/30s  ISO800"
+ *                    Line 2 (Regular) "2026.12.19  20:41" (from info + 0x2624)
  * Pixel contract matches z30_extensions.host.cam_watermark.apply_frame.
  */
 
@@ -20,7 +18,7 @@ struct wm_call {
     const u8 *ctx;      /* capture context (r4) */
     u32 site;           /* return address of the encode call (site + 5) */
     u32 *cam_state;     /* camera_profile state block */
-    const u8 *atlas;    /* v2 atlas: <II count, exif_off, 18x16B entries, RLE, EXF1 */
+    const u8 *atlas;    /* v3 atlas: <II count, exif_off, 18x16B entries, RLE, EXF2 */
     u32 focal_num;      /* focal length numerator */
     u32 focal_den;      /* focal length denominator */
     u32 f_num;          /* aperture numerator */
@@ -30,40 +28,40 @@ struct wm_call {
     u32 iso;            /* ISO speed (e.g. 400) */
 };
 
-/* Offsets inside camera_profile state block (matches camera_profile_ui.py). */
 enum {
-    CS_ACTIVE_ID = 0,   /* +0:   active_id (0..17, 0xFF = none) */
+    CS_ACTIVE_ID  = 0,  /* +0:   active_id (0..17, 0xFF = none) */
     CS_WM_ENABLED = 6,  /* +24:  1 = enabled, 0 = off */
-    CS_FRAME = 76,      /* +304: 0=OFF, 1=Bar, 2=Polaroid (white frame mode) */
+    CS_FRAME      = 76, /* +304: 0=OFF, 1=Bar, 2=Polaroid */
 };
 
 enum {
-    CODE_TRANS = 0,
-    CODE_SHADOW_LO = 1,
-    CODE_SHADOW_HI = 2,
-    CODE_TEXT_HALF = 3,
-    CODE_TEXT_FULL = 4,
+    CODE_TRANS       = 0,
+    CODE_SHADOW_LO   = 1,
+    CODE_SHADOW_HI   = 2,
+    CODE_TEXT_HALF   = 3,
+    CODE_TEXT_FULL   = 4,
     CODE_ACCENT_HALF = 5,
     CODE_ACCENT_FULL = 6,
-    CODE_SKIP_EXT = 7,
+    CODE_SKIP_EXT    = 7,
 };
 
 #define BADGE_MAX_COUNT  18u
-#define EXIF_MAGIC       0x31465845u /* 'EXF1' */
+#define EXIF_MAGIC       0x32465845u /* 'EXF2' */
 #define EXIF_BUF_MAX     64u
 
-#define SITE_MAIN      0x100A619Du
-#define INFO_FIELD     0x3A4u
-#define KIND_OFFSET    0x228u
-#define ORIENT_OFFSET  0x2615u
-#define KIND_RAW_JPEG  0u
-#define KIND_JPEG      3u
+#define SITE_MAIN        0x100A619Du
+#define INFO_FIELD       0x3A4u
+#define KIND_OFFSET      0x228u
+#define ORIENT_OFFSET    0x2615u
+#define DATE_OFFSET      0x2624u
+#define KIND_RAW_JPEG    0u
+#define KIND_JPEG        3u
 
 #define ORIENT_LANDSCAPE 0u
 #define ORIENT_CCW       1u
 #define ORIENT_CW        2u
 
-#define MARGIN_X_DIVISOR 28u
+#define MARGIN_X_DIVISOR 26u
 #define MARGIN_Y_DIVISOR 20u
 
 #define ENTRY_ATTR __attribute__((section(".text.entry")))
@@ -129,6 +127,14 @@ static u32 check_pages(u32 begin, u32 end)
 }
 #endif
 
+static u32 bar_height(u32 width, u32 height, u32 frame_mode)
+{
+    u32 short_s = (width < height) ? width : height;
+    if (frame_mode == 1u) return (short_s / 11u) & ~1u;
+    if (frame_mode == 2u) return (short_s / 9u) & ~1u;
+    return 0u;
+}
+
 static u32 compute_origin(u32 width, u32 height, u32 box_w, u32 box_h,
                           u32 ori, u32 side_right, u32 frame_mode,
                           u32 *out_x0, u32 *out_y0)
@@ -145,21 +151,17 @@ static u32 compute_origin(u32 width, u32 height, u32 box_w, u32 box_h,
     if (my < 10u) my = 10u;
 
     if (frame_mode == 1u || frame_mode == 2u) {
-        u32 short_s = (width < height) ? width : height;
-        u32 bot = (frame_mode == 1u) ? ((short_s / 11u) & ~1u) : ((short_s / 9u) & ~1u);
-        if (bot >= up_bh) {
-            my = (bot - up_bh) / 2u;
-        } else {
-            my = 2u;
-        }
+        u32 bot = bar_height(width, height, frame_mode);
+        my = (bot >= up_bh) ? ((bot - up_bh) / 2u) : 2u;
         if (frame_mode == 2u) {
+            u32 short_s = (width < height) ? width : height;
             u32 side = (short_s / 30u) & ~1u;
             if (side > mx) mx = side;
         }
     }
 
-    s32 ux = side_right ? ((s32)up_w - (s32)mx - (s32)up_bw) : (s32)mx;
-    s32 uy = (s32)up_h - (s32)my - (s32)up_bh;
+    s32 ux = side_right ? (s32)(up_w - mx - up_bw) : (s32)mx;
+    s32 uy = (s32)(up_h - my - up_bh);
     s32 x0, y0;
     if (ori == ORIENT_CCW) {
         x0 = (s32)up_h - 1 - uy - ((s32)up_bh - 1);
@@ -199,30 +201,46 @@ static void cache_rect(u8 *yb, u8 *cb_plane, u32 pitch_y, u32 pitch_c, u32 fmt,
     }
 }
 
+static u32 compute_scale_q8(u32 width, u32 height, u32 frame_mode, u32 badge_h)
+{
+    u32 long_side = (width >= height) ? width : height;
+    u32 scale_q8 = (long_side >= 3200u) ? 256u : 128u;
+    if (frame_mode == 1u || frame_mode == 2u) {
+        u32 bot = bar_height(width, height, frame_mode);
+        u32 max_h = (bot * 78u) / 100u;
+        if (((badge_h * scale_q8) >> 8) > max_h && max_h >= 40u) {
+            scale_q8 = (max_h * 256u) / badge_h;
+        }
+    }
+    if (scale_q8 < 32u) scale_q8 = 32u;
+    if (scale_q8 > 256u) scale_q8 = 256u;
+    return scale_q8;
+}
+
 static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
                          u32 pitch_y, u32 pitch_c, u32 fmt,
                          const u8 *atlas, u32 count, u32 badge_id,
-                         u32 ori, u32 frame_mode, u32 maintain)
+                         u32 ori, u32 frame_mode, u32 scale_q8, u32 maintain)
 {
     if (badge_id >= count) return;
-    u32 long_side = (width >= height) ? width : height;
-    u32 step = (long_side >= 3200u) ? 1u : 2u;
-
-    /* v2 atlas entry at offset 8 + badge_id * 16:
-     * <HHBBBBBBBB I = w, h, ty, tcb, tcr, ay, acb, acr, 0, 0, off */
+    /* v3 entry at offset 8 + badge_id * 16:
+     * <HHBBBBBBBB I = w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, 0, off */
     const u8 *ent = atlas + 8u + badge_id * 16u;
     u32 w = rd_u16(ent + 0);
     u32 h = rd_u16(ent + 2);
     u8 ty = ent[4], tcb = ent[5], tcr = ent[6];
     u8 ay = ent[7], acb = ent[8], acr = ent[9];
+    u32 keep_white_x = (u32)ent[10] * 4u;
     u32 off = rd_u32(ent + 12);
     u32 on_white = (frame_mode == 1u || frame_mode == 2u) ? 1u : 0u;
-    if (on_white) {
-        ty = 38u; tcb = 128u; tcr = 128u;
-    }
+    u8 body_ty = on_white ? 38u : ty;
+    u8 body_tcb = on_white ? 128u : tcb;
+    u8 body_tcr = on_white ? 128u : tcr;
 
-    u32 dw = w / step;
-    u32 dh = h / step;
+    u32 dw = (w * scale_q8) >> 8;
+    u32 dh = (h * scale_q8) >> 8;
+    if (!dw) dw = 1u;
+    if (!dh) dh = 1u;
     u32 box_w = ori ? dh : dw;
     u32 box_h = ori ? dw : dh;
     u32 ux0 = 0u, uy0 = 0u;
@@ -235,6 +253,9 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
     u32 total = w * h;
     u32 pos_px = 0u;
     const u8 *p = atlas + off;
+    u32 last_sy = 0xFFFFFFFFu;
+    u32 last_v = 0u;
+    u32 sy_ok = 0u;
     while (pos_px < total) {
         u32 b = *p++;
         u32 code = b & 7u;
@@ -252,10 +273,16 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
             u32 sy = pos_px / w;
             u32 sx = pos_px - sy * w;
             pos_px++;
-            if (step == 2u && ((sx & 1u) || (sy & 1u))) continue;
-            u32 u = (step == 2u) ? (sx >> 1) : sx;
-            u32 v = (step == 2u) ? (sy >> 1) : sy;
-            if (u >= dw || v >= dh) continue;
+            if (sy != last_sy) {
+                last_sy = sy;
+                u32 v = (sy * scale_q8 + 255u) >> 8;
+                sy_ok = (v < dh && ((v * 256u) / scale_q8) == sy) ? 1u : 0u;
+                last_v = v;
+            }
+            if (!sy_ok) continue;
+            u32 u = (sx * scale_q8 + 255u) >> 8;
+            if (u >= dw || ((u * 256u) / scale_q8) != sx) continue;
+            u32 v = last_v;
             u32 x, y;
             if (ori == ORIENT_CW) {
                 x = ux0 + v;
@@ -270,24 +297,23 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
             u8 *py = yb + y * pitch_y + x;
             u32 yv = *py;
             if (code == CODE_SHADOW_LO) {
-                if (!on_white) *py = (u8)((yv * 166u) >> 8);
+                if (!on_white) *py = (u8)((yv * 182u) >> 8);
             } else if (code == CODE_SHADOW_HI) {
-                if (!on_white) *py = (u8)((yv * 96u) >> 8);
+                if (!on_white) *py = (u8)((yv * 124u) >> 8);
             } else {
-                u32 cb_t, cr_t, half;
-                if (code == CODE_TEXT_HALF) {
-                    *py = (u8)((yv + ty) >> 1);
-                    cb_t = tcb; cr_t = tcr; half = 1u;
-                } else if (code == CODE_TEXT_FULL) {
-                    *py = ty;
-                    cb_t = tcb; cr_t = tcr; half = 0u;
-                } else if (code == CODE_ACCENT_HALF) {
-                    *py = (u8)((yv + ay) >> 1);
-                    cb_t = acb; cr_t = acr; half = 1u;
+                u32 py_t, cb_t, cr_t, half;
+                if (code == CODE_TEXT_HALF || code == CODE_TEXT_FULL) {
+                    if (on_white && sx < keep_white_x) {
+                        py_t = 248u; cb_t = 128u; cr_t = 128u;
+                    } else {
+                        py_t = body_ty; cb_t = body_tcb; cr_t = body_tcr;
+                    }
+                    half = (code == CODE_TEXT_HALF) ? 1u : 0u;
                 } else {
-                    *py = ay;
-                    cb_t = acb; cr_t = acr; half = 0u;
+                    py_t = ay; cb_t = acb; cr_t = acr;
+                    half = (code == CODE_ACCENT_HALF) ? 1u : 0u;
                 }
+                *py = half ? (u8)((yv + py_t) >> 1) : (u8)py_t;
                 if ((x & 1u) == 0u && (fmt == 1u || (y & 1u) == 0u)) {
                     u32 cy = (fmt == 2u) ? (y >> 1) : y;
                     u8 *pc = cb_plane + cy * pitch_c + x;
@@ -313,19 +339,25 @@ static u32 append_ch(char *buf, u32 n, char ch)
     return n;
 }
 
-static u32 append_u32(char *buf, u32 n, u32 v)
+static u32 append_u32(char *buf, u32 n, u32 val)
 {
     char tmp[12];
-    u32 k = 0u;
-    if (v == 0u) return append_ch(buf, n, '0');
-    while (v && k < 12u) {
-        u32 q = v / 10u;
-        tmp[k++] = (char)('0' + (v - q * 10u));
-        v = q;
+    u32 len = 0u;
+    if (!val) return append_ch(buf, n, '0');
+    while (val && len < 12u) {
+        u32 q = val / 10u;
+        tmp[len++] = (char)('0' + (val - q * 10u));
+        val = q;
     }
-    while (k) {
-        n = append_ch(buf, n, tmp[--k]);
-    }
+    while (len) n = append_ch(buf, n, tmp[--len]);
+    return n;
+}
+
+static u32 append_2d(char *buf, u32 n, u32 val)
+{
+    u32 q = val / 10u;
+    n = append_ch(buf, n, (char)('0' + (q % 10u)));
+    n = append_ch(buf, n, (char)('0' + (val - q * 10u)));
     return n;
 }
 
@@ -341,20 +373,22 @@ static u32 append_sep(char *buf, u32 n)
 static u32 format_exif_text(char *buf, const struct wm_call *c)
 {
     u32 n = 0u;
-    if (c->focal_num && c->focal_den && c->focal_num < 100000000u) {
-        u32 mm10 = (c->focal_num * 10u + c->focal_den / 2u) / c->focal_den;
-        u32 whole = mm10 / 10u;
-        u32 frac = mm10 - whole * 10u;
-        n = append_u32(buf, n, whole);
-        if (frac) {
-            n = append_ch(buf, n, '.');
-            n = append_ch(buf, n, (char)('0' + frac));
+    if (c->focal_num && c->focal_den) {
+        u32 mm10 = (c->focal_num * 10u + (c->focal_den >> 1)) / c->focal_den;
+        if (mm10) {
+            u32 whole = mm10 / 10u;
+            u32 frac = mm10 - whole * 10u;
+            n = append_u32(buf, n, whole);
+            if (frac) {
+                n = append_ch(buf, n, '.');
+                n = append_ch(buf, n, (char)('0' + frac));
+            }
+            n = append_ch(buf, n, 'm');
+            n = append_ch(buf, n, 'm');
         }
-        n = append_ch(buf, n, 'm');
-        n = append_ch(buf, n, 'm');
     }
-    if (c->f_num && c->f_den && c->f_num < 100000000u) {
-        u32 f10 = (c->f_num * 10u + c->f_den / 2u) / c->f_den;
+    if (c->f_num && c->f_den) {
+        u32 f10 = (c->f_num * 10u + (c->f_den >> 1)) / c->f_den;
         if (f10 >= 10u) {
             u32 whole = f10 / 10u;
             u32 frac = f10 - whole * 10u;
@@ -366,16 +400,17 @@ static u32 format_exif_text(char *buf, const struct wm_call *c)
             n = append_ch(buf, n, (char)('0' + frac));
         }
     }
-    if (c->exp_num && c->exp_den && c->exp_num < 100000000u) {
+    if (c->exp_num && c->exp_den) {
         n = append_sep(buf, n);
         if (c->exp_num < c->exp_den) {
-            u32 denom = (c->exp_den + c->exp_num / 2u) / c->exp_num;
+            u32 denom = (c->exp_den + (c->exp_num >> 1)) / c->exp_num;
+            if (!denom) denom = 1u;
             n = append_ch(buf, n, '1');
             n = append_ch(buf, n, '/');
             n = append_u32(buf, n, denom);
             n = append_ch(buf, n, 's');
         } else {
-            u32 s10 = (c->exp_num * 10u + c->exp_den / 2u) / c->exp_den;
+            u32 s10 = (c->exp_num * 10u + (c->exp_den >> 1)) / c->exp_den;
             u32 whole = s10 / 10u;
             u32 frac = s10 - whole * 10u;
             n = append_u32(buf, n, whole);
@@ -397,6 +432,32 @@ static u32 format_exif_text(char *buf, const struct wm_call *c)
     return n;
 }
 
+static u32 format_date_text(char *buf, const u8 *info)
+{
+    u32 y = rd_u16(info + DATE_OFFSET);
+    u32 mo = info[DATE_OFFSET + 2u];
+    u32 d = info[DATE_OFFSET + 3u];
+    u32 hh = info[DATE_OFFSET + 4u];
+    u32 mi = info[DATE_OFFSET + 5u];
+    if (y < 2000u || y > 2099u || mo < 1u || mo > 12u || d < 1u || d > 31u || hh > 23u || mi > 59u) {
+        buf[0] = '\0';
+        return 0u;
+    }
+    u32 n = 0u;
+    n = append_u32(buf, n, y);
+    n = append_ch(buf, n, '.');
+    n = append_2d(buf, n, mo);
+    n = append_ch(buf, n, '.');
+    n = append_2d(buf, n, d);
+    n = append_ch(buf, n, ' ');
+    n = append_ch(buf, n, ' ');
+    n = append_2d(buf, n, hh);
+    n = append_ch(buf, n, ':');
+    n = append_2d(buf, n, mi);
+    buf[n] = '\0';
+    return n;
+}
+
 static const u8 *find_glyph(const u8 *tbl_base, u32 gcnt, u8 ch)
 {
     for (u32 i = 0u; i < gcnt; ++i) {
@@ -406,17 +467,16 @@ static const u8 *find_glyph(const u8 *tbl_base, u32 gcnt, u8 ch)
     return 0;
 }
 
-static void render_exif(u8 *yb, u32 width, u32 height, u32 pitch_y,
-                        const u8 *exif_tbl, const char *str, u32 slen,
-                        u32 ori, u32 frame_mode, u32 maintain)
+static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
+                           const u8 *sub_tbl, const char *str, u32 slen,
+                           u32 scale_q8, s32 ux_right, s32 uy_top,
+                           u32 ori, u32 on_white, u32 ink, u32 maintain)
 {
-    if (!slen || !exif_tbl) return;
-    if (rd_u32(exif_tbl) != EXIF_MAGIC) return;
-    u32 gh = rd_u32(exif_tbl + 4u);
-    u32 gcnt = rd_u32(exif_tbl + 8u);
+    if (!slen || !sub_tbl) return;
+    u32 gh = rd_u32(sub_tbl);
+    u32 gcnt = rd_u32(sub_tbl + 4u);
     if (!gh || !gcnt || gcnt > 64u) return;
-
-    const u8 *tbl_base = exif_tbl + 12u;
+    const u8 *tbl_base = sub_tbl + 8u;
     const u8 *bm_base = tbl_base + gcnt * 8u;
 
     u32 total_w = 0u;
@@ -425,70 +485,142 @@ static void render_exif(u8 *yb, u32 width, u32 height, u32 pitch_y,
         if (g) total_w += g[1];
     }
     if (!total_w) return;
+    u32 edw = (total_w * scale_q8) >> 8;
+    u32 edh = (gh * scale_q8) >> 8;
+    if (!edw || !edh) return;
 
-    u32 long_side = (width >= height) ? width : height;
-    u32 es = (long_side >= 3200u) ? 2u : 1u;
-    u32 edw = (total_w * es) >> 1;
-    u32 edh = (gh * es) >> 1;
-    u32 ebox_w = ori ? edh : edw;
-    u32 ebox_h = ori ? edw : edh;
-    u32 ex0 = 0u, ey0 = 0u;
-    if (!compute_origin(width, height, ebox_w, ebox_h, ori, 1u, frame_mode, &ex0, &ey0))
-        return;
+    s32 sh_off = (!on_white) ? (s32)(scale_q8 >> 8) : 0;
+    if (!on_white && sh_off < 1) sh_off = 1;
 
-    u32 on_white = (frame_mode == 1u || frame_mode == 2u) ? 1u : 0u;
-    u32 ink = on_white ? 38u : 244u;
-
-    if (maintain)
-        cache_rect(yb, 0, pitch_y, 0u, 1u, ex0, ey0, ebox_w, ebox_h, 0u);
-
-    u32 cur_u = 0u;
-    for (u32 i = 0u; i < slen; ++i) {
-        const u8 *g = find_glyph(tbl_base, gcnt, (u8)str[i]);
-        if (!g) continue;
-        u32 adv = g[1];
-        u32 bw = rd_u16(g + 2u);
-        u32 goff = rd_u32(g + 4u);
-        if (bw) {
-            const u8 *gaddr = bm_base + goff;
-            u32 row_bytes = (bw + 3u) >> 2;
-            for (u32 gy = 0u; gy < gh; ++gy) {
-                u32 v = (gy * es) >> 1;
-                if (v >= edh) break;
-                const u8 *row_ptr = gaddr + gy * row_bytes;
-                for (u32 gx = 0u; gx < bw; ++gx) {
-                    u32 byte = row_ptr[gx >> 2];
-                    u32 lvl = (byte >> ((gx & 3u) * 2u)) & 3u;
-                    if (!lvl) continue;
-                    u32 u = ((cur_u + gx) * es) >> 1;
-                    if (u >= edw) continue;
-                    u32 x, y;
-                    if (ori == ORIENT_CW) {
-                        x = ex0 + v;
-                        y = ey0 + edw - 1u - u;
-                    } else if (ori == ORIENT_CCW) {
-                        x = ex0 + edh - 1u - v;
-                        y = ey0 + u;
-                    } else {
-                        x = ex0 + u;
-                        y = ey0 + v;
-                    }
-                    u32 alpha;
-                    if (on_white)
-                        alpha = (lvl == 1u) ? 85u : ((lvl == 2u) ? 175u : 255u);
-                    else
-                        alpha = (lvl == 1u) ? 75u : ((lvl == 2u) ? 165u : 245u);
-                    u8 *py = yb + y * pitch_y + x;
-                    u32 yv = *py;
-                    *py = (u8)((yv * (256u - alpha) + ink * alpha) >> 8);
-                }
-            }
+    /* Compute tight cache rect covering text + optional drop shadow */
+    if (maintain) {
+        s32 u0 = ux_right - (s32)edw;
+        s32 v0 = uy_top;
+        u32 bw = edw + (u32)sh_off;
+        u32 bh = edh + (u32)sh_off;
+        s32 x0, y0;
+        u32 rx, ry, rw, rh;
+        if (ori == ORIENT_CW) {
+            x0 = v0; y0 = (s32)width - 1 - (u0 + (s32)bw - 1);
+            rw = bh; rh = bw;
+        } else if (ori == ORIENT_CCW) {
+            x0 = (s32)height - 1 - (v0 + (s32)bh - 1); y0 = u0;
+            rw = bh; rh = bw;
+        } else {
+            x0 = u0; y0 = v0;
+            rw = bw; rh = bh;
         }
-        cur_u += adv;
+        if (x0 < 0) { if ((s32)rw + x0 <= 0) return; rw = (u32)((s32)rw + x0); x0 = 0; }
+        if (y0 < 0) { if ((s32)rh + y0 <= 0) return; rh = (u32)((s32)rh + y0); y0 = 0; }
+        rx = (u32)x0; ry = (u32)y0;
+        if (rx + rw > width) rw = (rx < width) ? (width - rx) : 0u;
+        if (ry + rh > height) rh = (ry < height) ? (height - ry) : 0u;
+        if (rw && rh) cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 0u);
     }
 
-    if (maintain)
-        cache_rect(yb, 0, pitch_y, 0u, 1u, ex0, ey0, ebox_w, ebox_h, 1u);
+    u32 pass_end = on_white ? 1u : 2u;
+    for (u32 pass = 0u; pass < pass_end; ++pass) {
+        u32 is_shadow = (!on_white && pass == 0u) ? 1u : 0u;
+        u32 cur_u = 0u;
+        for (u32 i = 0u; i < slen; ++i) {
+            const u8 *g = find_glyph(tbl_base, gcnt, (u8)str[i]);
+            if (!g) continue;
+            u32 adv = g[1];
+            u32 bw = rd_u16(g + 2u);
+            u32 goff = rd_u32(g + 4u);
+            if (bw) {
+                const u8 *gaddr = bm_base + goff;
+                u32 row_bytes = (bw + 3u) >> 2;
+                u32 draw_w = (bw * scale_q8) >> 8;
+                u32 u_base = (cur_u * scale_q8) >> 8;
+                for (u32 v = 0u; v < edh; ++v) {
+                    u32 gy = (v * 256u) / scale_q8;
+                    if (gy >= gh) break;
+                    const u8 *row_ptr = gaddr + gy * row_bytes;
+                    for (u32 ul = 0u; ul < draw_w; ++ul) {
+                        u32 gx = (ul * 256u) / scale_q8;
+                        if (gx >= bw) break;
+                        u32 byte = row_ptr[gx >> 2];
+                        u32 lvl = (byte >> ((gx & 3u) * 2u)) & 3u;
+                        if (!lvl) continue;
+                        s32 u = (s32)(u_base + ul);
+                        if (is_shadow) {
+                            u32 sa = (lvl == 1u) ? 32u : ((lvl == 2u) ? 68u : 108u);
+                            s32 dxs[2] = { sh_off, 0 };
+                            s32 dys[2] = { sh_off, sh_off };
+                            for (u32 s = 0u; s < 2u; ++s) {
+                                s32 uu = u + dxs[s];
+                                s32 vv = (s32)v + dys[s];
+                                s32 x, y;
+                                if (ori == ORIENT_CW) {
+                                    x = uy_top + vv;
+                                    y = (s32)width - 1 - (ux_right - (s32)edw + uu);
+                                } else if (ori == ORIENT_CCW) {
+                                    x = (s32)height - 1 - (uy_top + vv);
+                                    y = ux_right - (s32)edw + uu;
+                                } else {
+                                    x = ux_right - (s32)edw + uu;
+                                    y = uy_top + vv;
+                                }
+                                if ((u32)x < width && (u32)y < height) {
+                                    u8 *py = yb + (u32)y * pitch_y + (u32)x;
+                                    *py = (u8)(((u32)(*py) * (256u - sa)) >> 8);
+                                }
+                            }
+                        } else {
+                            u32 alpha;
+                            if (on_white)
+                                alpha = (lvl == 1u) ? 88u : ((lvl == 2u) ? 178u : 255u);
+                            else
+                                alpha = (lvl == 1u) ? 85u : ((lvl == 2u) ? 175u : 252u);
+                            s32 x, y;
+                            if (ori == ORIENT_CW) {
+                                x = uy_top + (s32)v;
+                                y = (s32)width - 1 - (ux_right - (s32)edw + u);
+                            } else if (ori == ORIENT_CCW) {
+                                x = (s32)height - 1 - (uy_top + (s32)v);
+                                y = ux_right - (s32)edw + u;
+                            } else {
+                                x = ux_right - (s32)edw + u;
+                                y = uy_top + (s32)v;
+                            }
+                            if ((u32)x < width && (u32)y < height) {
+                                u8 *py = yb + (u32)y * pitch_y + (u32)x;
+                                u32 yv = *py;
+                                *py = (u8)((yv * (256u - alpha) + ink * alpha) >> 8);
+                            }
+                        }
+                    }
+                }
+            }
+            cur_u += adv;
+        }
+    }
+
+    if (maintain) {
+        s32 u0 = ux_right - (s32)edw;
+        s32 v0 = uy_top;
+        u32 bw = edw + (u32)sh_off;
+        u32 bh = edh + (u32)sh_off;
+        s32 x0, y0;
+        u32 rx, ry, rw, rh;
+        if (ori == ORIENT_CW) {
+            x0 = v0; y0 = (s32)width - 1 - (u0 + (s32)bw - 1);
+            rw = bh; rh = bw;
+        } else if (ori == ORIENT_CCW) {
+            x0 = (s32)height - 1 - (v0 + (s32)bh - 1); y0 = u0;
+            rw = bh; rh = bw;
+        } else {
+            x0 = u0; y0 = v0;
+            rw = bw; rh = bh;
+        }
+        if (x0 < 0) { if ((s32)rw + x0 <= 0) return; rw = (u32)((s32)rw + x0); x0 = 0; }
+        if (y0 < 0) { if ((s32)rh + y0 <= 0) return; rh = (u32)((s32)rh + y0); y0 = 0; }
+        rx = (u32)x0; ry = (u32)y0;
+        if (rx + rw > width) rw = (rx < width) ? (width - rx) : 0u;
+        if (ry + rh > height) rh = (ry < height) ? (height - ry) : 0u;
+        if (rw && rh) cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 1u);
+    }
 }
 
 ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
@@ -515,7 +647,6 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
     u32 fmt = desc[0];
     if (fmt != 1u && fmt != 2u)
         return 0u;
-    /* Z30 stock JPEG encode descriptor layout (matches date_stamp.py & halation.c). */
     u32 pitch_y = rd_u16(desc + 2);
     u32 pitch_c = rd_u16(desc + 4);
     u32 width = rd_u16(desc + 10);
@@ -544,16 +675,59 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
 
     u32 count = rd_u32(c->atlas);
     u32 exif_off = rd_u32(c->atlas + 4u);
+    if (badge_id >= count) return 0u;
+    u32 badge_h = rd_u16(c->atlas + 8u + badge_id * 16u + 2u);
+    u32 scale_q8 = compute_scale_q8(width, height, frame_mode, badge_h);
 
     render_badge((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt,
-                 c->atlas, count, badge_id, ori, frame_mode, maintain);
+                 c->atlas, count, badge_id, ori, frame_mode, scale_q8, maintain);
 
     if (exif_off) {
-        char exif_buf[EXIF_BUF_MAX];
-        u32 slen = format_exif_text(exif_buf, c);
-        if (slen) {
-            render_exif((u8 *)yb_addr, width, height, pitch_y,
-                        c->atlas + exif_off, exif_buf, slen, ori, frame_mode, maintain);
+        const u8 *exif_tbl = c->atlas + exif_off;
+        if (rd_u32(exif_tbl) == EXIF_MAGIC) {
+            char exif_buf[EXIF_BUF_MAX];
+            char date_buf[EXIF_BUF_MAX];
+            u32 slen = format_exif_text(exif_buf, c);
+            u32 dlen = format_date_text(date_buf, info);
+            if (slen || dlen) {
+                u32 main_off = rd_u32(exif_tbl + 4u);
+                u32 date_off = rd_u32(exif_tbl + 8u);
+                const u8 *main_tbl = exif_tbl + main_off;
+                const u8 *date_tbl = exif_tbl + date_off;
+                u32 gh1 = rd_u32(main_tbl);
+                u32 gh2 = rd_u32(date_tbl);
+                u32 eh1 = slen ? ((gh1 * scale_q8) >> 8) : 0u;
+                u32 eh2 = dlen ? ((gh2 * scale_q8) >> 8) : 0u;
+                u32 gap_s = (slen && dlen) ? ((8u * scale_q8) >> 8) : 0u;
+                u32 block_h = eh1 + gap_s + eh2;
+
+                u32 up_w = ori ? height : width;
+                u32 up_h = ori ? width : height;
+                u32 mx = up_w / MARGIN_X_DIVISOR;
+                if (mx < 12u) mx = 12u;
+                u32 my = up_h / MARGIN_Y_DIVISOR;
+                if (my < 10u) my = 10u;
+                u32 on_white = (frame_mode == 1u || frame_mode == 2u) ? 1u : 0u;
+                if (on_white) {
+                    u32 bot = bar_height(width, height, frame_mode);
+                    my = (bot >= block_h) ? ((bot - block_h) / 2u) : 2u;
+                    if (frame_mode == 2u) {
+                        u32 short_s = (width < height) ? width : height;
+                        u32 side = (short_s / 30u) & ~1u;
+                        if (side > mx) mx = side;
+                    }
+                }
+                s32 ux_right = (s32)(up_w - mx);
+                s32 uy_top = (s32)(up_h - my - block_h);
+                if (slen)
+                    draw_text_line((u8 *)yb_addr, width, height, pitch_y, main_tbl,
+                                   exif_buf, slen, scale_q8, ux_right, uy_top, ori,
+                                   on_white, on_white ? 38u : 248u, maintain);
+                if (dlen)
+                    draw_text_line((u8 *)yb_addr, width, height, pitch_y, date_tbl,
+                                   date_buf, dlen, scale_q8, ux_right, uy_top + (s32)(eh1 + gap_s), ori,
+                                   on_white, on_white ? 102u : 214u, maintain);
+            }
         }
     }
     return 1u;

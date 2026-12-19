@@ -153,12 +153,9 @@ def fit_square_box(rect: tuple[int, int, int, int]) -> tuple[int, int, int]:
 
 
 def resolve_render_orient(orient_mode: int, sensor_pose: int = 0) -> int:
-    """Map menu orientation mode + live POSE_BYTE (0 level, 1/2 upright, 3 inv) to RENDER_*."""
+    """Always resolve live orientation automatically from POSE_BYTE (0 level, 1/2 upright, 3 inv)."""
+    del orient_mode
     sp = sensor_pose & 3
-    if orient_mode == ORIENT_HORIZONTAL:
-        return RENDER_HORIZ
-    if orient_mode == ORIENT_VERTICAL:
-        return RENDER_CW if sp == 2 else RENDER_CCW
     if sp == 1:
         return RENDER_CCW
     if sp == 2:

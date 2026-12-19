@@ -46,7 +46,7 @@ enum {
 /* Rich amber-orange film burn (saturated warm chroma, restrained Y lift). */
 #define LEAK_CB 52u
 #define LEAK_CR 212u
-#define LEAK_LUT_MAX 1600u
+#define LEAK_LUT_MAX 800u
 
 #define FRAME_Y  248u
 #define FRAME_CB 128u
@@ -273,48 +273,52 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
     }
 }
 
-static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
-                       u32 fmt, u32 mode, u32 ori, u32 seed,
-                       u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
+static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                            u32 fmt, u32 edge, u32 ori, u32 span_div, u32 peak, u32 cy_third,
+                            u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
 {
-    static const u32 PEAK_TBL[4] = { 0u, 112u, 184u, 148u };
-    u32 peak = PEAK_TBL[mode & 3u];
-    if (!peak || fx_lo >= fx_hi || fy_lo >= fy_hi) return;
-    u32 edge = (mode == 3u) ? (seed & 3u) : ((mode == 1u) ? 0u : 1u);
-    u32 mapped = edge;
+    if (!peak) return;
+    u32 mapped = edge & 3u;
     if (ori == ORIENT_CCW) {
         static const u8 M_CCW[4] = { 3u, 2u, 0u, 1u };
-        mapped = M_CCW[edge];
+        mapped = M_CCW[mapped];
     } else if (ori == ORIENT_CW) {
         static const u8 M_CW[4] = { 2u, 3u, 1u, 0u };
-        mapped = M_CW[edge];
+        mapped = M_CW[mapped];
     }
     u32 is_420 = (fmt == 2u);
     u16 w_lut[LEAK_LUT_MAX];
+    u8 cb_lut[LEAK_LUT_MAX];
+    u8 cr_lut[LEAK_LUT_MAX];
 
     if (mapped == 0u || mapped == 1u) {
-        u32 span = (width / 5u) & ~1u;
+        u32 span = (width / span_div) & ~1u;
         if (span < 2u) span = 2u;
         if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
         for (u32 d = 0u; d < span; ++d) {
             u32 t = ((span - d) * 256u) / span;
-            w_lut[d] = (u16)((t * t) >> 8);
+            u32 t2 = (t * t) >> 8;
+            w_lut[d] = (u16)((t2 * t) >> 8);
+            /* Deep crimson-orange at film edge -> warm amber gold inward. */
+            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
+            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
         }
         u32 x0 = (mapped == 0u) ? 0u : (width - span);
         u32 x1 = x0 + span;
         u32 ax0 = (x0 < fx_lo) ? fx_lo : x0;
         u32 ax1 = (x1 > fx_hi) ? fx_hi : x1;
         if (ax0 >= ax1) return;
-        s32 cy = (seed & 4u) ? (s32)(height / 3u) : (s32)((2u * height) / 3u);
-        s32 half_h = (s32)(height / 2u);
+        s32 cy = (s32)((height * cy_third) / 6u);
+        s32 half_h = (s32)((height * 3u) / 5u);
         if (half_h < 1) half_h = 1;
         u32 c_x0 = ax0 & ~1u;
         u32 c_span = ((ax1 + 1u) & ~1u) - c_x0;
         for (u32 y = fy_lo; y < fy_hi; ++y) {
             s32 vy = (s32)y - cy;
             if (vy < 0) vy = -vy;
-            u32 v_w = (vy >= half_h) ? 112u : (112u + (u32)(((half_h - vy) * 144) / half_h));
+            u32 v_w = (vy >= half_h) ? 48u : (48u + (u32)(((half_h - vy) * 208) / half_h));
             u32 row_pk = (v_w * peak) >> 8;
+            if (!row_pk) continue;
             u8 *yr = yb + y * pitch_y;
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
@@ -327,15 +331,14 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
                 u32 dist = (mapped == 0u) ? (x - x0) : (x1 - 1u - x);
                 u32 a = ((u32)w_lut[dist] * row_pk) >> 8;
                 if (!a) continue;
-                /* Restrained luma lift + full warm amber-orange chroma blend (zero milky haze). */
                 u32 yv = yr[x];
                 yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
                 if (do_c && ((x & 1u) == 0u)) {
                     u32 ac = a;
-                    if (ac > 240u) ac = 240u;
+                    if (ac > 224u) ac = 224u;
                     u32 inv = 256u - ac;
-                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
-                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
+                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + (u32)cb_lut[dist] * ac) >> 8));
+                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + (u32)cr_lut[dist] * ac) >> 8));
                 }
             }
             if (maintain) {
@@ -344,23 +347,25 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
             }
         }
     } else {
-        u32 span = (height / 5u) & ~1u;
+        u32 span = (height / span_div) & ~1u;
         if (span < 2u) span = 2u;
         if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
         for (u32 d = 0u; d < span; ++d) {
             u32 t = ((span - d) * 256u) / span;
-            w_lut[d] = (u16)((t * t) >> 8);
+            u32 t2 = (t * t) >> 8;
+            w_lut[d] = (u16)((t2 * t) >> 8);
+            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
+            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
         }
         u32 y0 = (mapped == 2u) ? 0u : (height - span);
         u32 y1 = y0 + span;
         u32 ay0 = (y0 < fy_lo) ? fy_lo : y0;
         u32 ay1 = (y1 > fy_hi) ? fy_hi : y1;
         if (ay0 >= ay1) return;
-        s32 cx = (seed & 4u) ? (s32)(width / 3u) : (s32)((2u * width) / 3u);
-        s32 half_w = (s32)(width / 2u);
+        s32 cx = (s32)((width * cy_third) / 6u);
+        s32 half_w = (s32)((width * 3u) / 5u);
         if (half_w < 1) half_w = 1;
-        /* Precompute horizontal envelope once (zero division inside row loop!). */
-        u32 inv_half_w = ((u32)(144u << 16)) / (u32)half_w;
+        u32 inv_half_w = ((u32)(208u << 16)) / (u32)half_w;
         for (u32 y = ay0; y < ay1; ++y) {
             u32 dist = (mapped == 2u) ? (y - y0) : (y1 - 1u - y);
             u32 wy = ((u32)w_lut[dist] * peak) >> 8;
@@ -376,17 +381,17 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
             for (u32 x = fx_lo; x < fx_hi; ++x) {
                 s32 vx = (s32)x - cx;
                 if (vx < 0) vx = -vx;
-                u32 v_w = (vx >= half_w) ? 112u : (112u + (((u32)(half_w - vx) * inv_half_w) >> 16));
+                u32 v_w = (vx >= half_w) ? 48u : (48u + (((u32)(half_w - vx) * inv_half_w) >> 16));
                 u32 a = (wy * v_w) >> 8;
                 if (!a) continue;
                 u32 yv = yr[x];
                 yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
                 if (do_c && ((x & 1u) == 0u)) {
                     u32 ac = a;
-                    if (ac > 240u) ac = 240u;
+                    if (ac > 224u) ac = 224u;
                     u32 inv = 256u - ac;
-                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + LEAK_CB * ac) >> 8));
-                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + LEAK_CR * ac) >> 8));
+                    cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + (u32)cb_lut[dist] * ac) >> 8));
+                    cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + (u32)cr_lut[dist] * ac) >> 8));
                 }
             }
             if (maintain) {
@@ -394,6 +399,30 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
                 if (do_c) CACHE_CLEAN(cr + (fx_lo & ~1u), ((fx_hi + 1u) & ~1u) - (fx_lo & ~1u));
             }
         }
+    }
+}
+
+static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                       u32 fmt, u32 mode, u32 ori, u32 seed,
+                       u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
+{
+    if (fx_lo >= fx_hi || fy_lo >= fy_hi) return;
+    if (mode == 1u) {
+        /* Subtle balanced dual-corner kiss */
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 10u, 92u, 2u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 14u, 60u, 4u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+    } else if (mode == 2u) {
+        /* Warm dual-edge organic amber-red burn */
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 8u, 152u, 3u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 11u, 84u, 1u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+    } else if (mode == 3u) {
+        /* Random primary + softer opposite-edge echo */
+        u32 e1 = seed & 3u;
+        u32 e2 = e1 ^ 1u;
+        u32 c1 = (seed & 4u) ? 2u : 4u;
+        u32 c2 = (seed & 4u) ? 4u : 2u;
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e1, ori, 9u, 136u, c1, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e2, ori, 12u, 72u, c2, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
     }
 }
 

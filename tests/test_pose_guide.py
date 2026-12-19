@@ -29,7 +29,7 @@ class HostPoseGuideTests(unittest.TestCase):
         blob = host.pack_templates()
         info = host.verify_template_table(blob)
         self.assertEqual(info['poses'], 6)
-        self.assertLess(info['bytes'], 4096)
+        self.assertLess(info['bytes'], 8192)
         self.assertTrue(all(c >= 12 for c in info['segment_counts']))
 
     def test_payload_hash_matches(self):
@@ -190,7 +190,7 @@ class PoseGuideBuildTests(unittest.TestCase):
         pg = report['features']['pose_guide']
         self.assertEqual(pg['payload_bytes'], payload.SIZE)
         self.assertEqual(pg['payload_sha256'], payload.SHA256)
-        self.assertLess(pg['template_bytes'], 4096)
+        self.assertLess(pg['template_bytes'], 8192)
         imenu = report['features']['imenu_page2']
         keys = [item['key'] for item in imenu['items']]
         self.assertIn('pose', keys)

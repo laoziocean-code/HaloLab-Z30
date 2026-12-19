@@ -14,9 +14,9 @@ from ..menu.layout import *
 from ..menu import framework as menu_framework
 
 # Function slots the sound owns (the framework allocates them in SLOT_ORDER).
-SIZES = {'validate': 384, 'convert': 192, 'load': 1024, 'start': 448, 'stop': 192, 'trigger': 384,
+SIZES = {'validate': 448, 'convert': 256, 'load': 1024, 'start': 448, 'stop': 192, 'trigger': 384,
          'complete': 384, 'config': 320, 'data': 320, 'shot': 192,
-         'save_settings': 640, 'restore_settings': 640, 'settings_close': 128, 'rescale': 320}
+         'save_settings': 640, 'restore_settings': 640, 'settings_close': 128, 'rescale': 384}
 TEXTS = dict(entry='Shutter sound', title='Shutter sound', volume='Volume',
              enable='Enabled', file='Sound file', preview='Preview sound', reload='Reload sound',
              off='OFF', on='ON (Silent)', none='None', root='SHUTTER.WAV',
@@ -74,7 +74,7 @@ def report(grouped):
     return {'sound_settings_page': SOUND_GROUP_INDEX if grouped else PAGE_INDEX,
             'default_enabled': False,
             'settings_persistence': 'SD WL-SOUND.CFG; restore on first menu entry or photo trigger',
-            'sample_format': '8 kHz, mono, signed 16-bit, canonical 44-byte WAV, <=1.08 seconds',
+            'sample_format': '8/16/24/48 kHz, mono, signed 16-bit, canonical 44-byte WAV, <=1.08 seconds',
             'volume_levels': [f'{level}%' for level in VOLUME_LEVELS],
             'volume_persistence': 'third payload word of the WLS1 record; missing = 100%',
             'card_paths': CARD_PATHS, 'physical_menu_audio_verified': False}

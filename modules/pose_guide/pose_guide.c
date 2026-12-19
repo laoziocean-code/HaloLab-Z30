@@ -308,8 +308,8 @@ ENTRY_ATTR u32 pose_guide_render(const struct pg_call *c)
     u32 w = c->width ? c->width : CANVAS_W;
     u32 h = c->height ? c->height : CANVAS_H;
     u32 pose = st[ST_POSE_ID];
-    u32 orient_mode = st[ST_ORIENT];
-    if (orient_mode > ORIENT_VERTICAL) orient_mode = ORIENT_AUTO;
+    /* Always force automatic gravity-sensor orientation (no manual switch needed). */
+    u32 orient_mode = ORIENT_AUTO;
     u32 asp = (c->aspect_idx < 7u) ? c->aspect_idx : 0u;
 
 #ifndef HOST_TEST

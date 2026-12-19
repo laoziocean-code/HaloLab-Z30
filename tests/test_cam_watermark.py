@@ -44,16 +44,16 @@ class HostWatermarkTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from('<I', DATA, exif_off)[0], host.EXIF_MAGIC)
         for i in range(count):
             w, h = struct.unpack_from('<HH', DATA, 8 + i * 16)
-            self.assertEqual(h, 204)
-            self.assertTrue(420 <= w <= 680, f'badge {i} width {w}')
+            self.assertEqual(h, 276)
+            self.assertTrue(660 <= w <= 1020, f'badge {i} width {w}')
 
     def test_bottom_right_matches_date_stamp_rotation_contract(self):
-        # Verify v2 portrait math matches lower-right physical bottom edge across all 3 orientations.
-        w, h, dw, dh = 5568, 3712, 520, 204
+        # Verify v3 portrait math matches lower-right physical bottom edge across all 3 orientations.
+        w, h, dw, dh = 5568, 3712, 820, 276
         for ori in (host.ORIENT_LANDSCAPE, host.ORIENT_CCW, host.ORIENT_CW):
             bw, bh = (dh, dw) if ori else (dw, dh)
             up_w, up_h = (h, w) if ori else (w, h)
-            mx, my = max(12, up_w // 28), max(10, up_h // 20)
+            mx, my = max(12, up_w // host.MARGIN_X_DIVISOR), max(10, up_h // host.MARGIN_Y_DIVISOR)
             x0, y0 = host.compute_origin(w, h, bw, bh, ori, host.POS_BR)
             if ori == ds_host.ORIENT_LANDSCAPE:
                 exp_x, exp_y = (w - mx - bw) & ~1, (h - my - bh) & ~1
@@ -150,6 +150,7 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 uc.mem_write(cb, c_in)
                 uc.mem_write(info + 0x228, bytes([3]))
                 uc.mem_write(info + 0x2615, bytes([ori]))
+                uc.mem_write(info + 0x2624, struct.pack('<HBBBB', 2026, 12, 19, 20, 41))
                 uc.mem_write(ctx + 0x3A4, struct.pack('<I', info))
                 desc_bytes = bytearray(28)
                 desc_bytes[0] = fmt
@@ -174,7 +175,8 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 self.assertEqual(uc.reg_read(UC_ARM_REG_R0), 1)
                 cy = bytes(uc.mem_read(yb, ysz))
                 cc = bytes(uc.mem_read(cb, csz))
-                hy, hc = host.apply_frame(y_in, c_in, width, height, width, width, fmt, DATA, badge, ori, frame_mode=fmode, exif=exif)
+                hy, hc = host.apply_frame(y_in, c_in, width, height, width, width, fmt, DATA, badge, ori,
+                                          frame_mode=fmode, exif=exif, date_ymdhm=(2026, 12, 19, 20, 41))
                 self.assertEqual(cy, hy, f'Y mismatch {(width, height, fmt, badge, ori, fmode, exif)}')
                 self.assertEqual(cc, hc, f'C mismatch {(width, height, fmt, badge, ori, fmode, exif)}')
 
