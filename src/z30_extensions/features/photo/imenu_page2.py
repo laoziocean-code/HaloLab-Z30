@@ -97,6 +97,8 @@ EXTENSIONS = (
     dict(key='skin', code=0x55, label='Skin softening', slot=BLOCKS['skin_root'][0], placeholder=0x13),
     dict(key='np3', code=0x56, label='Cloud Color', translations=('云创色彩', '雲創色彩'),
          slot=BLOCKS['np3_root'][0], placeholder=0x0F),
+    dict(key='cam', code=0x57, label='Film Camera', translations=('虚拟胶片相机', '虛擬膠片相機'),
+         slot=BLOCKS['cam_root'][0], placeholder=0x16),
 )
 FIRST_EXTENSION = 0x50
 NO_ROW = 0x2548                         # lookup "no list row" (movie half)
@@ -176,6 +178,8 @@ BORROWS = dict(
               images=('0', '1', '2', '3')),
     np3=dict(carrier=0x0F, kind=0x21, setting=0x56C, index=0x14, vkey=0xFE07,
              images=tuple(str(k) for k in range(17))),
+    cam=dict(carrier=0x16, kind=0x06, setting=0x0505, index=0x02, vkey=0xFE08,
+             images=tuple(str(k) for k in range(18))),
 )
 # Native State-2 horizontal dial-strip dispatcher (single hook at 0x103DFD66, right after bl 0x1042b65e).
 STRIP_DISPATCH = (0x103DFD66, bytes.fromhex('044641f68c0085f00afe'))  # mov r4,r0; movw r0,#0x188c; bl GET
@@ -208,7 +212,8 @@ STRIP_LCD_ACTIVE = 0x103DEDDA                 # () -> non-zero when LCD strip sh
 STRIP_CONT_REPAINT = 0x10454218               # (cont, 0x10453AFD) repaint strip container
 STRIP_REPAINT_CB = 0x10453AFD
 STRIP_CONSUME = 0x103DFF9E                    # (action: 0 = show, 0x45..0x48 = dial step)
-STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3')
+STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cam')
+CAM_PROFILES = 18                             # 5 Custom + 13 curated presets
 STEPPED = ()                                  # all 6 items use native State-2 dial strips (single or double row)
 GRAIN_STYLES = 3                              # host/film_grain.py STYLES: OFF, FUJI400, HP5
 SOFT_MODES = 7                                # 0 OFF, 1..3 White L/M/S, 4..6 Black L/M/S
@@ -308,19 +313,20 @@ RECORD = 20                             # magic, 12 codes, ~(xor of the four wor
 # exact pixels drawn even after VIEW_KIND, NAV_STATE or orientation changes).
 PAGE, CODES, TITLE_KIND, STAMP_LAST, LENT, OVERRIDES, BADGE = 0, 4, 16, 20, 24, 28, 40
 LENT_CARRIER, STRIP_EXT, EXT_DESCS = 44, 52, 56
-BADGE_BOX = 56 + 7 * 48                       # 392: 4 x s16 physical box of last drawn badge
-STRIP_DIRTY = BADGE_BOX + 8                   # 400: dirty bits (0=plut, 1=grain, 2=soft, 3=skin, 4=stamp, 5=np3) flushed on State-2 exit
-STRIP_TW = STRIP_DIRTY + 4                    # 356: widest LUT strip title width since strip opened (B112 space-padding)
-STRIP_CNT = STRIP_TW + 4                      # 360: active bottom-row count in LUT strip (1..17)
-STRIP_VALS = STRIP_CNT + 4                    # 364: u8[17] slot numbers in LUT strip (padded to 20 bytes)
-STRIP_BOT_IDS = STRIP_VALS + 20               # 384: u16[17] image IDs in LUT strip (padded to 36 bytes)
-BADGE_PAGE = STRIP_BOT_IDS + 36               # 420: last drawn page (0/1, or 0xFFFFFFFF after in-grid CLEAR)
-BADGE_TIME = BADGE_PAGE + 4                   # 424: MS_CLOCK of last badge draw
-STATE_BYTES = BADGE_TIME + 4                  # 428 bytes
+BADGE_BOX = 56 + len(EXTENSIONS) * 48          # 440: 4 x s16 physical box of last drawn badge
+STRIP_DIRTY = BADGE_BOX + 8                   # 448: dirty bits (0=plut, 1=grain, 2=soft, 3=skin, 4=stamp, 5=np3, 6=cam) flushed on State-2 exit
+STRIP_TW = STRIP_DIRTY + 4                    # widest strip title width since strip opened (space-padding)
+STRIP_CNT = STRIP_TW + 4                      # active bottom-row count in LUT/NP3/CAM strip (1..17)
+STRIP_VALS = STRIP_CNT + 4                    # u8[17] slot numbers in strip (padded to 20 bytes)
+STRIP_BOT_IDS = STRIP_VALS + 20               # u16[17] image IDs in strip (padded to 36 bytes)
+BADGE_PAGE = STRIP_BOT_IDS + 36               # last drawn page (0/1, or 0xFFFFFFFF after in-grid CLEAR)
+BADGE_TIME = BADGE_PAGE + 4                   # MS_CLOCK of last badge draw
+STRIP_CAM_SEL = BADGE_TIME + 4                # pending Film Camera profile id chosen in State-2 strip
+STATE_BYTES = STRIP_CAM_SEL + 4
 SUCCESS = 0x04370080
 STATE_SIZES = dict(imenu_state=64, imenu_save=320, imenu_save1=320, imenu_restore=640)
 SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
-             imenu_choose_ext=128, imenu_ok=512, imenu_ok_stock=32, imenu_setting_get=768, imenu_setting_set=1152,
+             imenu_choose_ext=128, imenu_ok=512, imenu_ok_stock=32, imenu_setting_get=896, imenu_setting_set=1280,
              imenu_lend=1024, imenu_draw=256, imenu_repoint=64, imenu_cell_step=64,
              imenu_f1_icons=64, imenu_f1_title=256, imenu_f1_mark=64,
              imenu_up_stock=32, imenu_down_stock=64, imenu_up=384, imenu_down=384,
@@ -330,9 +336,10 @@ SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
              imenu_badge_erase=256, imenu_badge_clear=256, imenu_strip_title=320,
              imenu_plut_title=96, imenu_plut_text=416,
              imenu_np3_title=96, imenu_np3_text=416,
-             imenu_strip_dispatch=2048, imenu_strip_move=256, imenu_strip_exit=320,
-             imenu_strip_dial_step=384,
-             imenu_strip_cb0=1152, imenu_strip_cb1=640, imenu_strip_cb3=256, imenu_strip_cb4=192)
+             imenu_cam_title=96, imenu_cam_text=416,
+             imenu_strip_dispatch=2432, imenu_strip_move=320, imenu_strip_exit=384,
+             imenu_strip_dial_step=448,
+             imenu_strip_cb0=1408, imenu_strip_cb1=640, imenu_strip_cb3=256, imenu_strip_cb4=192)
 # The page badge (card builds with the overlay hook): "1/2" / "2/2" right of the i-menu title
 # (title clear 88..632 x 228..272), drawn after the stock images while the photo grid shows.
 BADGE_X, BADGE_Y, BADGE_W, BADGE_H = 644, 234, 64, 32
@@ -522,7 +529,7 @@ def add(plan):
     providers = dict(stamp=plan.features.get('date_stamp_control'), aspect=plan.features.get('aspect_profiles'),
                      grain=plan.features.get('film_grain_control'), plut=plan.features.get('photo_lut_control'),
                      soft=plan.features.get('soft_focus_control'), skin=plan.features.get('skin_soften_control'),
-                     np3=plan.features.get('cloud_np3_control'))
+                     np3=plan.features.get('cloud_np3_control'), cam=plan.features.get('camera_profile_control'))
     scatter = im.read(SCATTER_RAM, SCATTER_BYTES)
     carriers = []
     for c_code, c_idx, c_kind, c_set in CARRIER_POOL:
@@ -603,8 +610,8 @@ def add(plan):
         need_gen = 0
         # The LUT cell's title (grid focus and the dial strip) is the dynamic LUT name slot, so
         # every stock redraw of the title shows "NN <name>" (imenu_plut_text keeps it current).
-        title_slot = (PLUT_TITLE_SLOT if item['key'] == 'plut' and 'core_cell' in providers['plut']
-                      else b['slot'])
+        title_slot = (PLUT_TITLE_SLOT if (item['key'] == 'plut' and 'core_cell' in providers['plut'])
+                      or item['key'] == 'cam' else b['slot'])
         ext_recs[ext_idx] = struct.pack('<8I', b['code'], title_slot, b['vkey'], b['cell_images'],
                                         b['count'], b['option_table'], handler, need_gen)
         borrows.append(b)
@@ -914,6 +921,15 @@ def add(plan):
             g_np3_got:pop {{r4,pc}};g_np3:'''
         set_cases += f'''movw r12,#{by_key['np3']['vkey']};cmp r2,r12;bne s_np3;
             push {{r4,lr}};mov r4,r1;{n(ensure)}mov r0,r4;{n(fns['np3']['np3_select'])}mov r0,r4;{fn('imenu_np3_title')}movs r0,#1;pop {{r4,pc}};s_np3:'''
+    if 'cam' in by_key:
+        get_cases += f'''movw r12,#{by_key['cam']['vkey']};cmp r0,r12;bne g_cam;
+            {n(fns['cam']['cam_get'])}cmp r0,#0;beq g_cam_got;ldr r0,[r0];and r0,r0,#0xFF;
+            cmp r0,#{CAM_PROFILES - 1};it hi;movhi r0,#0;
+            g_cam_got:pop {{r4,pc}};g_cam:'''
+        set_cases += f'''movw r12,#{by_key['cam']['vkey']};cmp r2,r12;bne s_cam;
+            push {{r4,lr}};mov r4,r1;cmp r4,#{CAM_PROFILES - 1};bhi s_cam_ok;
+            {n(ensure)}mov r0,r4;movs r1,#0;{n(fns['cam']['cam_apply'])}
+            mov r0,r4;{fn('imenu_cam_title')}s_cam_ok:movs r0,#1;pop {{r4,pc}};s_cam:'''
     codes['imenu_setting_get'] = f'''mov r3,r0;mov r0,r4;{get_cases}cmp r3,#0;beq sg_zero;mov r0,r4;movw r2,#0x29a;
         {back(SETTING_GET_HOOK[0] + len(SETTING_GET_HOOK[1]))}sg_zero:{back(SETTING_GET_ZERO)}'''
     codes['imenu_setting_set'] = f'''uxth r2,r0;{set_cases}push.w {{r4-r8,lr}};movs r7,#0;mov r5,r0;uxth r0,r0;{back(SETTING_SET[0] + 10)}'''
@@ -1146,6 +1162,54 @@ def add(plan):
         codes['imenu_np3_title'] = 'bx lr;'
         codes['imenu_np3_text'] = 'movs r0,#0;bx lr;'
 
+    cam_lut_slots_addr = 0
+    cam_np3_slots_addr = 0
+    if 'cam' in by_key:
+        from ...host import camera_profiles as cp_host
+        cam_fallback_slot = by_key['cam']['slot']
+        # Only IDs 11..17 use static ASCII names; 0..10 (5 Custom + 6 Cloud) read live from cam_state NAMES_BUF.
+        cam_film_ptrs = [plan.alloc(p.name.encode('ascii') + b'\0') for p in cp_host.FILM_PROFILES]
+        cam_titles_tbl = plan.alloc(struct.pack(f'<{cp_host.FILM_COUNT}I', *cam_film_ptrs))
+        cam_lut_slots_addr = plan.alloc(bytes(p.lut_slot for p in cp_host.BUILTIN_PROFILES))
+        cam_np3_slots_addr = plan.alloc(bytes(p.np3_slot for p in cp_host.BUILTIN_PROFILES))
+        codes['imenu_cam_title'] = f'''push {{r4,lr}};mov r4,r0;{fn('imenu_cam_text')}
+            cmp r0,#0;beq ct_fb;movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
+            ct_fb:movw r0,#{cam_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
+        codes['imenu_cam_text'] = f'''push {{r4-r8,lr}};sub sp,#64;mov r4,r0;
+            cmp r4,#{CAM_PROFILES - 1};it hi;movhi r4,#0;
+            mov r1,sp;adds r5,r4,#1;
+            movs r6,#10;udiv r7,r5,r6;mls r8,r7,r6,r5;
+            adds r7,#48;strb r7,[r1,#0];adds r8,#48;strb r8,[r1,#1];movs r7,#32;strb r7,[r1,#2];
+            add r1,sp,#3;
+            cmp r4,#{cp_host.RENAMABLE_COUNT};bhs ct_preset;
+            {n(fns['cam']['cam_get'])}cmp r0,#0;beq ct_empty;
+            add r0,r0,#76;movs r6,#{cp_host.CUSTOM_NAME_STRIDE};mla r0,r4,r6,r0;b ct_src;
+            ct_preset:subs r5,r4,#{cp_host.FILM_START};{c('r0', cam_titles_tbl)}ldr r0,[r0,r5,lsl #2];b ct_src;
+            ct_empty:movs r3,#0;strb r3,[r1,#0];movs r2,#3;b ct_len;
+            ct_src:movs r2,#0;
+            ct_cp:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq ct_cp_end;
+            adds r2,#1;cmp r2,#16;blo ct_cp;movs r3,#0;strb r3,[r1,r2];
+            ct_cp_end:adds r2,#3;
+            ct_len:mov r6,r2;mov r0,sp;
+            {c('r1', IMENU)}ldrb r1,[r1,#0];cmp r1,#2;bne ct_put;
+            {fn('imenu_state')}cmp r0,#0;beq ct_raw;mov r7,r0;
+            ldr r8,[r7,#{STRIP_TW}];cmp r6,r8;bhi ct_grow;
+            cmp r8,r6;beq ct_raw;cmp r8,#24;bhi ct_raw;
+            subs r1,r8,r6;lsrs r2,r1,#1;subs r3,r1,r2;
+            add r0,sp,#24;mov r1,r0;movs r5,#32;
+            ct_pl:cmp r2,#0;beq ct_pm;strb r5,[r1],#1;subs r2,#1;b ct_pl;
+            ct_pm:mov r2,sp;mov r4,r6;
+            ct_pmc:cmp r4,#0;beq ct_pr;ldrb r12,[r2],#1;strb r12,[r1],#1;subs r4,#1;b ct_pmc;
+            ct_pr:cmp r3,#0;beq ct_pz;strb r5,[r1],#1;subs r3,#1;b ct_pr;
+            ct_pz:movs r5,#0;strb r5,[r1];b ct_put;
+            ct_grow:str r6,[r7,#{STRIP_TW}];
+            ct_raw:mov r0,sp;
+            ct_put:movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text_ascii)}
+            movs r0,#1;add sp,#64;pop {{r4-r8,pc}};'''
+    else:
+        codes['imenu_cam_title'] = 'bx lr;'
+        codes['imenu_cam_text'] = 'movs r0,#0;bx lr;'
+
     # imenu_strip_dial_step(r0=kind, r1=action, r2=wrap_bot, r3=wrap_top, [sp]=steps_out) -> 1/0:
     # Called by stock 0x1042E234 via desc[5] during State-2 dial turns (0x45..0x48).
     # Only dial actions 0x45..0x48 are stepped; action=0 (initial open via OK) must return 0.
@@ -1156,6 +1220,8 @@ def add(plan):
         ds_cases += f"cmp r5,#{by_key['skin']['code']};beq ds_ok;"
     if 'np3' in by_key:
         ds_cases += f"cmp r5,#{by_key['np3']['code']};beq ds_ok;"
+    if 'cam' in by_key:
+        ds_cases += f"cmp r5,#{by_key['cam']['code']};beq ds_ok;"
     if 'stamp' in by_key:
         ds_cases += (f"cmp r5,#{by_key['stamp']['code']};bne ds_nd;"
                      f"cmp r4,#0x45;beq ds_ok;cmp r4,#0x46;beq ds_ok;"
@@ -1250,6 +1316,36 @@ def add(plan):
                       f"str r4,[r5];dmb ish;{np3_prev_cb0}"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#32;str r0,[r7,#{STRIP_DIRTY}];"
                       f"c0_n_title:mov r0,r4;{fn('imenu_np3_title')}b c0_out;c0_nn:")
+    if 'cam' in by_key:
+        # Defer full apply + WL.CFG write to imenu_strip_exit; update LUT/NP3 live preview + title live.
+        cam_prev_cb0 = ''
+        if plut_core_cell and 'plut' in fns:
+            cam_np3_prev = (
+                f"{n(fns['np3']['np3_get'])}cmp r0,#0;beq c0_c_pgo;"
+                f"{c('r3', np3_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
+                f"mov r1,r8;movs r2,#1;adds r3,#{ENTRY_PREVIEW + 1};blx r3;"
+                if np3_core_cell and 'np3' in fns else ''
+            )
+            cam_prev_cb0 = (
+                f"push {{r8}};"
+                f"cmp r4,#{cp_host.CUSTOM_COUNT};bhs c0_c_preset;"
+                f"{n(fns['cam']['cam_get'])}cmp r0,#0;beq c0_c_pgo;"
+                f"add r0,r0,r4,lsl #3;ldr r1,[r0,#36];and r5,r1,#0x1F;ubfx r8,r1,#19,#5;b c0_c_ps;"
+                f"c0_c_preset:subs r5,r4,#{cp_host.PRESET_START};"
+                f"{c('r1', cam_lut_slots_addr)}ldrb r1,[r1,r5];"
+                f"{c('r2', cam_np3_slots_addr)}ldrb r8,[r2,r5];mov r5,r1;"
+                f"c0_c_ps:cmp r5,#0;beq c0_c_np3;movs r8,#0;"
+                f"c0_c_np3:{n(fns['plut']['plut_get'])}cmp r0,#0;beq c0_c_pgo;"
+                f"{c('r3', plut_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
+                f"adds r3,#{ENTRY_PREVIEW + 1};mov r1,r5;movs r2,#1;blx r3;"
+                f"{cam_np3_prev}c0_c_pgo:pop {{r8}};"
+            )
+        cb0_cases += (f"cmp r6,#{by_key['cam']['code']};bne c0_nc;"
+                      f"cmp r4,#{CAM_PROFILES - 1};bhi c0_out;"
+                      f"str r4,[r7,#{STRIP_CAM_SEL}];"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#64;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"{cam_prev_cb0}"
+                      f"mov r0,r4;{fn('imenu_cam_title')}b c0_out;c0_nc:")
     codes['imenu_strip_cb0'] = f'''push {{r4-r7,lr}};mov r4,r0;
         {fn('imenu_state')}cmp r0,#0;beq c0_out;mov r7,r0;ldr r6,[r7,#{STRIP_EXT}];
         {cb0_cases}
@@ -1435,11 +1531,25 @@ def add(plan):
             {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
             mov r0,r5;add r1,r9,#{STRIP_BOT_IDS};movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
             movw r7,#{b['slot']};b sd_finish;sd_nn:'''
+    if 'cam' in by_key:
+        b = by_key['cam']
+        sd_branches += f'''cmp r6,#{b['code']};bne sd_nc;
+            movs r1,#0;{n(fns['cam']['cam_get'])}cmp r0,#0;beq sd_c_go;
+            ldr r0,[r0];and r0,r0,#0xFF;cmp r0,#{CAM_PROFILES - 1};it ls;movls r1,r0;
+            sd_c_go:str r1,[r9,#{STRIP_CAM_SEL}];str r1,[sp,#4];
+            movs r0,#{CAM_PROFILES};str r0,[r9,#{STRIP_CNT}];
+            {c('r0', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r1,r2,[r0,#4];str r3,[r0,#12];
+            movs r0,#4;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
+            movs r0,#{CAM_PROFILES};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movw r7,#{b['slot']};b sd_finish;sd_nc:'''
     plut_finish_title = (
         (f"cmp r6,#{by_key['plut']['code']};bne sd_t_np3;ldr r0,[sp,#4];{fn('imenu_plut_title')}b sd_t_done;sd_t_np3:"
          if 'plut' in by_key else '')
-        + (f"cmp r6,#{by_key['np3']['code']};bne sd_t_std;ldr r0,[sp,#4];{fn('imenu_np3_title')}b sd_t_done;sd_t_std:"
-           if 'np3' in by_key else 'sd_t_std:')
+        + (f"cmp r6,#{by_key['np3']['code']};bne sd_t_cam;ldr r0,[sp,#4];{fn('imenu_np3_title')}b sd_t_done;sd_t_cam:"
+           if 'np3' in by_key else 'sd_t_cam:')
+        + (f"cmp r6,#{by_key['cam']['code']};bne sd_t_std;ldr r0,[sp,#4];{fn('imenu_cam_title')}b sd_t_done;sd_t_std:"
+           if 'cam' in by_key else 'sd_t_std:')
     )
     codes['imenu_strip_dispatch'] = f'''mov r4,r0;push {{r5-r10,lr}};sub sp,#8;
         {n(CURRENT)}cmp r0,#{SLOTS - 1};bhi sd_stock;
@@ -1464,7 +1574,7 @@ def add(plan):
     # index, r4 = stock item kind. For Photo LUT, map r7 through STRIP_VALS[] -> slot, update the
     # strip title immediately on every D-pad / touch / dial move (before OK is pressed), and jump
     # to STRIP_MOVE_DONE (0x103DF1F0) so stock does not overwrite our dynamic title.
-    if 'plut' in by_key or 'np3' in by_key:
+    if 'plut' in by_key or 'np3' in by_key or 'cam' in by_key:
         sm_plut = (
             f"cmp r1,#{by_key['plut']['code']};bne sm_chk_np3;"
             f"ldr r1,[r0,#{STRIP_CNT}];cmp r7,r1;bhs sm_p_zero;"
@@ -1476,18 +1586,26 @@ def add(plan):
             if 'plut' in by_key else ''
         )
         sm_np3 = (
-            f"cmp r1,#{by_key['np3']['code']};bne sm_done;"
+            f"cmp r1,#{by_key['np3']['code']};bne sm_chk_cam;"
             f"ldr r1,[r0,#{STRIP_CNT}];cmp r7,r1;bhs sm_n_zero;"
             f"add r1,r0,#{STRIP_VALS};ldrb r0,[r1,r7];b sm_n_go;"
             f"sm_n_zero:movs r0,#0;"
             f"sm_n_go:{fn('imenu_np3_title')}"
             f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}"
+            f"sm_chk_cam:"
             if 'np3' in by_key else ''
+        )
+        sm_cam = (
+            f"cmp r1,#{by_key['cam']['code']};bne sm_done;"
+            f"mov r0,r7;cmp r0,#{CAM_PROFILES - 1};it hi;movhi r0,#0;"
+            f"{fn('imenu_cam_title')}"
+            f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}"
+            if 'cam' in by_key else ''
         )
         codes['imenu_strip_move'] = f'''push {{r0-r3,lr}};
             {fn('imenu_state')}cmp r0,#0;beq sm_done;
             ldr r1,[r0,#{STRIP_EXT}];
-            {sm_plut}{sm_np3}
+            {sm_plut}{sm_np3}{sm_cam}
             sm_done:pop {{r0-r3,lr}};
             cmp r4,#0x20;beq sm_live;bgt sm_gt;cmp r4,#9;beq sm_live;
             {back(STRIP_MOVE[0] + 10)}
@@ -1512,6 +1630,8 @@ def add(plan):
         flush_cases += f"tst r5,#16;beq se_nd;{n(fns['stamp']['stamp_save'])}se_nd:"
     if 'np3' in by_key:
         flush_cases += f"tst r5,#32;beq se_nn;{n(fns['np3']['np3_save'])}se_nn:"
+    if 'cam' in by_key:
+        flush_cases += f"tst r5,#64;beq se_nc;ldr r0,[r4,#{STRIP_CAM_SEL}];movs r1,#0;{n(fns['cam']['cam_apply'])}se_nc:"
     codes['imenu_strip_exit'] = f'''push {{r0-r5,lr}};
         {fn('imenu_state')}cmp r0,#0;beq se_done;mov r4,r0;
         movs r1,#0;str r1,[r4,#{STRIP_EXT}];str r1,[r4,#{STRIP_TW}];

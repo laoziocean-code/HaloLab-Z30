@@ -6,26 +6,32 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 
 
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
-           'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'soft-focus', 'skin-soften', 'portrait-ui',
+           'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
            'battery-percent', 'net-priority', 'af-priority')
-LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding')
+LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding', 'halolab', 'halolab-full')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
-                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'date-stamp', 'portrait-ui',
+                 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
                  'battery-percent', 'net-priority', 'af-priority')
 # Opt-in builds, not part of full.
-EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority')
+EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile')
+# HaloLab film-camera bundle preset (expands to opt-in features on top of upstream base).
+HALOLAB_FEATURES = ('shutter-sound', 'imenu-page2', 'skin-soften', 'soft-focus', 'photo-lut',
+                    'film-grain', 'halation', 'date-stamp', 'camera-profile')
 # Replaced in full by custom-disp (still available as standalone opt-in presets).
 SUPERSEDED_FEATURES = ('liveview-dual', 'level-type-a')
 NEF_FIXED_FEATURES = ('nef-uncompressed', 'nef-compressed')
 NEF_COMPRESSION_FEATURES = ('nef-menu',) + NEF_FIXED_FEATURES
 FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                       if name not in NEF_FIXED_FEATURES + EXPERIMENTAL_FEATURES + SUPERSEDED_FEATURES)
+# Full flagship bundle: everything in upstream full + HaloLab halation & 15+1 film camera system.
+HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
+                              if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority') + SUPERSEDED_FEATURES)
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
-MENU_FEATURES = ('custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
+MENU_FEATURES = ('custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority')
 
 
@@ -46,6 +52,10 @@ def resolve_presets(preset='full'):
             features.add('photo-zebra')
         elif name == 'imu-embedding':
             features.add('gyro-evr')
+        elif name == 'halolab':
+            features.update(HALOLAB_FEATURES)
+        elif name == 'halolab-full':
+            features.update(HALOLAB_FULL_FEATURES)
         else:
             features.add(name)
     # A fixed NEF preset chosen with full replaces the menu that full brings.
@@ -193,7 +203,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             mods=bool(card and core_api), bitrate='bitrate-slowmo-uncap' in features,
             zebra='photo-zebra' in features, fnkey=('photo-zebra' in features or 'photo-lut' in features), imenu='imenu-page2' in features, stamp='date-stamp' in features, portrait='portrait-ui' in features,
             grain='film-grain' in features, plut='photo-lut' in features,
-            soft='soft-focus' in features, skin='skin-soften' in features,
+            soft='soft-focus' in features, skin='skin-soften' in features, halation='halation' in features, cam='camera-profile' in features,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
@@ -242,19 +252,19 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.connect.wifi_5ghz import add
         add(plan)
     if 'skin-soften' in features:
-        # First on 0x10096EE6: portrait skin softening on clean pixels before soft-focus / LUT / grain / stamp.
+        # First on 0x10096EE6: portrait skin softening on clean pixels before soft-focus / LUT / grain / halation / stamp.
         from .features.photo.skin_soften import add
         add(plan,
-            downstream=any(f in features for f in ('soft-focus', 'photo-lut', 'film-grain', 'date-stamp')),
+            downstream=any(f in features for f in ('soft-focus', 'photo-lut', 'film-grain', 'halation', 'camera-profile', 'date-stamp')),
             shared_detect=('3d-tracking' in features or face_hook))
     if 'soft-focus' in features:
-        # Second on 0x10096EE6: White/Black Mist optical glow before LUT / grain / stamp.
+        # Second on 0x10096EE6: White/Black Mist optical glow before LUT / grain / halation / stamp.
         from .features.photo.soft_focus import add
-        add(plan, downstream=any(f in features for f in ('photo-lut', 'film-grain', 'date-stamp')))
+        add(plan, downstream=any(f in features for f in ('photo-lut', 'film-grain', 'halation', 'camera-profile', 'date-stamp')))
     if 'photo-lut' in features:
-        # Third on 0x10096EE6: LUT grades pixels before film-grain and date-stamp.
+        # Third on 0x10096EE6: LUT grades pixels before film-grain, halation and date-stamp.
         from .features.photo.photo_lut import add
-        add(plan, downstream=('film-grain' in features or 'date-stamp' in features))
+        add(plan, downstream=any(f in features for f in ('film-grain', 'halation', 'camera-profile', 'date-stamp')))
         if shot_timing:
             from .features.photo import shot_timing as timing
             timing.add(plan)
@@ -263,11 +273,26 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.photo.fn_zebra import add as add_fn_zebra
         add_fn_zebra(plan)
     if 'film-grain' in features:
-        # Before the date stamp: with both, the date stamp gate calls the grain hook first.
+        # Before halation / date-stamp: fused pipeline runs first, then post hooks, then date-stamp.
         from .features.photo.film_grain import add
-        add(plan, stamp='date-stamp' in features)
+        add(plan, stamp=('halation' in features or 'camera-profile' in features or 'date-stamp' in features))
+    if 'halation' in features:
+        # Runs strictly after the fused dual-core pipeline and before date-stamp.
+        from .features.photo.halation import add
+        add(plan, downstream=('date-stamp' in features or 'camera-profile' in features))
+    if 'camera-profile' in features:
+        # Install Film Finish (vignette / light leak / white frame), then brand watermark
+        # before date-stamp installs the shared JPEG encode gate.
+        from .features.photo.film_finish import install_film_finish
+        from .features.photo.camera_profile import install_watermark
+        install_film_finish(plan, downstream=True)
+        install_watermark(plan, downstream='date-stamp' in features)
     if 'date-stamp' in features:
         from .features.photo.date_stamp import add
+        add(plan)
+    if 'camera-profile' in features:
+        # After all coordinated modules are registered so offsets and function pointers resolve.
+        from .features.photo.camera_profile import add
         add(plan)
     if 'portrait-ui' in features:
         from .features.portrait.layout import add

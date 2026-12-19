@@ -36,7 +36,7 @@ CACHE_CLEAN = 0x10204B0C
 CACHE_CLEAN_INVALIDATE = 0x10204B7C
 CREATE = 0x301
 
-SIZES = dict(cfg_load_file=352, cfg_read=384, cfg_write=640)
+SIZES = dict(cfg_load_file=352, cfg_read=384, cfg_write=640, cfg_write_batch=960)
 
 
 def prepare(plan):
@@ -167,5 +167,80 @@ def code(f, paths, buf_offset, lock_offset=None):
             unlock: movs r1,#0; dmb ish; str r1,[r10];
             out: add sp,#64; pop {{r4-r10,pc}};
             fail_unlocked: movs r0,#0; b out;
+        ''',
+        # r0 = entries_ptr (array of 20-byte {tag,w0,w1,w2,w3}), r1 = count -> r0 = 1 on success, else 0.
+        # Checks capacity before mutating the RAM buffer, then writes WL.CFG in a single SD open/write/close.
+        'cfg_write_batch': f'''
+            push {{r4-r11,lr}}; sub sp,#64; mov r4,r0; mov r5,r1;
+            cmp r4,#0; beq b_fail_unlocked;
+            cmp r5,#1; blo b_fail_unlocked;
+            cmp r5,#{MAX_RECORDS}; bhi b_fail_unlocked;
+            {call('get')} cmp r0,#0; beq b_fail_unlocked;
+            {c('r1', buf_offset)} add r6,r0,r1;
+            {c('r1', lock_offset)} add r10,r0,r1;
+            mov r0,r10; movs r1,#0; movs r2,#1; {call('cas')} cmp r0,#1; bne b_fail_unlocked;
+            ldr r0,[r10,#4]; cmp r0,#1; bne b_load_sd;
+            ldr r0,[r10,#8]; b b_loaded;
+            b_load_sd:
+            {c('r0', paths['primary'])} mov r1,r6; {call('cfg_load_file')}
+            cmp r0,#0; bge b_cache_in;
+            {c('r0', paths['fallback'])} mov r1,r6; {call('cfg_load_file')}
+            cmp r0,#0; bge b_cache_in;
+            {c('r0', MAGIC)} str r0,[r6]; movs r0,#0; str r0,[r6,#4];
+            b_cache_in: movs r1,#1; str r0,[r10,#8]; str r1,[r10,#4];
+            b_loaded: mov r7,r0;
+            movs r11,#0; movs r8,#0;
+            b_chk_loop:
+            add r0,r8,r8,lsl #2; add r1,r4,r0,lsl #2; ldr r0,[r1];
+            str r0,[sp,#52];
+            add r2,r6,#{HEADER_BYTES}; mov r3,r7;
+            b_chk_scan: cmp r3,#0; beq b_chk_need;
+            ldr r12,[r2]; cmp r12,r0; beq b_chk_next;
+            add r2,r2,#{RECORD_BYTES}; subs r3,r3,#1; bne b_chk_scan;
+            b_chk_need: adds r11,r11,#1;
+            b_chk_next: adds r8,r8,#1; cmp r8,r5; blo b_chk_loop;
+            add r0,r7,r11; cmp r0,#{MAX_RECORDS}; bhi b_fail_keep;
+            movs r8,#0;
+            b_ap_loop:
+            add r0,r8,r8,lsl #2; add r1,r4,r0,lsl #2; ldr r0,[r1];
+            add r2,r6,#{HEADER_BYTES}; mov r3,r7;
+            b_ap_scan: cmp r3,#0; beq b_ap_append;
+            ldr r12,[r2]; cmp r12,r0; beq b_ap_write;
+            add r2,r2,#{RECORD_BYTES}; subs r3,r3,#1; bne b_ap_scan;
+            b_ap_append: adds r7,r7,#1;
+            b_ap_write:
+            str r0,[r2]; mov r9,r0;
+            ldr r0,[r1,#4]; str r0,[r2,#4]; eor r9,r9,r0;
+            ldr r0,[r1,#8]; str r0,[r2,#8]; eor r9,r9,r0;
+            ldr r0,[r1,#12]; str r0,[r2,#12]; eor r9,r9,r0;
+            ldr r0,[r1,#16]; str r0,[r2,#16]; eor r9,r9,r0;
+            mvn r9,r9; str r9,[r2,#20];
+            adds r8,r8,#1; cmp r8,r5; blo b_ap_loop;
+            str r7,[r6,#4];
+            add r9,r7,r7,lsl #1; lsls r9,r9,#3; adds r9,#{HEADER_BYTES};
+            mov r0,sp; movs r1,#48; {n(MEMSET)}
+            mvn r0,#0; str r0,[sp,#8]; mov r0,sp; {c('r1', paths['primary'])} {n(SET_PATH)}
+            mov r0,sp; {c('r1', CREATE)} movs r2,#0; {n(OPEN)}
+            {c('r1', SUCCESS)} cmp r0,r1; beq b_opened;
+            ldr r0,[sp,#8]; cmp r0,#0; blt b_try_fb; {n(FD_CLOSE)}
+            b_try_fb: mov r0,sp; movs r1,#48; {n(MEMSET)}
+            mvn r0,#0; str r0,[sp,#8]; mov r0,sp; {c('r1', paths['fallback'])} {n(SET_PATH)}
+            mov r0,sp; {c('r1', CREATE)} movs r2,#0; {n(OPEN)}
+            {c('r1', SUCCESS)} cmp r0,r1; bne b_open_fail;
+            b_opened: mov r0,r6; mov r1,r9; {n(CACHE_CLEAN)}
+            movs r0,#0; str r0,[sp,#48];
+            ldr r0,[sp,#8]; mov r1,r6; mov r2,r9; add r3,sp,#48; {n(FD_WRITE)}
+            mov r2,r0; ldr r8,[sp,#48];
+            push {{r2,r7}}; mov r0,sp; adds r0,#8; {n(CLOSE)} pop {{r2,r7}};
+            {c('r1', SUCCESS)} cmp r0,r1; bne b_fail_inval;
+            cmp r2,#0; bne b_fail_inval; cmp r8,r9; bne b_fail_inval;
+            movs r1,#1; str r7,[r10,#8]; str r1,[r10,#4];
+            movs r0,#1; b b_unlock;
+            b_open_fail: ldr r0,[sp,#8]; cmp r0,#0; blt b_fail_inval; {n(FD_CLOSE)}
+            b_fail_inval: movs r1,#0; str r1,[r10,#4];
+            b_fail_keep: movs r0,#0;
+            b_unlock: movs r1,#0; dmb ish; str r1,[r10];
+            b_out: add sp,#64; pop {{r4-r11,pc}};
+            b_fail_unlocked: movs r0,#0; b b_out;
         ''',
     }

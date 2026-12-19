@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
-"""Soft focus page (White Mist / Black Mist, Low / Mid / Strong), saved in Z30/WL.CFG (tag WLS1).
+"""Soft focus page (White Mist / Black Mist, Low / Mid / Strong), saved in Z30/WL.CFG (tag WSM1).
 
 Rows: Style (OFF / White Mist / Black Mist) and Strength (Low / Mid / Strong)
 open the shared choice picker subpage (stock ON/OFF list style).
@@ -25,7 +25,7 @@ ROWS = 2
 STYLE_ROW, LEVEL_ROW = range(ROWS)
 TITLE_SLOT, LABEL_SLOT, MARK_SLOT = shared_choice('soft')
 ROOT_SLOT, CURRENT_SLOT = BLOCKS['soft_root'][0], BLOCKS['soft_value'][0]
-MAGIC = 0x31534C57  # WLS1
+MAGIC = 0x314D5357  # WSM1 (unique; avoids collision with shutter_sound WLS1)
 LEVEL_FIELD = 8
 STATE_BYTES = 64
 TITLE = 'Soft focus'
@@ -119,7 +119,7 @@ def finish(plan, f, extension, identifiers):
     plan.features['soft_focus_control'] = dict(
         default=0, page_index=PAGE_INDEX, page_offset=extension['page_offset'],
         state_offset=extension['state_offset'], level_offset=extension['state_offset'] + LEVEL_FIELD,
-        settings_file='Z30/WL.CFG (tag WLS1)', styles=list(STYLES), levels=list(LEVELS),
+        settings_file='Z30/WL.CFG (tag WSM1)', styles=list(STYLES), levels=list(LEVELS),
         rows=['Style', 'Strength'],
         text_slots=dict(title=TITLE_SLOT, root=ROOT_SLOT, labels=LABEL_SLOT, marks=MARK_SLOT, current=CURRENT_SLOT),
         functions={k: hex(f[k] | 1) for k in SIZES}, physical_verified=False)

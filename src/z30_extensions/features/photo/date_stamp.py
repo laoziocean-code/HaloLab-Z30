@@ -45,7 +45,11 @@ F_DW, F_DH, F_ORIENT = 88, 92, 96   # upright text box, and the capture orientat
 F_LOCAL, F_ALPHA, F_LIGHT = 100, 104, 108   # glyph-relative grid x, palette tables
 F_CURS = 112    # glyph start in grid units, one word per glyph
 F_VEND, F_PROBE, F_SEEN, F_MISS = 176, 180, 184, 188    # rows to render; the already-stamped probe
-FRAME = 192
+F_FRAME = 192   # white border frame mode (0=OFF, 1=Bar, 2=Polaroid) from camera_profile
+FRAME = 196
+DARK_INK_Y = 44
+DARK_INK_CB = 128
+DARK_INK_CR = 128
 
 
 def _thumb_bl(site, target):
@@ -112,20 +116,27 @@ def _pixel():
             f'ldr r1,[r11,#{F_LIGHT}];ldrb r1,[r1,r7];rsb r2,r0,#{host.Y_WHITE};mul r2,r2,r1;lsrs r2,r2,#8;'
             f'adds r0,r0,r2;lsls r2,r2,#8;adds r1,r0,#1;udiv r12,r2,r1;usat r12,#8,r12;'
             f'px_core:ldr r1,[r11,#{F_ALPHA}];ldrb r7,[r1,r6];'
+            f'ldr r2,[r11,#{F_FRAME}];cmp r2,#0;bne px_dark_ink;'
             f'ldr r3,[r11,#{F_RAMP}];add r6,r6,r6,lsl #1;add r6,r6,r3;'
             f'cmp r7,#0;beq px_luma;ldrb r1,[r6];cmp r7,#255;beq px_opaque;subs r1,r1,r0;mul r1,r1,r7;add r0,r0,r1,asr #8;'
-            f'b px_luma;px_opaque:mov r0,r1;'
+            f'b px_luma;px_opaque:mov r0,r1;b px_luma;'
+            f'px_dark_ink:cmp r7,#0;beq px_luma;movs r1,#{DARK_INK_Y};cmp r7,#255;beq px_opaque;subs r1,r1,r0;mul r1,r1,r7;add r0,r0,r1,asr #8;'
             f'px_luma:strb r0,[r8];'
             # One chroma pair per even column, and per even row of a 4:2:0 frame.
             f'tst r4,#1;bne px_out;ldr r1,[r11,#{F_FMT}];cmp r1,#2;bne px_pair;tst r5,#1;bne px_out;lsrs r5,r5,#1;'
             f'px_pair:ldr r0,[r11,#{F_CS}];ldr r1,[r11,#{F_CB}];mla r8,r5,r0,r1;add r8,r8,r4;'
-            f'ldrb r0,[r8];ldrb r1,[r8,#1];cmp r12,#0;beq px_chroma_core;'
+            f'ldrb r0,[r8];ldrb r1,[r8,#1];'
+            f'ldr r2,[r11,#{F_FRAME}];cmp r2,#0;bne px_dark_chroma;'
+            f'cmp r12,#0;beq px_chroma_core;'
             f'ldrb r2,[r3,#768];subs r2,r2,r0;mul r2,r2,r12;add r0,r0,r2,asr #8;'
             f'ldrb r2,[r3,#769];subs r2,r2,r1;mul r2,r2,r12;add r1,r1,r2,asr #8;'
             f'px_chroma_core:cmp r7,#0;beq px_store;cmp r7,#255;bne px_blend;ldrb r0,[r6,#1];ldrb r1,[r6,#2];b px_store;'
             f'px_blend:'
             f'ldrb r2,[r6,#1];subs r2,r2,r0;mul r2,r2,r7;add r0,r0,r2,asr #8;'
-            f'ldrb r2,[r6,#2];subs r2,r2,r1;mul r2,r2,r7;add r1,r1,r2,asr #8;'
+            f'ldrb r2,[r6,#2];subs r2,r2,r1;mul r2,r2,r7;add r1,r1,r2,asr #8;b px_store;'
+            f'px_dark_chroma:cmp r7,#0;beq px_store;cmp r7,#255;bne px_dc_blend;movs r0,#{DARK_INK_CB};movs r1,#{DARK_INK_CR};b px_store;'
+            f'px_dc_blend:movs r2,#{DARK_INK_CB};subs r2,r2,r0;mul r2,r2,r7;add r0,r0,r2,asr #8;'
+            f'movs r2,#{DARK_INK_CR};subs r2,r2,r1;mul r2,r2,r7;add r1,r1,r2,asr #8;'
             f'px_store:strb r0,[r8];strb r1,[r8,#1];'
             f'px_out:pop {{r4-r8,pc}};')
 
@@ -185,15 +196,25 @@ def _render():
         f'render_done:pop {{r4-r10,pc}};')
 
 
-def _draw(table):
+def _draw(table, get=None, cam_frame_offset=None):
+    frame_load = (
+        f'push {{r0-r3}};{n(get)}movs r12,#0;cmp r0,#0;beq fl_set;'
+        f'{c("r1", cam_frame_offset)}ldr r12,[r0,r1];cmp r12,#2;it hi;movhi r12,#0;'
+        f'fl_set:str r12,[r11,#{F_FRAME}];pop {{r0-r3}};'
+        if (get and cam_frame_offset is not None) else
+        f'movs r12,#0;str r12,[r11,#{F_FRAME}];'
+    )
     return (
         f'stamp_draw:push {{r4-r11,lr}};sub sp,#{FRAME + 4};mov r11,sp;'
+        + frame_load +
         f'mov r4,r1;mov r6,r2;movw r1,#{DATE_OFFSET};adds r5,r0,r1;'
         + c('r9', table)
         # r3 = saved style: range-checked, then the glow flag picks the pad and the
-        # halation, and the color index selects a palette row.
+        # halation, and the color index selects a palette row. On white frames, force glow OFF.
         + f'cmp r3,#{host.STYLE_MAX};bhi stamp_out;'
-        f'movs r0,#{host.CORE_PAD};movs r1,#0;tst r3,#{host.GLOW_FLAG};beq style_set;'
+        f'movs r0,#{host.CORE_PAD};movs r1,#0;'
+        f'ldr r2,[r11,#{F_FRAME}];cmp r2,#0;bne style_set;'
+        f'tst r3,#{host.GLOW_FLAG};beq style_set;'
         f'movs r0,#{host.HALO_PAD};movs r1,#1;'
         f'style_set:str r0,[r11,#{F_PAD}];str r1,[r11,#{F_GLOW}];and r3,r3,#{host.GLOW_FLAG - 1};'
         f'movw r0,#{host.RAMP_BYTES};mul r3,r3,r0;add r3,r3,r9;'
@@ -231,9 +252,11 @@ def _draw(table):
         f'movw r1,#{host.SCALE_DIVISOR};udiv r0,r0,r1;str r0,[r11,#{F_DW}];'
         f'movs r0,#{host.GLYPH_HEIGHT};add r0,r0,r2,lsl #1;mul r0,r0,r8;udiv r0,r0,r1;str r0,[r11,#{F_DH}];'
         # The stored box turns a quarter for portrait; each stored edge keeps its margin.
+        # On white frames (Bar=1 / Polaroid=2), center the date stamp inside the white bottom bar.
         f'ldr r0,[r11,#{F_DW}];ldr r1,[r11,#{F_DH}];ldr r2,[r11,#{F_ORIENT}];cmp r2,#0;beq box_set;'
         f'mov r12,r0;mov r0,r1;mov r1,r12;'
         f'box_set:str r0,[r11,#{F_TW}];str r1,[r11,#{F_TH}];'
+        f'ldr r12,[r11,#{F_FRAME}];cmp r12,#0;bne pos_bar;'
         f'ldrh r3,[r4,#0xA];movs r12,#{host.MARGIN_X_DIVISOR};udiv r12,r3,r12;'
         f'cmp r2,#{host.ORIENT_CCW};beq x_set;subs r12,r3,r12;subs r12,r12,r0;'
         f'x_set:cmp r12,#0;blt stamp_out;add r2,r12,r0;cmp r2,r3;bgt stamp_out;'
@@ -241,13 +264,30 @@ def _draw(table):
         f'ldr r2,[r11,#{F_ORIENT}];ldrh r3,[r4,#0xC];movs r12,#{host.MARGIN_Y_DIVISOR};udiv r12,r3,r12;'
         f'cmp r2,#{host.ORIENT_CW};beq y_set;subs r12,r3,r12;subs r12,r12,r1;'
         f'y_set:cmp r12,#0;blt stamp_out;add r2,r12,r1;cmp r2,r3;bgt stamp_out;'
-        f'bic r12,r12,#1;str r12,[r11,#{F_Y0}];'
+        f'bic r12,r12,#1;str r12,[r11,#{F_Y0}];b pos_done;'
+        # pos_bar: center inside white bottom bar across landscape / CCW / CW orientations.
+        f'pos_bar:ldrh r3,[r4,#0xA];ldrh r10,[r4,#0xC];'
+        f'mov r6,r3;cmp r10,r6;it lo;movlo r6,r10;'
+        f'ldr r12,[r11,#{F_FRAME}];cmp r12,#1;bne pb_pol;movs r12,#10;b pb_div;pb_pol:movs r12,#8;'
+        f'pb_div:udiv r6,r6,r12;bic r6,r6,#1;'
+        f'ldr r2,[r11,#{F_ORIENT}];cmp r2,#{host.ORIENT_CCW};beq pb_ccw;cmp r2,#{host.ORIENT_CW};beq pb_cw;'
+        # Landscape: x centered in width, y centered in [h-bot..h]
+        f'subs r12,r3,r0;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
+        f'subs r12,r6,r1;asrs r12,r12,#1;add r12,r12,r10;subs r12,r12,r6;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];b pos_done;'
+        # CCW: stored bottom = right edge [w-bot..w], y centered in height
+        f'pb_ccw:subs r12,r6,r0;asrs r12,r12,#1;add r12,r12,r3;subs r12,r12,r6;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
+        f'subs r12,r10,r1;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];b pos_done;'
+        # CW: stored bottom = left edge [0..bot], y centered in height
+        f'pb_cw:subs r12,r6,r0;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
+        f'subs r12,r10,r1;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];'
+        f'pos_done:'
         # Sampling step and the grid position of the first pixel's centre.
         + c('r0', host.SCALE_DIVISOR << 16) + f'udiv r0,r0,r8;str r0,[r11,#{F_STEP}];'
         f'ldr r1,[r11,#{F_PAD}];lsls r1,r1,#16;rsb r1,r1,r0,lsr #1;str r1,[r11,#{F_G0}];'
         # Hardware wrote these planes, so drop stale lines before the CPU dirties any.
         + c('r0', CACHE_INVALIDATE | 1) + 'bl stamp_rows;'
-        # Planes that already carry this stamp are left alone: probe one row first.
+        # Planes that already carry this stamp are left alone: probe one row first (skip on white frame dark ink).
+        f'ldr r0,[r11,#{F_FRAME}];cmp r0,#0;bne draw_all;'
         f'movs r0,#0;str r0,[r11,#{F_SEEN}];str r0,[r11,#{F_MISS}];movs r0,#1;str r0,[r11,#{F_PROBE}];'
         f'ldr r0,[r11,#{F_PAD}];adds r0,#{host.PROBE_ROW};mul r0,r0,r8;movw r1,#{host.SCALE_DIVISOR};udiv r0,r0,r1;'
         f'str r0,[r11,#{F_V}];adds r0,#1;str r0,[r11,#{F_VEND}];bl stamp_render;'
@@ -286,9 +326,9 @@ def _gate(get, state_offset, grain=None, lut=None, pre_hooks=()):
         f'.balign 4;ldr.w pc,[pc,#0];.word {RESUME | 1};')
 
 
-def build_core(address, table, get, state_offset, grain=None, lut=None, pre_hooks=()):
+def build_core(address, table, get, state_offset, grain=None, lut=None, pre_hooks=(), cam_frame_offset=None):
     """Gate plus drawing routines, assembled as one unit at address."""
-    return assemble(_gate(get, state_offset, grain, lut, pre_hooks) + _draw(table), address, 2048)
+    return assemble(_gate(get, state_offset, grain, lut, pre_hooks) + _draw(table, get, cam_frame_offset), address, 2560)
 
 
 def _bus_hook(get, state_offset):
@@ -302,9 +342,9 @@ def _bus_hook(get, state_offset):
         f'hook_out:pop {{r4-r6,pc}};')
 
 
-def build_bus_core(address, table, get, state_offset):
+def build_bus_core(address, table, get, state_offset, cam_frame_offset=None):
     """Core-bus hook plus drawing routines, assembled as one unit at address."""
-    return assemble(_bus_hook(get, state_offset) + _draw(table), address, 2048)
+    return assemble(_bus_hook(get, state_offset) + _draw(table, get, cam_frame_offset), address, 2560)
 
 
 def add(plan):
@@ -312,10 +352,13 @@ def add(plan):
         if plan.image.read(site, 4) != _thumb_bl(site, ENCODE_GATEWAY):
             raise ValueError(f'Unexpected stock encode call at {site:#x}')
     control = plan.features['date_stamp_control']
+    cam_ctrl = plan.features.get('camera_profile_control')
+    cam_frame_offset = cam_ctrl.get('frame_offset') if cam_ctrl else None
     get = int(plan.features['menu_framework']['functions']['get'], 16)
     table = plan.alloc(host.font_table())
     from .pipeline import gate_hooks
-    pre_hooks = tuple(gate_hooks(plan, getattr(plan, 'jpeg_encode_hooks', ())))
+    pre_hooks = tuple(gate_hooks(plan, getattr(plan, 'jpeg_encode_hooks', ()))) + tuple(
+        getattr(plan, 'jpeg_encode_post_hooks', ()))
     entry = plan.address          # after anything gate_hooks may allocate: the gate goes here
     grain = plan.features.get('film_grain')
     grain_hook = int(grain['hook'], 16) if grain and 'gate_entry' not in grain else None
@@ -323,12 +366,12 @@ def add(plan):
     plut_hook = int(plut['hook'], 16) if plut and 'gate_entry' not in plut else None
     from ..card.core_api import owns_gates
     if owns_gates(plan):
-        code = build_bus_core(entry, table, get, control['state_offset'])
+        code = build_bus_core(entry, table, get, control['state_offset'], cam_frame_offset)
         plan.alloc(code)
         gate = dict(gate='Core pre-JPEG bus (priority 50)', hook=hex(entry | 1))
         grain_hook = plut_hook = None
     else:
-        code = build_core(entry, table, get, control['state_offset'], grain_hook, plut_hook, pre_hooks)
+        code = build_core(entry, table, get, control['state_offset'], grain_hook, plut_hook, pre_hooks, cam_frame_offset)
         plan.alloc(code)
         address, expected, name = GATE
         plan.edit(address, jump(address, entry, len(expected)), name, expected)

@@ -23,8 +23,9 @@ from .slots import BLOCKS, check_refresh, shared
 # whose build has one member puts that member straight on the root; an empty one
 # is left out; a root that would hold a single category lists its members instead.
 # A None title marks a member that is always a root row (the sound's own group page).
-CATEGORIES = (('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl')),
-              ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'grain', 'stamp')),
+CATEGORIES = (('camera', None, ('cam',)),
+              ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl')),
+              ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'halation', 'grain', 'stamp')),
               ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait')),
               ('video', 'Video', ('bitrate', 'gyro')),
               ('sound', None, ('sound',)),
@@ -142,7 +143,7 @@ def seed_record(plan, menu_object, callback, name):
         plan.edit(record, struct.pack('<I', callback | 1), name)
 
 
-def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, lut_sd=False, lut_cube_text=None, lut_size=17,
+def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, halation=False, cam=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, lut_sd=False, lut_cube_text=None, lut_size=17,
         build_tag='dev', resident_id=None, feature_count=None):
     if cdisp and level:
         raise ValueError('Custom DISP replaces the standalone Level type page: choose one')
@@ -161,7 +162,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         raise ValueError('The card Mods page and the research SD module host share one text slot block')
     bitrate = bitrate or wireless or precapture_probe or lut_sd or cmos_dump
     # A menu tab is always grouped, so its root has the status page even without feature pages.
-    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or isodbl)
+    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or halation or cam or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or isodbl)
     if not (sound or grouped):
         raise ValueError('The extension menu needs the shutter sound or at least one feature page')
     if sound:
@@ -209,6 +210,15 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     if skin:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
+    if halation:
+        sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
+                     route=sizes['route'] + 64, action=sizes['action'] + 128,
+                     render=sizes['render'] + 64)
+    if cam:
+        # Three pages (root 994, scrolling selector 995, settings hub 996).
+        sizes.update(ensure=sizes['ensure'] + 384, getter=sizes['getter'] + 192,
+                     route=sizes['route'] + 192, action=sizes['action'] + 384,
+                     render=sizes['render'] + 192)
     if rednight:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
@@ -226,13 +236,13 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         sizes.update(ensure=sizes['ensure'] + 256, getter=sizes['getter'] + 128,
                      route=sizes['route'] + 128, action=sizes['action'] + 256,
                      render=sizes['render'] + 64)
-    has_picker = bool(soft or grain or stamp or gyro or cdisp)
+    has_picker = bool(soft or halation or grain or stamp or gyro or cdisp)
     if has_picker:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     # Research builds keep their single-purpose page inside the custom menu only.
-    present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin,
+    present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin, halation=halation, cam=cam,
                portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, isodbl=isodbl, sound=sound and grouped).items() if on}
     root_keys, categories = root_layout(present) if grouped else ([], [])
     card = bool(getattr(plan, 'card', False))
@@ -248,7 +258,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         sizes.update(ensure=sizes['ensure'] + 96, getter=sizes['getter'] + 48, route=sizes['route'] + 64,
                      action=sizes['action'] + 128 + 64 * len(status['members']),
                      labels=sizes['labels'] + 384, show_error=sizes['show_error'] + 64,
-                     render=sizes['render'] + 64, status_info=96, rows_build_hook=144)
+                     render=sizes['render'] + 64, status_info=96, rows_build_hook=192)
         sizes.update(diag.SIZES)
     if categories:
         n = len(categories)
@@ -259,7 +269,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
     if native_menus:
-        sizes.update(row=768)
+        sizes.update(row=1024)
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
             sizes[f'init_{name}'] = 128
@@ -419,6 +429,27 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     if skin:
         from ..photo import skin_soften_ui as sk
         register('skin', sk, sk.ROWS, restore=('skin_restore',))
+    if halation:
+        from ..photo import halation_ui as ha
+        register('halation', ha, ha.ROWS, prefix='hal', restore=('hal_restore',))['draw'] = 'hal_page_labels'
+    if cam:
+        from ..photo import camera_profile_ui as cp_ui
+        cam_avail = {k for k in ('plut', 'plutst', 'np3', 'skin', 'soft', 'halation', 'grain', 'aspect', 'stamp', 'sound') if k in present}
+        cam_root_ext, cam_sel_ext, cam_set_ext, cam_save_ext, cam_wmpos_ext = cp_ui.prepare(
+            plan, f, text_resources, allocation_size, cam_avail)
+        register('cam', cp_ui.ROOT, cp_ui.ROOT_ROWS, prefix='cam', restore=('cam_restore',),
+                 prepare=lambda: cam_root_ext)['draw'] = 'cam_page_labels'
+        register('camsel', cp_ui.SELECT, cp_ui.SELECT_ROWS, prefix='camsel',
+                 prepare=lambda: cam_sel_ext)['draw'] = 'camsel_rows'
+        register('camset', cp_ui.SETTINGS, cam_set_ext['rows'], prefix='camset',
+                 prepare=lambda: cam_set_ext)['draw'] = 'camset_rows'
+        register('camsave', cp_ui.SAVE, cp_ui.SAVE_ROWS, prefix='camsave',
+                 prepare=lambda: cam_save_ext)['draw'] = 'camsave_page_labels'
+        register('camwmpos', cp_ui.WMPOS, cp_ui.WMPOS_ROWS, prefix='camwmpos',
+                 prepare=lambda: cam_wmpos_ext)['draw'] = 'camwmpos_page_labels'
+        by_cam_parent = cam_root_ext['page_offset']
+        for sub_idx in (-4, -3, -2, -1):
+            pages[sub_idx]['parent_offset'] = by_cam_parent
     if nef:
         from ..nef import ui as nu
         register('nef', nu, 3, restore=('nef_restore',), refresh_blocks=('nef',))
@@ -472,7 +503,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Experimental: the i menu's second page (photo/imenu_page2.py).
         from ..photo import imenu_page2 as ip
         states.append(ip.prepare_state(plan, f, allocation_size,
-                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin)))
+                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cam=cam)))
         allocation_size = states[-1]['allocation_size']
     by_key = {page['key']: page for page in pages}
     # Scan stock row IDs now: direct rows need theirs before the row hook assembles.
@@ -565,15 +596,23 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         plut_check = (
             f"{constant('r3', PLUT_PAGE_INDEX)} cmp r2,r3; bne rb_not_plut;"
             f"mov r0,r4; {invoke(f['plut_rows'])} b rb_skip;"
-            f"rb_not_plut: {constant('r3', NP3_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
+            f"rb_not_plut: {constant('r3', NP3_PAGE_INDEX)} cmp r2,r3; bne rb_not_np3;"
             f"mov r0,r4; {invoke(f['np3_rows'])} b rb_skip;"
+            "rb_not_np3:"
             if plut else ''
+        )
+        camsel_check = (
+            f"{constant('r3', cp_ui.SELECT_PAGE_INDEX)} cmp r2,r3; bne rb_not_camsel;"
+            f"mov r0,r4; {invoke(f['camsel_rows'])} b rb_skip;"
+            f"rb_not_camsel: {constant('r3', cp_ui.SETTINGS_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
+            f"mov r0,r4; {invoke(f['camset_rows'])} b rb_skip;"
+            if cam else ''
         )
         codes['rows_build_hook'] = (
             'cmp r1,#0; bne rb_orig; cmp r0,#0; beq rb_orig; push {r0-r4,lr}; mov r4,r0;'
             f"ldrh r2,[r4,#2]; {constant('r3', STATUS_INDEX)} cmp r2,r3; bne rb_not_status;"
             f"mov r0,r4; {invoke(f['status_rows'])} b rb_skip;"
-            f"rb_not_status: {plut_check}"
+            f"rb_not_status: {plut_check}{camsel_check}"
             'rb_skip: pop {r0-r4,lr};'
             f"rb_orig: push.w {{r0,r1,r4-r11,lr}}; movs r5,r0; mov.w r6,#0;"
             f"{constant('r12', ROWS_BUILD + 10 + 1)} bx r12;"
@@ -739,7 +778,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         page_specs.append((page['index'], page['rows'], module.LABEL_SLOT, marks, module.TITLE_SLOT, ids[:-1]))
         if page['key'] == 'modules':
             plan.features['module_host']['controls'] = list(ids[:-1])
-        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd'):
+        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd', 'cam', 'camsel', 'camset', 'camsave', 'camwmpos'):
             page['ids'] = ids[:-1]
         else:
             module.finish(plan, f, page, ids[:-1])
@@ -747,6 +786,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         mods_ui.finish(plan, f, by_key['mods'], by_key['modsd'], by_key['mods']['ids'], by_key['modsd']['ids'])
     if cdisp:
         cdu.finish(plan, f, by_key['cdisp'], by_key['cdispd'], by_key['cdisp']['ids'], by_key['cdispd']['ids'])
+    if cam:
+        cp_ui.finish(plan, f, cam_root_ext, by_key['cam']['ids'], by_key['camsel']['ids'],
+                     by_key['camset']['ids'], by_key['camsave']['ids'], by_key['camwmpos']['ids'],
+                     by_key, group)
     row_slots, choice_rows = {}, set()
     if sound:                             # the sound page's rows (the root, or its group page below)
         row_slots[SOUND_GROUP_INDEX if grouped else PAGE_INDEX] = list(shutter_sound.ROW_SLOTS)
@@ -755,6 +798,11 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         choice_rows.add(pl.PAGE_INDEX)
         row_slots[np3u.PAGE_INDEX] = list(np3u.ROW_SLOTS)  # Cloud Color choice list (cloud_np3_ui)
         choice_rows.add(np3u.PAGE_INDEX)
+    if cam:
+        row_slots[cp_ui.SELECT_PAGE_INDEX] = list(cp_ui.SELECT_ROW_SLOTS)
+        choice_rows.add(cp_ui.SELECT_PAGE_INDEX)
+        row_slots[cp_ui.SETTINGS_PAGE_INDEX] = list(cp_ui.SETTINGS_ROW_SLOTS[:cam_set_ext['rows']])
+        choice_rows.add(cp_ui.SETTINGS_PAGE_INDEX)
     for page in pages:                    # choice pages whose rows take scattered slots (focus limit, network priority)
         module = page['module']
         if hasattr(module, 'LABEL_SLOTS'):
@@ -788,7 +836,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                                SOUND_GROUP_TITLE_SLOT,shutter_sound.ROW_IDS))
     # Pages longer than one screen scroll as the stock lists do (stock moves the window and
     # draws the scrollbar): geometry for one screen, the header's high half rows per screen.
-    scrolling = ({pl.PAGE_INDEX, np3u.PAGE_INDEX} if plut else set()) | ({STATUS_INDEX} if status else set())
+    scrolling = (({pl.PAGE_INDEX, np3u.PAGE_INDEX} if plut else set())
+                 | ({cp_ui.SELECT_PAGE_INDEX, cp_ui.SETTINGS_PAGE_INDEX} if cam else set())
+                 | ({STATUS_INDEX} if status else set()))
     for index, count, label, value, title, identifiers in page_specs:
         if count > MAX_ROWS and index not in scrolling:
             raise ValueError(f'Owned menu page {index} has {count} rows; only {MAX_ROWS} fit one screen')
