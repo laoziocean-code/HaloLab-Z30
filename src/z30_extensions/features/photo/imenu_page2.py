@@ -935,6 +935,16 @@ def add(plan):
             push {{r4,lr}};mov r4,r1;cmp r4,#{CAM_PROFILES - 1};bhi s_cam_ok;
             {n(ensure)}mov r0,r4;movs r1,#0;{n(fns['cam']['cam_apply'])}
             mov r0,r4;{fn('imenu_cam_title')}s_cam_ok:movs r0,#1;pop {{r4,pc}};s_cam:'''
+    if 'pose' in by_key:
+        get_cases += f'''movw r12,#{by_key['pose']['vkey']};cmp r0,r12;bne g_pose;
+            {n(fns['pose']['pose_get'])}cmp r0,#0;beq g_pose_got;ldr r0,[r0];
+            cmp r0,#{by_key['pose']['count'] - 1};it hi;movhi r0,#0;
+            g_pose_got:pop {{r4,pc}};g_pose:'''
+        set_cases += f'''movw r12,#{by_key['pose']['vkey']};cmp r2,r12;bne s_pose;
+            push {{r4-r5,lr}};mov r4,r1;cmp r4,#{by_key['pose']['count'] - 1};bhi s_pose_ok;
+            {n(ensure)}{n(fns['pose']['pose_get'])}cmp r0,#0;beq s_pose_ok;mov r5,r0;
+            str r4,[r5];movs r1,#0;str r1,[r5,#8];dmb ish;{n(fns['pose']['pose_save'])}
+            s_pose_ok:movs r0,#1;pop {{r4-r5,pc}};s_pose:'''
     codes['imenu_setting_get'] = f'''mov r3,r0;mov r0,r4;{get_cases}cmp r3,#0;beq sg_zero;mov r0,r4;movw r2,#0x29a;
         {back(SETTING_GET_HOOK[0] + len(SETTING_GET_HOOK[1]))}sg_zero:{back(SETTING_GET_ZERO)}'''
     codes['imenu_setting_set'] = f'''uxth r2,r0;{set_cases}push.w {{r4-r8,lr}};movs r7,#0;mov r5,r0;uxth r0,r0;{back(SETTING_SET[0] + 10)}'''
@@ -1227,6 +1237,8 @@ def add(plan):
         ds_cases += f"cmp r5,#{by_key['np3']['code']};beq ds_ok;"
     if 'cam' in by_key:
         ds_cases += f"cmp r5,#{by_key['cam']['code']};beq ds_ok;"
+    if 'pose' in by_key:
+        ds_cases += f"cmp r5,#{by_key['pose']['code']};beq ds_ok;"
     if 'stamp' in by_key:
         ds_cases += (f"cmp r5,#{by_key['stamp']['code']};bne ds_nd;"
                      f"cmp r4,#0x45;beq ds_ok;cmp r4,#0x46;beq ds_ok;"
@@ -1328,7 +1340,7 @@ def add(plan):
             cam_np3_prev = (
                 f"{n(fns['np3']['np3_get'])}cmp r0,#0;beq c0_c_pgo;"
                 f"{c('r3', np3_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
-                f"mov r1,r8;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;adds r3,#{ENTRY_PREVIEW + 1};blx r3;"
+                f"mov r1,r8;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;adds r3,#5;blx r3;"
                 if np3_core_cell and 'np3' in fns else ''
             )
             cam_prev_cb0 = (

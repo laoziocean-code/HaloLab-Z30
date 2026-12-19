@@ -54,16 +54,17 @@ class HostCameraProfileTests(unittest.TestCase):
         v500t = by_id[host.PROFILE_V3_500T]
         self.assertEqual((v500t.lut_slot, v500t.aspect_idx, v500t.leak_mode, v500t.frame_mode), (6, 5, 2, 0))
         cmono = by_id[host.PROFILE_CLOUD_MONO]
-        self.assertEqual((cmono.np3_slot, cmono.aspect_idx, cmono.halation, cmono.vignette), (6, 0, 0, 0))
+        self.assertEqual((cmono.name, cmono.np3_slot, cmono.aspect_idx, cmono.halation, cmono.vignette),
+                         ('C-Leica-MTone', 6, 0, 0, 0))
         cvivid = by_id[host.PROFILE_CLOUD_VIVID]
         self.assertEqual((cvivid.np3_slot, cvivid.vignette, cvivid.leak_mode, cvivid.frame_mode, cvivid.skin_level),
                          (3, 0, 0, 0, 0))
-        # All 6 Cloud presets are pure Direct-ISP filters (zero extra post-processing or shutter sound)
+        # All 6 Cloud presets are pure Direct-ISP filters paired with matching brand shutter sounds
         for cp in host.CLOUD_PROFILES:
             self.assertEqual((cp.aspect_idx, cp.skin_level, cp.soft_style, cp.halation,
                               cp.grain_style, cp.vignette, cp.leak_mode, cp.frame_mode,
-                              cp.stamp_mode, cp.shutter_en),
-                             (0, 0, 0, 0, 0, 0, 0, 0, 0, 0), cp.name)
+                              cp.stamp_mode, cp.shutter_en, cp.shutter_volume),
+                             (0, 0, 0, 0, 0, 0, 0, 0, 0, 1, host.SHUTTER_VOL_BY_PCT[100]), cp.name)
 
         for p in (*host.DEFAULT_CUSTOMS, *host.BUILTIN_PROFILES):
             w1, w2 = host.pack_profile_words(p)
@@ -233,7 +234,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
         # Also check that full 411-byte default CAM_NAMES.TXT template parses all 11 entries cleanly!
         full_tpl = host.default_cam_names_template().replace('\n', '\r\n').encode('utf-8')
         fx_tpl = self._fixture({host.NAMES_CAMERA_PATH: full_tpl})
-        self.assertEqual(self._read_cstr(fx_tpl, fx_tpl.call(self.cam_name_ptr, (10,))), 'C-Leica-Mono')
+        self.assertEqual(self._read_cstr(fx_tpl, fx_tpl.call(self.cam_name_ptr, (10,))), 'C-Leica-MTone')
 
     def test_all_5c_6n_7f_apply_names_mutual_exclusion_and_reboot(self):
         names_file = (
@@ -260,7 +261,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
                 self.assertEqual(st['hal'], p.halation, p.name)
                 self.assertEqual((st['soft_style'], st['soft_level']), (p.soft_style, p.soft_level), p.name)
                 self.assertEqual(fx.call(self.cam_check_mod, ()), 0, f'{p.name} should match cleanly')
-            self.assertEqual(len(snd_calls), len(host.FILM_PROFILES))
+            self.assertEqual(len(snd_calls), len(host.CLOUD_PROFILES) + len(host.FILM_PROFILES))
 
             # Tweak vignette on top of GR3 Positive -> modified must report 1.
             fx.u.mem_write(fx.state + self.cam['state_offset'] + 296, struct.pack('<I', 3))

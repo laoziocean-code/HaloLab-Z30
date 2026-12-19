@@ -61,11 +61,11 @@ BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], s
     ('NIKON Z COLOR',   'C-NIKON-SCENE',  (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 6
     ('CLASSIC CHROME',  'C-FUJI-CC',      (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 7
     ('JAPANESE AIRY',   'C-FUJI-AIRY',    (72, 178, 224),  (248, 250, 252), 'fujifilm',   True),   # 8
-    ('CINEMA GRADE',    'C-CINE-TEAL',    (52, 184, 190),  (248, 246, 242), 'cinema',     False),  # 9
-    ('MONOCHROME',      'C-LEICA-MONO',   (224, 30, 38),   (248, 248, 248), 'leica',      True),   # 10
+    ('CINEMA GRADE',    'C-ARRI-TEAL',    (36, 152, 214),  (248, 250, 252), 'arri',       True),   # 9
+    ('M-TONE COLOR',    'C-LEICA-MTONE',  (224, 30, 38),   (248, 248, 248), 'leica',      True),   # 10
     ('PORTRAIT FILM',   'PORTRA 400',     (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 11
     ('COLOR NEGATIVE',  'GOLD 200',       (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 12
-    ('TUNGSTEN CINE',   'VISION3 500T',   (234, 96, 38),   (248, 246, 242), 'cinema',     False),  # 13
+    ('TUNGSTEN CINE',   'VISION3 500T',   (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 13
     ('STREET NEGATIVE', 'CLASSIC NEG',    (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 14
     ('SLIDE FILM',      'VELVIA 100',     (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 15
     ('SILVER GELATIN',  'HP5 PLUS 400',   (26, 26, 28),    (248, 248, 248), 'ilford',     True),   # 16
@@ -224,6 +224,22 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         # Signature red ring accent bar below letters
         dt.rectangle((x0 + 18 * s, y1 - 12 * s, x1 - 18 * s, y1 - 8 * s), fill=255)
 
+    elif kind == 'arri':
+        # Classic ARRI cinema camera emblem: solid blue rounded badge with bold white 'ARRI'
+        h_box = int(eh * 0.56)
+        by0 = cy - h_box // 2
+        by1 = by0 + h_box
+        bx0 = ex + 2 * s
+        bx1 = ex + ew - 2 * s
+        da.rounded_rectangle((bx0, by0, bx1, by1), radius=10 * s, fill=255)
+        f_ar = _find_font(int(h_box * 0.50), bold=True)
+        txt = 'ARRI'
+        bb = dt.textbbox((0, 0), txt, font=f_ar)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1]), txt, fill=255, font=f_ar)
+        # Signature clean horizontal underline bar
+        dt.rectangle((bx0 + 18 * s, by1 - 12 * s, bx1 - 18 * s, by1 - 8 * s), fill=255)
+
     elif kind == 'cinema':
         # 35mm cinema sprocket frame with bold '35mm' / film strip mark
         x0, y0, x1, y1 = ex + 4 * s, ey + int(eh * 0.10), ex + ew - 4 * s, ey + int(eh * 0.90)
@@ -272,7 +288,7 @@ def _render_badge_layers(spec):
 
     # Wide emblems for wordmark brands (FUJIFILM, ILFORD), square for classic marks
     emblem_h = 224 * s
-    emblem_w = (278 if kind in ('fujifilm', 'ilford') else 224) * s
+    emblem_w = (278 if kind in ('fujifilm', 'ilford', 'arri') else 224) * s
     pad_l = 12 * s
     div_gap = 32 * s
     pad_r = 14 * s
@@ -296,11 +312,12 @@ def _render_badge_layers(spec):
     dt.rectangle((div_x, ey + 18 * s, div_x + 5 * s, ey + emblem_h - 18 * s), fill=255)
 
     # Subtitle (top) & bold model title (bottom), vertically balanced with emblem
+    sub_top = dt.textbbox((0, 0), subtitle, font=f_sub)[1]
     cx = text_x
     sy_pos = ey + 28 * s
     for ch in subtitle:
         bb = dt.textbbox((0, 0), ch, font=f_sub)
-        dt.text((cx, sy_pos - bb[1]), ch, fill=255, font=f_sub)
+        dt.text((cx - bb[0], sy_pos - sub_top), ch, fill=255, font=f_sub)
         cx += (bb[2] - bb[0]) + sub_gap
 
     ty_pos = ey + 86 * s - title_bb[1]

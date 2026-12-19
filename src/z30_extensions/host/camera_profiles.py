@@ -222,31 +222,37 @@ DEFAULT_CUSTOMS: tuple[CameraProfile, ...] = (
 )
 DEFAULT_CUSTOM = DEFAULT_CUSTOMS[0]
 
-# 6 Popular All-Scenario Cloud Color presets (IDs 5..10): PURE Direct-ISP filter (0 ms, no extra hooks)
+# 6 Popular All-Scenario Cloud Color presets (IDs 5..10): Direct-ISP filter + matching brand shutter sound
 CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
         id=PROFILE_CLOUD_PORTRAIT, slug='cloud-hassy-port', name='C-Hassy-Port', zh='C-哈苏-人像',
-        np3_slot=1, shutter_en=0, lut_hint='hasselblad-portrait',
+        np3_slot=1, shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='hasselblad-portrait',
     ),
     CameraProfile(
         id=PROFILE_CLOUD_STREET, slug='cloud-nikon-scene', name='C-Nikon-Scene', zh='C-尼康-风光',
-        np3_slot=2, shutter_en=0, lut_hint='natural-landscape',
+        np3_slot=2, shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='natural-landscape',
     ),
     CameraProfile(
         id=PROFILE_CLOUD_VIVID, slug='cloud-fuji-cc', name='C-Fuji-CC', zh='C-富士-正片',
-        np3_slot=3, shutter_en=0, lut_hint='fuji-cc',
+        np3_slot=3, shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='fuji-cc',
     ),
     CameraProfile(
         id=PROFILE_CLOUD_CINE, slug='cloud-fuji-airy', name='C-Fuji-Airy', zh='C-富士-清新',
-        np3_slot=4, shutter_en=0, lut_hint='airy-day',
+        np3_slot=4, shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='airy-day',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_NIGHT, slug='cloud-cine-teal', name='C-Cine-Teal', zh='C-电影-青橙',
-        np3_slot=5, shutter_en=0, lut_hint='cinema-teal',
+        id=PROFILE_CLOUD_NIGHT, slug='cloud-arri-teal', name='C-ARRI-Teal', zh='C-阿莱-青橙',
+        np3_slot=5, shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='cinema-teal',
     ),
     CameraProfile(
-        id=PROFILE_CLOUD_MONO, slug='cloud-leica-mono', name='C-Leica-Mono', zh='C-徕卡-黑白',
-        np3_slot=6, shutter_en=0, lut_hint='leica-mono',
+        id=PROFILE_CLOUD_MONO, slug='cloud-leica-mtone', name='C-Leica-MTone', zh='C-徕卡-德味',
+        np3_slot=6, shutter_en=1, shutter_idx=1, shutter_volume=SHUTTER_VOL_BY_PCT[100],
+        lut_hint='leica-mtone',
     ),
 )
 
