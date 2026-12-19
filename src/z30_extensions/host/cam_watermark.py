@@ -581,9 +581,9 @@ def _draw_text_line(y_out: bytearray, width: int, height: int, pitch_y: int,
             return
         if orientation == ORIENT_CW:
             x = uy_top + v
-            y = width - 1 - (ux_right - edw + u)
+            y = height - 1 - (ux_right - edw + u)
         elif orientation == ORIENT_CCW:
-            x = height - 1 - (uy_top + v)
+            x = width - 1 - (uy_top + v)
             y = ux_right - edw + u
         else:
             x = ux_right - edw + u
@@ -622,9 +622,9 @@ def _draw_text_line(y_out: bytearray, width: int, height: int, pitch_y: int,
                             uu, vv = u + dx, v + dy
                             if orientation == ORIENT_CW:
                                 x = uy_top + vv
-                                y = width - 1 - (ux_right - edw + uu)
+                                y = height - 1 - (ux_right - edw + uu)
                             elif orientation == ORIENT_CCW:
-                                x = height - 1 - (uy_top + vv)
+                                x = width - 1 - (uy_top + vv)
                                 y = ux_right - edw + uu
                             else:
                                 x = ux_right - edw + uu

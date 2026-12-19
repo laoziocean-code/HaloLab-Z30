@@ -45,10 +45,14 @@ class HostFilmFinishTests(unittest.TestCase):
         self.assertEqual(cf[-2], host.FRAME_CB)
         self.assertEqual(cf[-1], host.FRAME_CR)
         self.assertEqual(yf[0], 120)
-        # Portrait CCW puts bottom bar on stored right edge.
+        # Portrait CCW (EXIF ori=8) puts bottom bar on stored left edge.
         yp, _ = host.apply_film_finish(y_in, c_in, w, h, w, w, 1, frame=1, orientation=host.ORIENT_CCW)
-        self.assertEqual(yp[w - 1], host.FRAME_Y)
-        self.assertEqual(yp[0], 120)
+        self.assertEqual(yp[0], host.FRAME_Y)
+        self.assertEqual(yp[w - 1], 120)
+        # Portrait CW (EXIF ori=6) puts bottom bar on stored right edge.
+        yp2, _ = host.apply_film_finish(y_in, c_in, w, h, w, w, 1, frame=1, orientation=host.ORIENT_CW)
+        self.assertEqual(yp2[w - 1], host.FRAME_Y)
+        self.assertEqual(yp2[0], 120)
 
 
 @unittest.skipUnless(Uc, 'requires Unicorn')
@@ -246,10 +250,10 @@ class NativeFilmFinishParityTests(unittest.TestCase):
                 self.assertGreater(avg_y, h - bot)
                 self.assertLess(avg_y, h)
             elif ori == ds_host.ORIENT_CCW:
-                self.assertGreater(avg_x, w - bot)
+                self.assertLess(avg_x, bot)
                 self.assertAlmostEqual(avg_y, h / 2, delta=40)
             else:
-                self.assertLess(avg_x, bot)
+                self.assertGreater(avg_x, w - bot)
                 self.assertAlmostEqual(avg_y, h / 2, delta=40)
 
 

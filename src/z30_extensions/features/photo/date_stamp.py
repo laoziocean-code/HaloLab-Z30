@@ -274,11 +274,11 @@ def _draw(table, get=None, cam_frame_offset=None):
         # Landscape: x centered in width, y centered in [h-bot..h]
         f'subs r12,r3,r0;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
         f'subs r12,r6,r1;asrs r12,r12,#1;add r12,r12,r10;subs r12,r12,r6;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];b pos_done;'
-        # CCW: stored bottom = right edge [w-bot..w], y centered in height
-        f'pb_ccw:subs r12,r6,r0;asrs r12,r12,#1;add r12,r12,r3;subs r12,r12,r6;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
+        # CCW (EXIF ori=8): stored bottom = left edge [0..bot], y centered in height
+        f'pb_ccw:subs r12,r6,r0;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
         f'subs r12,r10,r1;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];b pos_done;'
-        # CW: stored bottom = left edge [0..bot], y centered in height
-        f'pb_cw:subs r12,r6,r0;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
+        # CW (EXIF ori=6): stored bottom = right edge [w-bot..w], y centered in height
+        f'pb_cw:subs r12,r6,r0;asrs r12,r12,#1;add r12,r12,r3;subs r12,r12,r6;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_X0}];'
         f'subs r12,r10,r1;asrs r12,r12,#1;cmp r12,#0;blt stamp_out;bic r12,r12,#1;str r12,[r11,#{F_Y0}];'
         f'pos_done:'
         # Sampling step and the grid position of the first pixel's centre.

@@ -484,8 +484,9 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
         u32 bot = (frame == 1u) ? ((short_s / 11u) & ~1u) : ((short_s / 9u) & ~1u);
         u32 side = (frame == 1u) ? 0u : ((short_s / 30u) & ~1u);
         top = side; bottom = side; left = side; right = side;
-        if (ori == ORIENT_CCW) right = bot;
-        else if (ori == ORIENT_CW) left = bot;
+        /* Verified against physical Z30 EXIF ori=8 (CCW -> raw left) & ori=6 (CW -> raw right). */
+        if (ori == ORIENT_CCW) left = bot;
+        else if (ori == ORIENT_CW) right = bot;
         else bottom = bot;
     }
 

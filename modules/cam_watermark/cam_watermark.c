@@ -273,16 +273,23 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
             u32 sy = pos_px / w;
             u32 sx = pos_px - sy * w;
             pos_px++;
-            if (sy != last_sy) {
-                last_sy = sy;
-                u32 v = (sy * scale_q8 + 255u) >> 8;
-                sy_ok = (v < dh && ((v * 256u) / scale_q8) == sy) ? 1u : 0u;
-                last_v = v;
+            u32 u, v;
+            if (scale_q8 == 256u) {
+                /* Fast 1:1 path (full-size 3:2 / 4:3 / 5:4 / 16:9): zero software division! */
+                u = sx;
+                v = sy;
+            } else {
+                if (sy != last_sy) {
+                    last_sy = sy;
+                    u32 tv = (sy * scale_q8 + 255u) >> 8;
+                    sy_ok = (tv < dh && ((tv * 256u) / scale_q8) == sy) ? 1u : 0u;
+                    last_v = tv;
+                }
+                if (!sy_ok) continue;
+                u = (sx * scale_q8 + 255u) >> 8;
+                if (u >= dw || ((u * 256u) / scale_q8) != sx) continue;
+                v = last_v;
             }
-            if (!sy_ok) continue;
-            u32 u = (sx * scale_q8 + 255u) >> 8;
-            if (u >= dw || ((u * 256u) / scale_q8) != sx) continue;
-            u32 v = last_v;
             u32 x, y;
             if (ori == ORIENT_CW) {
                 x = ux0 + v;
@@ -501,10 +508,10 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
         s32 x0, y0;
         u32 rx, ry, rw, rh;
         if (ori == ORIENT_CW) {
-            x0 = v0; y0 = (s32)width - 1 - (u0 + (s32)bw - 1);
+            x0 = v0; y0 = (s32)height - 1 - (u0 + (s32)bw - 1);
             rw = bh; rh = bw;
         } else if (ori == ORIENT_CCW) {
-            x0 = (s32)height - 1 - (v0 + (s32)bh - 1); y0 = u0;
+            x0 = (s32)width - 1 - (v0 + (s32)bh - 1); y0 = u0;
             rw = bh; rh = bw;
         } else {
             x0 = u0; y0 = v0;
@@ -534,11 +541,11 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
                 u32 draw_w = (bw * scale_q8) >> 8;
                 u32 u_base = (cur_u * scale_q8) >> 8;
                 for (u32 v = 0u; v < edh; ++v) {
-                    u32 gy = (v * 256u) / scale_q8;
+                    u32 gy = (scale_q8 == 256u) ? v : ((v * 256u) / scale_q8);
                     if (gy >= gh) break;
                     const u8 *row_ptr = gaddr + gy * row_bytes;
                     for (u32 ul = 0u; ul < draw_w; ++ul) {
-                        u32 gx = (ul * 256u) / scale_q8;
+                        u32 gx = (scale_q8 == 256u) ? ul : ((ul * 256u) / scale_q8);
                         if (gx >= bw) break;
                         u32 byte = row_ptr[gx >> 2];
                         u32 lvl = (byte >> ((gx & 3u) * 2u)) & 3u;
@@ -554,9 +561,9 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
                                 s32 x, y;
                                 if (ori == ORIENT_CW) {
                                     x = uy_top + vv;
-                                    y = (s32)width - 1 - (ux_right - (s32)edw + uu);
+                                    y = (s32)height - 1 - (ux_right - (s32)edw + uu);
                                 } else if (ori == ORIENT_CCW) {
-                                    x = (s32)height - 1 - (uy_top + vv);
+                                    x = (s32)width - 1 - (uy_top + vv);
                                     y = ux_right - (s32)edw + uu;
                                 } else {
                                     x = ux_right - (s32)edw + uu;
@@ -576,9 +583,9 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
                             s32 x, y;
                             if (ori == ORIENT_CW) {
                                 x = uy_top + (s32)v;
-                                y = (s32)width - 1 - (ux_right - (s32)edw + u);
+                                y = (s32)height - 1 - (ux_right - (s32)edw + u);
                             } else if (ori == ORIENT_CCW) {
-                                x = (s32)height - 1 - (uy_top + (s32)v);
+                                x = (s32)width - 1 - (uy_top + (s32)v);
                                 y = ux_right - (s32)edw + u;
                             } else {
                                 x = ux_right - (s32)edw + u;
@@ -605,10 +612,10 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
         s32 x0, y0;
         u32 rx, ry, rw, rh;
         if (ori == ORIENT_CW) {
-            x0 = v0; y0 = (s32)width - 1 - (u0 + (s32)bw - 1);
+            x0 = v0; y0 = (s32)height - 1 - (u0 + (s32)bw - 1);
             rw = bh; rh = bw;
         } else if (ori == ORIENT_CCW) {
-            x0 = (s32)height - 1 - (v0 + (s32)bh - 1); y0 = u0;
+            x0 = (s32)width - 1 - (v0 + (s32)bh - 1); y0 = u0;
             rw = bh; rh = bw;
         } else {
             x0 = u0; y0 = v0;

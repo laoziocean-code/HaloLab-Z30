@@ -1328,7 +1328,7 @@ def add(plan):
             cam_np3_prev = (
                 f"{n(fns['np3']['np3_get'])}cmp r0,#0;beq c0_c_pgo;"
                 f"{c('r3', np3_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
-                f"mov r1,r8;movs r2,#1;adds r3,#{ENTRY_PREVIEW + 1};blx r3;"
+                f"mov r1,r8;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;adds r3,#{ENTRY_PREVIEW + 1};blx r3;"
                 if np3_core_cell and 'np3' in fns else ''
             )
             cam_prev_cb0 = (
@@ -1342,7 +1342,7 @@ def add(plan):
                 f"c0_c_ps:cmp r5,#0;beq c0_c_np3;movs r8,#0;"
                 f"c0_c_np3:{n(fns['plut']['plut_get'])}cmp r0,#0;beq c0_c_pgo;"
                 f"{c('r3', plut_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_c_pgo;"
-                f"adds r3,#{ENTRY_PREVIEW + 1};mov r1,r5;movs r2,#1;blx r3;"
+                f"adds r3,#{ENTRY_PREVIEW + 1};mov r1,r5;cmp r1,#0;ite eq;moveq r2,#2;movne r2,#1;blx r3;"
                 f"{cam_np3_prev}c0_c_pgo:pop {{r8}};"
             )
         cb0_cases += (f"cmp r6,#{by_key['cam']['code']};bne c0_nc;"

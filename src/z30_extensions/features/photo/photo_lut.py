@@ -1543,6 +1543,7 @@ def _slot_cache_and_hud_asm(mipu_buf, cache_addr, hdr_buf, off_str, empty_str,
         'cmp r5,#0;bne ap_slot;'
         f'{c("r1", stock_snap + SNAP_SEQ)}ldr r0,[r1];adds r0,#1;str r0,[r1];dmb sy;'
         'movs r0,#0;str r0,[r8,#0];dmb sy;'
+        'tst r9,#2;bne ap_quiet_ret;'
         'tst r9,#1;bne ap_ref_ok;'
         'cmp r4,#0;beq ap_ref_ok;'
         f'ldr r0,[r4,#{ST_WRAPPER}];cmp r0,#0;beq ap_ref_ok;'
@@ -1551,6 +1552,7 @@ def _slot_cache_and_hud_asm(mipu_buf, cache_addr, hdr_buf, off_str, empty_str,
         'mov r0,r4;bl plut_release_pool;dmb sy;movs r0,#0;str r0,[r6];b ap_ref_ok;'
         'ap_clrex:clrex;'
         'ap_ref_ok:movs r7,#1;b ap_refresh;'
+        'ap_quiet_ret:movs r0,#1;pop {r3-r9,pc};'
         f'ap_slot:cmp r5,#{LUT_SLOTS};bhi ap_fail;'
         f'{c("r6", cache_addr)}ldr r0,[r6,#0];tst r0,#1;bne ap_cached;'
         'tst r9,#1;bne ap_fail;'
@@ -1577,9 +1579,12 @@ def _slot_cache_and_hud_asm(mipu_buf, cache_addr, hdr_buf, off_str, empty_str,
         # during a running live view, ours or the stock's inside its apply, never showed; the
         # CMAT register did). LV_REFRESH / LV_COMMIT from the UI task raced the live-view task
         # (odd colours, freezes), so only the property changes here.
-        'ap_ph_ok:tst r9,#1;bne ap_nudge;'
-        'ap_task:'
+        # Avoid PROP_SET + RTOS_SLEEP inside i-menu (VG_VIEW_KIND == IMENU_VIEW) even for flags=1
+        # callers (calling PROP_SET from the i-menu dial/exit callback can freeze/reboot live view).
+        'ap_ph_ok:'
         f'{c("r0", VG_VIEW_KIND)}ldrb r0,[r0];cmp r0,#{IMENU_VIEW};beq ap_ret;'
+        'tst r9,#1;bne ap_nudge;'
+        'ap_task:'
         f'ldr r0,[r4,#{SNAP_FLAGS}];tst r0,#1;beq ap_nudge;'
         'movs r6,#3;'
         f'ap_wait:movs r0,#6;{n(RTOS_SLEEP)}'

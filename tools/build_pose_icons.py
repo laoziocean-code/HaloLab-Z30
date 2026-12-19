@@ -60,7 +60,7 @@ def build_main_icon() -> Path:
 def build_strip_icons() -> list[Path]:
     W, H = 88, 32
     font = _load_font(12)
-    labels = ('OFF', 'HALF', 'FULL', 'SIDE', 'SEAT', 'PAIR', 'TOP')
+    labels = ('OFF', 'HALF', 'FULL', 'SIDE', 'SEAT', 'PAIR', 'WALK')
     paths: list[Path] = []
     for idx, label in enumerate(labels):
         img = Image.new('L', (W, H), 0)

@@ -79,6 +79,25 @@ class HostWatermarkTests(unittest.TestCase):
             self.assertGreater(left_changed, 1000, f'left logo missing fmode={fmode}')
             self.assertGreater(right_changed, 500, f'right exif missing fmode={fmode}')
 
+    def test_portrait_exif_stays_on_bottom_edge_without_overlapping_logo(self):
+        from z30_extensions.features.photo.cam_watermark_atlas import DATA
+        # Real Z30 16:9 portrait dimensions (matches DSC_0723 ori=8 & DSC_0724 ori=6)
+        w, h = 2400, 1344
+        base_y = bytes([248]) * (w * h)
+        c_in = bytes([128]) * (w * h)
+        for ori in (host.ORIENT_CCW, host.ORIENT_CW):
+            yo, _ = host.apply_frame(
+                base_y, c_in, w, h, w, w, 1, DATA, 11, ori,
+                frame_mode=1, exif=(16, 1, 35, 10, 1, 25, 720), date_ymdhm=(2026, 12, 19, 22, 24),
+            )
+            # In portrait CCW (ori=8): bottom bar is x=[0..bot]; logo is at high y, EXIF at low y.
+            # In portrait CW  (ori=6): bottom bar is x=[w-bot..w]; logo is at high y, EXIF at low y.
+            bar_x = range(0, 140) if ori == host.ORIENT_CCW else range(w - 140, w)
+            top_half_ink = sum(1 for y in range(0, h // 2) for x in bar_x if yo[y * w + x] < 240)
+            bot_half_ink = sum(1 for y in range(h // 2, h) for x in bar_x if yo[y * w + x] < 240)
+            self.assertGreater(top_half_ink, 200, f'portrait ori={ori} missing ink in one half (EXIF clipped or overlapped!)')
+            self.assertGreater(bot_half_ink, 200, f'portrait ori={ori} missing ink in other half!')
+
 
 @unittest.skipUnless(Uc, 'requires Unicorn')
 class NativeWatermarkParityTests(unittest.TestCase):

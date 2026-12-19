@@ -457,22 +457,21 @@ static u32 do_apply(const struct cp_env *e, u32 id, u32 flags)
         return CP_ERR_SAVE;
     }
 
-    /* Update live-view preview: clear inactive side first, then load active side.
-     * Prefer non-blocking flags=1u; if the slot cache hasn't been scanned yet, retry once with 0u.
-     */
+    /* Update live-view preview: quietly clear inactive side (flags=2u: no POOL_FREE,
+     * no PROP_SET, no RTOS_SLEEP), then activate the target side once. */
     if (f.lut_slot) {
-        if (e->np3_state && e->np3_preview) e->np3_preview(e->np3_state, 0u, 1u);
+        if (e->np3_state && e->np3_preview) e->np3_preview(e->np3_state, 0u, 2u);
         if (e->plut_state && e->plut_preview) {
             e->plut_preview(e->plut_state, f.lut_slot, 0u);
         }
     } else if (f.np3_slot) {
-        if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 0u);
+        if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 2u);
         if (e->np3_state && e->np3_preview) {
             e->np3_preview(e->np3_state, f.np3_slot, 0u);
         }
     } else {
-        if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 0u);
-        if (e->np3_state && e->np3_preview) e->np3_preview(e->np3_state, 0u, 1u);
+        if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 2u);
+        if (e->np3_state && e->np3_preview) e->np3_preview(e->np3_state, 0u, 2u);
     }
 
     u32 rc = sound_skipped ? CP_OK_SOUND_SKIPPED : CP_OK;

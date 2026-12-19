@@ -69,10 +69,11 @@ def frame_margins(width: int, height: int, frame: int, orientation: int) -> tupl
         bot = (short // 9) & ~1
         side = (short // 30) & ~1
     top = bottom = left = right = side
+    # Verified against physical Z30 EXIF ori=8 (CCW -> raw left) & ori=6 (CW -> raw right).
     if orientation == ORIENT_CCW:
-        right = bot
-    elif orientation == ORIENT_CW:
         left = bot
+    elif orientation == ORIENT_CW:
+        right = bot
     else:
         bottom = bot
     return top, bottom, left, right
