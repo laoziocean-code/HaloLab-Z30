@@ -36,7 +36,8 @@ typedef unsigned char u8;
 #define PRESET_START           CUSTOM_COUNT
 #define PROFILE_NONE           0xFFu
 #define FLAG_MODIFIED          (1u << 8)
-#define CALL_FLAG_STRICT_SOUND 1u
+#define CALL_FLAG_STRICT_SOUND  1u
+#define CALL_FLAG_QUIET_PREVIEW 2u
 
 #define CUSTOM_NAME_MAX_LEN    16u
 #define CUSTOM_NAME_STRIDE     20u
@@ -458,16 +459,18 @@ static u32 do_apply(const struct cp_env *e, u32 id, u32 flags)
     }
 
     /* Update live-view preview: quietly clear inactive side (flags=2u: no POOL_FREE,
-     * no PROP_SET, no RTOS_SLEEP), then activate the target side once. */
+     * no PROP_SET, no RTOS_SLEEP), then activate the target side (quiet when called
+     * from the i-menu exit hook so UI teardown never sleeps or nudges 0x0526). */
+    u32 target_flags = (flags & CALL_FLAG_QUIET_PREVIEW) ? 2u : 0u;
     if (f.lut_slot) {
         if (e->np3_state && e->np3_preview) e->np3_preview(e->np3_state, 0u, 2u);
         if (e->plut_state && e->plut_preview) {
-            e->plut_preview(e->plut_state, f.lut_slot, 0u);
+            e->plut_preview(e->plut_state, f.lut_slot, target_flags);
         }
     } else if (f.np3_slot) {
         if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 2u);
         if (e->np3_state && e->np3_preview) {
-            e->np3_preview(e->np3_state, f.np3_slot, 0u);
+            e->np3_preview(e->np3_state, f.np3_slot, target_flags);
         }
     } else {
         if (e->plut_state && e->plut_preview) e->plut_preview(e->plut_state, 0u, 2u);

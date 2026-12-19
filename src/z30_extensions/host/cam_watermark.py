@@ -57,7 +57,7 @@ BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], s
     ('HALOLAB Z30',     'CUSTOM 3',       (116, 206, 158), (246, 248, 246), 'aperture',   False),
     ('HALOLAB Z30',     'CUSTOM 4',       (236, 146, 112), (248, 246, 242), 'aperture',   False),
     ('HALOLAB Z30',     'CUSTOM 5',       (194, 160, 232), (248, 248, 250), 'aperture',   False),
-    ('HASSELBLAD LOOK', 'C-HASSY-PORT',   (240, 116, 36),  (248, 246, 242), 'hasselblad', True),   # 5
+    ('HASSELBLAD LOOK', 'C-HASSY-PORT',   (240, 116, 36),  (248, 246, 242), 'hasselblad', False),  # 5
     ('NIKON Z COLOR',   'C-NIKON-SCENE',  (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 6
     ('CLASSIC CHROME',  'C-FUJI-CC',      (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 7
     ('JAPANESE AIRY',   'C-FUJI-AIRY',    (72, 178, 224),  (248, 250, 252), 'fujifilm',   True),   # 8
@@ -188,18 +188,41 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         dt.text((tx, ty), txt, fill=255, font=f_nk)
 
     elif kind == 'hasselblad':
-        # Classic Hasselblad solid orange rounded badge with white inner frame & crisp bold 'H'
-        r = min(ew, eh) // 2 - 4 * s
-        x0, y0, x1, y1 = cx - r, cy - r, cx + r, cy + r
-        da.rounded_rectangle((x0, y0, x1, y1), radius=12 * s, fill=255)
-        dt.rounded_rectangle((x0 + 9 * s, y0 + 9 * s, x1 - 9 * s, y1 - 9 * s),
-                             radius=7 * s, outline=255, width=3 * s)
-        f_h = _find_font(int(r * 1.16), bold=True, serif=False)
-        bb = dt.textbbox((0, 0), 'H', font=f_h)
-        tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1] - 2 * s), 'H', fill=255, font=f_h)
-        # Signature bottom accent bar below the 'H'
-        dt.rectangle((x0 + 22 * s, y1 - 16 * s, x1 - 22 * s, y1 - 12 * s), fill=255)
+        # Authentic Hasselblad italic 'H' monogram with protruding left crossbar (measured 17.5 deg slant)
+        H = int(eh * 0.76)
+        W = H * 1.24
+        oy = cy - H / 2.0
+        ox = cx - W / 2.0 + 3 * s
+        slant = 0.316   # dx per dy moving downward toward the left
+        sw = 0.236 * H  # vertical stroke width
+        gap = 0.373 * H # inner horizontal gap between the two strokes
+        bar_y0 = oy + 0.485 * H
+        bar_y1 = oy + 0.578 * H
+        left_top = ox + 0.316 * H
+
+        def _leg(top_x0):
+            dx = slant * H
+            return [
+                (top_x0, oy),
+                (top_x0 + sw, oy),
+                (top_x0 + sw - dx, oy + H),
+                (top_x0 - dx, oy + H),
+            ]
+
+        # Left & right slanted stems
+        da.polygon(_leg(left_top), fill=255)
+        da.polygon(_leg(left_top + sw + gap), fill=255)
+        # Signature protruding left crossbar (slant-matched outer ends)
+        bar_lx0 = ox + 0.01 * H
+        bar_dx = slant * (bar_y1 - bar_y0)
+        bar_rx_top = left_top + sw + gap - slant * (bar_y0 - oy) + 2 * s
+        bar_rx_bot = left_top + sw + gap - slant * (bar_y1 - oy) + 2 * s
+        da.polygon([
+            (bar_lx0, bar_y0),
+            (bar_rx_top, bar_y0),
+            (bar_rx_bot, bar_y1),
+            (bar_lx0 - bar_dx, bar_y1),
+        ], fill=255)
 
     elif kind == 'ilford':
         # Classic Ilford darkroom solid rectangle with stark white bold 'ILFORD'

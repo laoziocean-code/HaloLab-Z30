@@ -1552,7 +1552,8 @@ def _slot_cache_and_hud_asm(mipu_buf, cache_addr, hdr_buf, off_str, empty_str,
         'mov r0,r4;bl plut_release_pool;dmb sy;movs r0,#0;str r0,[r6];b ap_ref_ok;'
         'ap_clrex:clrex;'
         'ap_ref_ok:movs r7,#1;b ap_refresh;'
-        'ap_quiet_ret:movs r0,#1;pop {r3-r9,pc};'
+        f'ap_quiet_ret:{c("r1", stock_snap + SNAP_SEQ)}ldr r0,[r1];adds r0,#1;str r0,[r1];dmb sy;'
+        'movs r0,#1;pop {r3-r9,pc};'
         f'ap_slot:cmp r5,#{LUT_SLOTS};bhi ap_fail;'
         f'{c("r6", cache_addr)}ldr r0,[r6,#0];tst r0,#1;bne ap_cached;'
         'tst r9,#1;bne ap_fail;'
@@ -1572,6 +1573,7 @@ def _slot_cache_and_hud_asm(mipu_buf, cache_addr, hdr_buf, off_str, empty_str,
         f'ap_refresh:{c("r4", stock_snap)}ldr r0,[r4,#{SNAP_GEN}];adds r0,#1;str r0,[r4,#{SNAP_GEN}];'
         f'{c("r1", stock_snap + STOCK_SNAP_BYTES)}str r0,[r1,#{SNAP_GEN}];dmb sy;mov r5,r0;'
         f'{c("r1", stock_snap + SNAP_SEQ)}ldr r0,[r1];adds r0,#1;str r0,[r1];dmb sy;'
+        'tst r9,#2;bne ap_ret;'
         f'{c("r0", VG_UI_PHASE)}ldrb r0,[r0];cmp r0,#1;beq ap_ph_ok;cmp r0,#2;bne ap_ret;'
         # UI callers (i-menu dial, picker, Fn+dial, menu page) in live view: the stock Picture
         # Control nudge right away (user choice 2026-12-09). The tone / chroma tables only take

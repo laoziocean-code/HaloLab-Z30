@@ -1643,7 +1643,7 @@ def add(plan):
     if 'np3' in by_key:
         flush_cases += f"tst r5,#32;beq se_nn;{n(fns['np3']['np3_save'])}se_nn:"
     if 'cam' in by_key:
-        flush_cases += f"tst r5,#64;beq se_nc;ldr r0,[r4,#{STRIP_CAM_SEL}];movs r1,#0;{n(fns['cam']['cam_apply'])}se_nc:"
+        flush_cases += f"tst r5,#64;beq se_nc;ldr r0,[r4,#{STRIP_CAM_SEL}];movs r1,#2;{n(fns['cam']['cam_apply'])}se_nc:"
     if 'pose' in by_key:
         flush_cases += f"tst r5,#128;beq se_npg;{n(fns['pose']['pose_save'])}se_npg:"
     codes['imenu_strip_exit'] = f'''push {{r0-r5,lr}};
