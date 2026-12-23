@@ -1182,7 +1182,6 @@ def add(plan):
     if 'cam' in by_key:
         from ...host import camera_profiles as cp_host
         cam_fallback_slot = by_key['cam']['slot']
-        # Only IDs 11..17 use static ASCII names; 0..10 (5 Custom + 6 Cloud) read live from cam_state NAMES_BUF.
         cam_film_ptrs = [plan.alloc(p.name.encode('ascii') + b'\0') for p in cp_host.FILM_PROFILES]
         cam_titles_tbl = plan.alloc(struct.pack(f'<{cp_host.FILM_COUNT}I', *cam_film_ptrs))
         cam_lut_slots_addr = plan.alloc(bytes(p.lut_slot for p in cp_host.BUILTIN_PROFILES))
@@ -1200,8 +1199,8 @@ def add(plan):
             {n(fns['cam']['cam_get'])}cmp r0,#0;beq ct_empty;
             add r0,r0,#76;movs r6,#{cp_host.CUSTOM_NAME_STRIDE};mla r0,r4,r6,r0;b ct_src;
             ct_preset:subs r5,r4,#{cp_host.FILM_START};{c('r0', cam_titles_tbl)}ldr r0,[r0,r5,lsl #2];b ct_src;
-            ct_empty:movs r3,#0;strb r3,[r1,#0];movs r2,#3;b ct_len;
-            ct_src:movs r2,#0;
+            ct_empty:add r1,sp,#3;movs r3,#0;strb r3,[r1,#0];movs r2,#3;b ct_len;
+            ct_src:add r1,sp,#3;movs r2,#0;
             ct_cp:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq ct_cp_end;
             adds r2,#1;cmp r2,#16;blo ct_cp;movs r3,#0;strb r3,[r1,r2];
             ct_cp_end:adds r2,#3;
@@ -1536,7 +1535,7 @@ def add(plan):
     if 'cam' in by_key:
         b = by_key['cam']
         sd_branches += f'''cmp r6,#{b['code']};bne sd_nc;
-            movs r1,#0;{n(fns['cam']['cam_get'])}cmp r0,#0;beq sd_c_go;
+            {n(fns['cam']['cam_get'])}movs r1,#0;cmp r0,#0;beq sd_c_go;
             ldr r0,[r0];and r0,r0,#0xFF;cmp r0,#{CAM_PROFILES - 1};it ls;movls r1,r0;
             sd_c_go:str r1,[r9,#{STRIP_CAM_SEL}];str r1,[sp,#4];
             movs r0,#{CAM_PROFILES};str r0,[r9,#{STRIP_CNT}];

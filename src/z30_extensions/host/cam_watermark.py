@@ -209,15 +209,15 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
                 (top_x0 - dx, oy + H),
             ]
 
-        # Left & right slanted stems
-        da.polygon(_leg(left_top), fill=255)
-        da.polygon(_leg(left_top + sw + gap), fill=255)
+        # Left & right slanted stems (text layer: white on dark frames, black on white frames)
+        dt.polygon(_leg(left_top), fill=255)
+        dt.polygon(_leg(left_top + sw + gap), fill=255)
         # Signature protruding left crossbar (slant-matched outer ends)
         bar_lx0 = ox + 0.01 * H
         bar_dx = slant * (bar_y1 - bar_y0)
         bar_rx_top = left_top + sw + gap - slant * (bar_y0 - oy) + 2 * s
         bar_rx_bot = left_top + sw + gap - slant * (bar_y1 - oy) + 2 * s
-        da.polygon([
+        dt.polygon([
             (bar_lx0, bar_y0),
             (bar_rx_top, bar_y0),
             (bar_rx_bot, bar_y1),
