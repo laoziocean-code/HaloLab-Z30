@@ -13,10 +13,13 @@ from ...host import lut
 from ...assembly import assemble, constant as c, invoke as n, jump
 from . import core as lut_core, session as lut_session
 from .retouch import GATE
-from ..menu.slots import page_slots
+from ..menu.slots import BLOCKS
 
 PAGE_INDEX = 960
-TITLE_SLOT, ROOT_SLOT, LABEL_SLOT, MARK_SLOT, CURRENT_SLOT = page_slots('video', 4)
+TITLE_SLOT = ROOT_SLOT = BLOCKS['video'][0]
+LABEL_SLOT = ROOT_SLOT + 1
+MARK_SLOT = LABEL_SLOT + 4
+CURRENT_SLOT = MARK_SLOT + 4
 SIZES = dict(bitrate_get=96, bitrate_labels=768, bitrate_open=128,
              bitrate_action=384, bitrate_restore=128)
 ACTIONS = ('Load SD LUT', 'Use embedded LUT', 'Disable and release', 'State')

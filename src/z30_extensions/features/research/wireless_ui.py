@@ -6,11 +6,14 @@ No early-loader I/O, cross-CPU shared state or live instruction writes.
 """
 import struct
 from ...assembly import constant as c, invoke as n, assemble, jump
-from ..menu.slots import page_slots
+from ..menu.slots import BLOCKS
 from ..sound.settings import settings_code
 
 PAGE_INDEX = 960
-TITLE_SLOT, ROOT_SLOT, LABEL_SLOT, MARK_SLOT, CURRENT_SLOT = page_slots('video', 4)
+TITLE_SLOT = ROOT_SLOT = BLOCKS['video'][0]
+LABEL_SLOT = ROOT_SLOT + 1
+MARK_SLOT = LABEL_SLOT + 4
+CURRENT_SLOT = MARK_SLOT + 4
 MAGIC = 0x31574C57  # WLW1
 NAMES = ('64 KiB (stock)', '128 KiB', '256 KiB', '512 KiB')
 SIZES = dict(bitrate_get=96, bitrate_labels=384, bitrate_open=192,

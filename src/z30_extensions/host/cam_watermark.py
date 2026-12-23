@@ -49,27 +49,39 @@ EXIF_CHARS_DATE = '0123456789.: -'
 EXIF_MAIN_H = 82
 EXIF_DATE_H = 50
 
-# 18 classic camera-brand badges matching camera_profiles IDs 0..17:
+# 10 classic camera/film brand universal badges (wm_style 1..10; 0 = OFF):
 # (subtitle, title, accent_rgb, text_rgb, logo_kind, keep_emblem_white)
 BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], str, bool], ...] = (
-    ('HALOLAB Z30',     'CUSTOM 1',       (234, 194, 112), (248, 246, 242), 'aperture',   False),
-    ('HALOLAB Z30',     'CUSTOM 2',       (122, 188, 236), (248, 248, 250), 'aperture',   False),
-    ('HALOLAB Z30',     'CUSTOM 3',       (116, 206, 158), (246, 248, 246), 'aperture',   False),
-    ('HALOLAB Z30',     'CUSTOM 4',       (236, 146, 112), (248, 246, 242), 'aperture',   False),
-    ('HALOLAB Z30',     'CUSTOM 5',       (194, 160, 232), (248, 248, 250), 'aperture',   False),
-    ('HASSELBLAD LOOK', 'C-HASSY-PORT',   (240, 116, 36),  (248, 246, 242), 'hasselblad', False),  # 5
-    ('NIKON Z COLOR',   'C-NIKON-SCENE',  (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 6
-    ('CLASSIC CHROME',  'C-FUJI-CC',      (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 7
-    ('JAPANESE AIRY',   'C-FUJI-AIRY',    (72, 178, 224),  (248, 250, 252), 'fujifilm',   True),   # 8
-    ('CINEMA GRADE',    'C-ARRI-TEAL',    (36, 152, 214),  (248, 250, 252), 'arri',       True),   # 9
-    ('M-TONE COLOR',    'C-LEICA-MTONE',  (224, 30, 38),   (248, 248, 248), 'leica',      True),   # 10
-    ('PORTRAIT FILM',   'PORTRA 400',     (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 11
-    ('COLOR NEGATIVE',  'GOLD 200',       (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 12
-    ('TUNGSTEN CINE',   'VISION3 500T',   (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 13
-    ('STREET NEGATIVE', 'CLASSIC NEG',    (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 14
-    ('SLIDE FILM',      'VELVIA 100',     (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 15
-    ('SILVER GELATIN',  'HP5 PLUS 400',   (26, 26, 28),    (248, 248, 248), 'ilford',     True),   # 16
-    ('STREET POSITIVE', 'GR3 POSITIVE',   (216, 38, 38),   (248, 248, 248), 'ricoh_gr',   True),   # 17
+    ('Z SERIES',        'NIKON Z30',      (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 1: Nikon Z30
+    ('IMAGING CLOUD',   'NIKON CLOUD',    (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 2: Nikon Cloud
+    ('M-SYSTEM',        'LEICA',          (224, 30, 38),   (248, 248, 248), 'leica',      True),   # 3: Leica
+    ('MEDIUM FORMAT',   'HASSELBLAD',     (240, 116, 36),  (248, 246, 242), 'hasselblad', False),  # 4: Hasselblad
+    ('FILM SIMULATION', 'FUJIFILM',       (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 5: Fujifilm
+    ('COLOR FILM',      'KODAK',          (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 6: Kodak
+    ('SILVER GELATIN',  'ILFORD',         (26, 26, 28),    (248, 248, 248), 'ilford',     True),   # 7: Ilford
+    ('STREET SNAP',     'RICOH GR',       (216, 38, 38),   (248, 248, 248), 'ricoh_gr',   True),   # 8: Ricoh GR
+    ('CINEMA LOOK',     'ARRI',           (36, 152, 214),  (248, 250, 252), 'arri',       True),   # 9: ARRI
+    ('HALOLAB',         'HALOLAB Z30',    (234, 194, 112), (248, 246, 242), 'aperture',   False),  # 10: HaloLab Z30
+)
+
+WM_STYLE_OFF = 0
+WM_STYLE_NIKON = 1
+WM_STYLE_CLOUD = 2
+WM_STYLE_LEICA = 3
+WM_STYLE_HASSY = 4
+WM_STYLE_FUJI = 5
+WM_STYLE_KODAK = 6
+WM_STYLE_ILFORD = 7
+WM_STYLE_RICOH = 8
+WM_STYLE_ARRI = 9
+WM_STYLE_HALOLAB = 10
+WM_STYLE_COUNT = len(BADGE_SPECS)  # 10
+
+WM_STYLE_NAMES: tuple[str, ...] = (
+    'OFF', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'GR', 'ARRI', 'HaloLab',
+)
+WM_STYLE_ZH: tuple[str, ...] = (
+    '关闭', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'GR', 'ARRI', 'HaloLab',
 )
 
 
@@ -486,7 +498,7 @@ def decode_rle(data: bytes, expected_pixels: int) -> bytes:
 
 
 def build_atlas() -> tuple[bytes, list[dict]]:
-    """Build v3 atlas: u32 count, u32 exif_off, 18 x 16B entries, RLEs, EXF2."""
+    """Build v4 atlas: u32 count, u32 exif_off, 10 x 16B entries, RLEs, EXF2."""
     entries = bytearray()
     payload = bytearray()
     meta = []

@@ -24,8 +24,8 @@ from .slots import BLOCKS, check_refresh, shared
 # whose build has one member puts that member straight on the root; an empty one
 # is left out; a root that would hold a single category lists its members instead.
 # A None title marks a member that is always a root row (the sound's own group page).
-CATEGORIES = (('camera', None, ('cam', 'pose')),
-              ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl', 'precap', 'live')),
+CATEGORIES = (('camera', None, ('cam',)),
+              ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl', 'precap', 'live', 'pose')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'halation', 'grain', 'stamp')),
               ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'star', 'portrait')),
               ('video', 'Video', ('bitrate', 'gyro')),
@@ -150,8 +150,6 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         build_tag='dev', resident_id=None, feature_count=None, native_og=False, open_gate=False):
     if cdisp and level:
         raise ValueError('Custom DISP replaces the standalone Level type page: choose one')
-    if halation and rednight:
-        raise ValueError('halation and red-night share text slots 280..281: choose one')
     if pose and netpr:
         raise ValueError('pose-guide and net-priority share text slots 278..279: choose one')
     if lut_sd and (wireless or bitrate or precapture_probe):
@@ -280,7 +278,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         sizes.update(ensure=sizes['ensure'] + 96, getter=sizes['getter'] + 48, route=sizes['route'] + 64,
                      action=sizes['action'] + 128 + 64 * len(status['members']),
                      labels=sizes['labels'] + 384, show_error=sizes['show_error'] + 64,
-                     render=sizes['render'] + 64, status_info=96, rows_build_hook=192)
+                     render=sizes['render'] + 64, status_info=96, rows_build_hook=256)
         sizes.update(diag.SIZES)
     if categories:
         n = len(categories)
@@ -291,7 +289,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
     if native_menus or cmos_window or open_gate:
-        sizes.update(row=1024 if open_gate else 768)
+        sizes.update(row=1024 if (open_gate or cam or halation or pose) else 768)
     if native_menus:
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
@@ -354,7 +352,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     allocation_size = cfg_lock_offset + 64
     cfg_paths = config_store.prepare(plan)
     def register(key, module, rows, prefix=None, restore=(), value_slot=None, prepare=None, refresh_blocks=(),
-                 **options):
+                 refresh_slots=None, **options):
         """What the page's <prefix>_labels writes in the global refresh: its root label and value,
         plus every slot of REFRESH_BLOCKS (names in menu/slots.py BLOCKS) when it also rewrites its
         own title / rows there. These go through check_refresh with the framework's own, so a block
@@ -366,11 +364,13 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         value_slot = value_slot or module.CURRENT_SLOT
         page.update(key=key, module=module, rows=rows, index=module.PAGE_INDEX, functions=prefix or key,
                     restore=restore, template=child_templates[module.PAGE_INDEX],
-                    fd_offset=page.get('fd_offset', 4), root_slot=module.ROOT_SLOT,
-                    value_slot=value_slot,
-                    refresh_slots=(module.ROOT_SLOT, value_slot) + tuple(
-                        slot for name in refresh_blocks
-                        for slot in range(BLOCKS[name][0], BLOCKS[name][0] + BLOCKS[name][1])))
+                    fd_offset=page.get('fd_offset', 4),
+                    root_slot=EMPTY_SLOT if refresh_slots == () else module.ROOT_SLOT,
+                    value_slot=EMPTY_SLOT if refresh_slots == () else value_slot,
+                    refresh_slots=tuple(refresh_slots) if refresh_slots is not None else (
+                        (module.ROOT_SLOT, value_slot) + tuple(
+                            slot for name in refresh_blocks
+                            for slot in range(BLOCKS[name][0], BLOCKS[name][0] + BLOCKS[name][1]))))
         allocation_size = page['allocation_size']
         pages.append(page)
         return page
@@ -422,8 +422,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # choice lives in the stock f2 lists; this page only holds the state and WL-FNKEY.CFG,
         # so it is in no category and no menu row opens it.
         from ..photo import fn_zebra as fk
-        register('fnkey', fk, fk.ROWS, restore=('fnkey_restore',), star=star, hidden=precapture or live_photo,
-                 refresh_blocks=() if star or precapture or live_photo else ('fnkey', 'fnkey2', 'fnkey3'))
+        register('fnkey', fk, fk.ROWS, restore=('fnkey_restore',), star=star, hidden=precapture or live_photo or cam,
+                 refresh_slots=() if star or precapture or live_photo or cam else None,
+                 refresh_blocks=() if star or precapture or live_photo or cam else ('fnkey', 'fnkey2', 'fnkey3'))
     if star:
         from ..liveview import starlight
         register('star', starlight, starlight.ROWS)['draw'] = 'star_page_labels'
@@ -464,20 +465,18 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     if cam:
         from ..photo import camera_profile_ui as cp_ui
         cam_avail = {k for k in ('plut', 'plutst', 'np3', 'skin', 'soft', 'halation', 'grain', 'aspect', 'stamp', 'sound') if k in present}
-        cam_root_ext, cam_sel_ext, cam_set_ext, cam_save_ext, cam_wmpos_ext = cp_ui.prepare(
+        cam_root_ext, cam_cloud_ext, cam_set_ext, cam_film_ext = cp_ui.prepare(
             plan, f, text_resources, allocation_size, cam_avail)
         register('cam', cp_ui.ROOT, cp_ui.ROOT_ROWS, prefix='cam', restore=('cam_restore',),
                  prepare=lambda: cam_root_ext)['draw'] = 'cam_page_labels'
-        register('camsel', cp_ui.SELECT, cp_ui.SELECT_ROWS, prefix='camsel',
-                 prepare=lambda: cam_sel_ext)['draw'] = 'camsel_rows'
+        register('camsel', cp_ui.CLOUD, cp_ui.CLOUD_ROWS, prefix='camsel',
+                 prepare=lambda: cam_cloud_ext)['draw'] = 'camsel_rows'
         register('camset', cp_ui.SETTINGS, cam_set_ext['rows'], prefix='camset',
                  prepare=lambda: cam_set_ext)['draw'] = 'camset_rows'
-        register('camsave', cp_ui.SAVE, cp_ui.SAVE_ROWS, prefix='camsave',
-                 prepare=lambda: cam_save_ext)['draw'] = 'camsave_page_labels'
-        register('camwmpos', cp_ui.WMPOS, cp_ui.WMPOS_ROWS, prefix='camwmpos',
-                 prepare=lambda: cam_wmpos_ext)['draw'] = 'camwmpos_page_labels'
+        register('camfilm', cp_ui.FILM, cp_ui.FILM_ROWS, prefix='camfilm',
+                 prepare=lambda: cam_film_ext)['draw'] = 'camfilm_rows'
         by_cam_parent = cam_root_ext['page_offset']
-        for sub_idx in (-4, -3, -2, -1):
+        for sub_idx in (-3, -2, -1):
             pages[sub_idx]['parent_offset'] = by_cam_parent
     if nef:
         from ..nef import ui as nu
@@ -549,7 +548,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Experimental: the i menu's second page (photo/imenu_page2.py).
         from ..photo import imenu_page2 as ip
         states.append(ip.prepare_state(plan, f, allocation_size,
-                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cam=cam, pose=pose)))
+                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cloud_cam=cam, film_cam=cam, pose=pose)))
         allocation_size = states[-1]['allocation_size']
     by_key = {page['key']: page for page in pages}
     # Scan stock row IDs now: direct rows need theirs before the row hook assembles.
@@ -654,9 +653,11 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
             if plut else ''
         )
         camsel_check = (
-            f"{constant('r3', cp_ui.SELECT_PAGE_INDEX)} cmp r2,r3; bne rb_not_camsel;"
+            f"{constant('r3', cp_ui.CLOUD_PAGE_INDEX)} cmp r2,r3; bne rb_not_camsel;"
             f"mov r0,r4; {invoke(f['camsel_rows'])} b rb_skip;"
-            f"rb_not_camsel: {constant('r3', cp_ui.SETTINGS_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
+            f"rb_not_camsel: {constant('r3', cp_ui.FILM_PAGE_INDEX)} cmp r2,r3; bne rb_not_camfilm;"
+            f"mov r0,r4; {invoke(f['camfilm_rows'])} b rb_skip;"
+            f"rb_not_camfilm: {constant('r3', cp_ui.SETTINGS_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
             f"mov r0,r4; {invoke(f['camset_rows'])} b rb_skip;"
             if cam else ''
         )
@@ -838,7 +839,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         page_specs.append((page['index'], page['rows'], module.LABEL_SLOT, marks, module.TITLE_SLOT, ids[:-1]))
         if page['key'] == 'modules':
             plan.features['module_host']['controls'] = list(ids[:-1])
-        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd', 'cam', 'camsel', 'camset', 'camsave', 'camwmpos'):
+        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd', 'cam', 'camsel', 'camset', 'camfilm'):
             page['ids'] = ids[:-1]
         else:
             module.finish(plan, f, page, ids[:-1])
@@ -848,7 +849,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         cdu.finish(plan, f, by_key['cdisp'], by_key['cdispd'], by_key['cdisp']['ids'], by_key['cdispd']['ids'])
     if cam:
         cp_ui.finish(plan, f, cam_root_ext, by_key['cam']['ids'], by_key['camsel']['ids'],
-                     by_key['camset']['ids'], by_key['camsave']['ids'], by_key['camwmpos']['ids'],
+                     by_key['camset']['ids'], by_key['camfilm']['ids'],
                      by_key, group)
     row_slots, choice_rows = {}, set()
     if sound:                             # the sound page's rows (the root, or its group page below)
@@ -859,9 +860,14 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         row_slots[np3u.PAGE_INDEX] = list(np3u.ROW_SLOTS)  # Cloud Color choice list (cloud_np3_ui)
         choice_rows.add(np3u.PAGE_INDEX)
     if cam:
-        row_slots[cp_ui.SELECT_PAGE_INDEX] = list(cp_ui.SELECT_ROW_SLOTS)
-        choice_rows.add(cp_ui.SELECT_PAGE_INDEX)
-        row_slots[cp_ui.SETTINGS_PAGE_INDEX] = list(cp_ui.SETTINGS_ROW_SLOTS[:cam_set_ext['rows']])
+        row_slots[cp_ui.CLOUD_PAGE_INDEX] = list(cp_ui.CLOUD_ROW_SLOTS)
+        choice_rows.add(cp_ui.CLOUD_PAGE_INDEX)
+        row_slots[cp_ui.FILM_PAGE_INDEX] = list(cp_ui.FILM_ROW_SLOTS)
+        choice_rows.add(cp_ui.FILM_PAGE_INDEX)
+        row_slots[cp_ui.SETTINGS_PAGE_INDEX] = [
+            (cp_ui.SETTINGS_LABEL_SLOTS[i % cp_ui.VISIBLE], cp_ui.SETTINGS_MARK_SLOTS[i % cp_ui.VISIBLE])
+            for i in range(cam_set_ext['rows'])
+        ]
         choice_rows.add(cp_ui.SETTINGS_PAGE_INDEX)
     for page in pages:                    # choice pages whose rows take scattered slots (focus limit, network priority)
         module = page['module']
@@ -897,7 +903,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     # Pages longer than one screen scroll as the stock lists do (stock moves the window and
     # draws the scrollbar): geometry for one screen, the header's high half rows per screen.
     scrolling = (({pl.PAGE_INDEX, np3u.PAGE_INDEX} if plut else set())
-                 | ({cp_ui.SELECT_PAGE_INDEX, cp_ui.SETTINGS_PAGE_INDEX} if cam else set())
+                 | ({cp_ui.CLOUD_PAGE_INDEX, cp_ui.FILM_PAGE_INDEX, cp_ui.SETTINGS_PAGE_INDEX} if cam else set())
                  | ({STATUS_INDEX} if status else set()))
     for index, count, label, value, title, identifiers in page_specs:
         if count > MAX_ROWS and index not in scrolling:

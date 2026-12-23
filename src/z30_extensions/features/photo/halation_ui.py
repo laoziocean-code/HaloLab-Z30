@@ -25,7 +25,7 @@ PAGE_INDEX = 993   # 992 = cloud_np3_ui
 ROWS = 1
 STRENGTH_ROW = 0
 TITLE_SLOT, LABEL_SLOT, MARK_SLOT = shared_choice_multi('halation')
-ROOT_SLOT, CURRENT_SLOT = BLOCKS['rednight_root'][0], BLOCKS['rednight_value'][0]
+ROOT_SLOT, CURRENT_SLOT = BLOCKS['hal_root'][0], BLOCKS['hal_value'][0]
 MAGIC = 0x31474C57  # WLG1
 STRENGTH_FIELD = 0
 FD_FIELD = 4

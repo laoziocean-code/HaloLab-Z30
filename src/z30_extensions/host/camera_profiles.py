@@ -1,23 +1,17 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
-"""Host schema, 5-custom + 6-cloud + 7-film-camera preset library, and WL.CFG codec.
+"""Host schema, 16-cloud + 16-film virtual camera library, and WL-CAMS.CFG codec (v4).
 
-Profile IDs (zero-gap, displayed in exact order):
-  0..4   : Custom 1..Custom 5 (renamable via Z30/CAM_NAMES.TXT; choose Photo LUT or NP3)
-  5..10  : 6 Nikon Imaging Cloud (.NP3 Direct-ISP) presets (Z30/NP3/B01..B06.YF4)
-  11..17 : 7 Curated Virtual Film Camera presets (Z30/LUT/LUT01..16.YF4)
+Profile IDs (zero-gap, 32 total, mutually exclusive at runtime):
+  0..15  : 16 Nikon Imaging Cloud (.NP3 Direct-ISP) cameras (Z30/NP3/B01..B16.YF4)
+           Factory default: zero CPU post-processing & watermark OFF for 0 ms Direct-ISP speed.
+           Only brand-specific cloud recipes enable matching simulated shutter sounds.
+  16..31 : 16 Virtual Film Cameras (Z30/LUT/LUT01..16.YF4, strictly in physical slot order)
+           Factory default: matching film texture + brand watermark + shutter sound.
 
-Mutual exclusion rule:
-  A profile uses EITHER Photo LUT (lut_slot 1..16, np3_slot == 0)
-  OR Cloud Color NP3 (np3_slot 1..16, lut_slot == 0), never both.
-
-WL.CFG layout (SCHEMA_VERSION = 3):
-  WCP1 (0x31504357): w0 = active_id | FLAG_MODIFIED | (version << 16),
-                     w1,w2 = Custom 1,
-                     w3 = wm_enabled | WM_VALID_BIT | (wm_pos << 2)
-  WCP2 (0x32504357): w0,w1 = Custom 2, w2,w3 = Custom 3
-  WCP3 (0x33504357): w0,w1 = Custom 4, w2,w3 = Custom 5
+All 32 cameras support WYSIWYG auto-save to Z30/WL-CAMS.CFG (364 bytes, checksummed),
+single-camera reset to factory defaults, and custom naming via Z30/CAM_NAMES.TXT.
 
 Bit packing (w1, w2):
   w1: [4:0]   lut_slot (0..16)
@@ -39,55 +33,78 @@ Bit packing (w1, w2):
       [12:10] shutter_volume (0..5)
       [14:13] leak_mode (0..3)
       [16:15] frame_mode (0..2)
+      [20:17] wm_style (0..10: 0=OFF, 1..10=10 universal brand badges)
+
+Z30/WL-CAMS.CFG layout (364 bytes, little-endian):
+  +0   (16 B): Header: magic='WLCM' (0x4D434C57), version=1, ctrl, last_ids
+  +16  (16 B): Pause snapshot: saved_w1, saved_w2, saved_active_id, valid_magic='PAUS' (0x53554150)
+  +32 (256 B): profiles[32] x (w1, w2)
+  +288 (72 B): reserved (zeros)
+  +360  (4 B): checksum (~xor of all preceding 90 u32 words) & 0xFFFFFFFF
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+import struct
 
-from .date_stamp import COLORS as STAMP_COLORS, FORMATS as STAMP_FORMATS, GLOW_FLAG as STAMP_GLOW_FLAG, STYLE_MAX as STAMP_STYLE_MAX
+from .cam_watermark import (
+    WM_STYLE_ARRI,
+    WM_STYLE_CLOUD,
+    WM_STYLE_COUNT,
+    WM_STYLE_FUJI,
+    WM_STYLE_HALOLAB,
+    WM_STYLE_HASSY,
+    WM_STYLE_ILFORD,
+    WM_STYLE_KODAK,
+    WM_STYLE_LEICA,
+    WM_STYLE_NAMES,
+    WM_STYLE_NIKON,
+    WM_STYLE_OFF,
+    WM_STYLE_RICOH,
+    WM_STYLE_ZH,
+)
+from .date_stamp import FORMATS as STAMP_FORMATS, STYLE_MAX as STAMP_STYLE_MAX
 from .film_finish import FRAME_NAMES, LEAK_NAMES, VIGNETTE_NAMES
 from .film_grain import STRENGTH_ORDER as GRAIN_STRENGTH_ORDER, STRENGTHS as GRAIN_STRENGTHS, STYLES as GRAIN_STYLES
 from .halation import STRENGTHS as HALATION_STRENGTHS
 from .skin_soften import LEVELS as SKIN_LEVELS
 from .soft_focus import LEVELS as SOFT_LEVELS, STYLES as SOFT_STYLES
 
+# Legacy WL.CFG tag constants kept for migration compatibility.
 MAGIC = 0x31504357   # 'WCP1'
 MAGIC2 = 0x32504357  # 'WCP2'
 MAGIC3 = 0x33504357  # 'WCP3'
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
-CUSTOM_COUNT = 5
-CLOUD_COUNT = 6
-FILM_COUNT = 7
-CLOUD_START = CUSTOM_COUNT                   # 5
-FILM_START = CUSTOM_COUNT + CLOUD_COUNT      # 11
-PRESET_START = CLOUD_START                   # 5
-RENAMABLE_COUNT = CUSTOM_COUNT + CLOUD_COUNT # 11 (Custom 1..5 + Cloud 1..6 via Z30/CAM_NAMES.TXT)
+# Dedicated WL-CAMS.CFG format (364 bytes).
+CAMS_CFG_MAGIC = 0x4D434C57    # 'WLCM'
+CAMS_CFG_VERSION = 1
+PAUSE_VALID_MAGIC = 0x53554150 # 'PAUS'
+CAMS_CFG_BYTES = 364
+CAMS_CFG_WORDS = CAMS_CFG_BYTES // 4
+CAMS_CFG_CAMERA_PATH = 'A:\\Z30\\WL-CAMS.CFG'
+CAMS_CFG_FALLBACK_PATH = 'A:\\WL-CAMS.CFG'
 
-PROFILE_CUSTOM_1 = 0
-PROFILE_CUSTOM_2 = 1
-PROFILE_CUSTOM_3 = 2
-PROFILE_CUSTOM_4 = 3
-PROFILE_CUSTOM_5 = 4
-PROFILE_CUSTOM = PROFILE_CUSTOM_1
-
-PROFILE_CLOUD_PORTRAIT = 5
-PROFILE_CLOUD_STREET = 6
-PROFILE_CLOUD_VIVID = 7
-PROFILE_CLOUD_CINE = 8
-PROFILE_CLOUD_NIGHT = 9
-PROFILE_CLOUD_MONO = 10
-
-PROFILE_PORTRA_400 = 11
-PROFILE_GOLD_200 = 12
-PROFILE_V3_500T = 13
-PROFILE_CLASSIC_NEG = 14
-PROFILE_VELVIA_100 = 15
-PROFILE_HP5_400 = 16
-PROFILE_GR3_POS = 17
+CLOUD_START = 0
+CLOUD_COUNT = 16
+FILM_START = 16
+FILM_COUNT = 16
+TOTAL_PROFILES = CLOUD_COUNT + FILM_COUNT  # 32
+RENAMABLE_COUNT = TOTAL_PROFILES           # 32
 PROFILE_NONE = 0xFF
 
+# Legacy aliases used in existing tests/docs where needed.
+CUSTOM_COUNT = 0
+PRESET_START = 0
+
+# Control word flags (stored in CS_ACTIVE_ID / WL-CAMS.CFG header.ctrl).
 FLAG_MODIFIED = 1 << 8
+FLAG_PAUSED = 1 << 9
+FLAG_SILENT_TRACKED = 1 << 10
+FLAG_SILENT_PREV = 1 << 11
+FLAG_SILENT_OWNED = 1 << 12
+
+# Compatibility watermark constants (kept for any legacy import).
 WM_VALID_BIT = 1 << 1
 WM_POS_SHIFT = 2
 WM_POS_MASK = 0xF
@@ -95,27 +112,8 @@ FF_VALID_BIT = 1 << 6
 FF_VIG_SHIFT = 7
 FF_LEAK_SHIFT = 9
 FF_FRAME_SHIFT = 11
-
 WM_POS_BL = 0
-WM_POS_BC = 1
-WM_POS_BR = 2
-WM_POS_TL = 3
-WM_POS_TC = 4
-WM_POS_TR = 5
-WM_POS_ML = 6
-WM_POS_MR = 7
 WM_POS_COUNT = 8
-
-WM_POS_LABELS: tuple[tuple[str, tuple[str, str]], ...] = (
-    ('Bottom-Left',   ('左下角', '左下角')),
-    ('Bottom-Center', ('底部居中', '底部居中')),
-    ('Bottom-Right',  ('右下角', '右下角')),
-    ('Top-Left',      ('左上角', '左上角')),
-    ('Top-Center',    ('顶部居中', '頂部居中')),
-    ('Top-Right',     ('右上角', '右上角')),
-    ('Mid-Left',      ('左侧居中', '左側居中')),
-    ('Mid-Right',     ('右侧居中', '右側居中')),
-)
 
 ASPECT_COUNT = 7
 ASPECT_NAMES = ('3:2', '4:3', '5:4', '2:1', '2.35:1', '2.39:1', '65:24')
@@ -125,20 +123,14 @@ CUSTOM_NAME_STRIDE = 20
 NAMES_CAMERA_PATH = 'A:\\Z30\\CAM_NAMES.TXT'
 NAMES_FALLBACK_PATH = 'A:\\CAM_NAMES.TXT'
 
-# Shutter volume index -> percentage (matches features/sound/layout.py).
 SHUTTER_VOLUMES = (100, 150, 200, 25, 50, 75)
 SHUTTER_VOL_BY_PCT = {pct: idx for idx, pct in enumerate(SHUTTER_VOLUMES)}
-
-# Film grain strength code (0..5) -> physical strength (1..6).
 GRAIN_CODE_BY_STRENGTH = {s: idx for idx, s in enumerate(GRAIN_STRENGTH_ORDER)}
 
 LUT_STRENGTH_PCTS = (100, 75, 50, 25)
 SHUTTER_SLOTS = 5
 LUT_SLOTS = 16
 NP3_SLOTS = 16
-
-DEFAULT_CUSTOM_NAMES = tuple(f'Custom {i + 1}' for i in range(CUSTOM_COUNT))
-DEFAULT_CUSTOM_ZH = tuple(f'自定义 {i + 1}' for i in range(CUSTOM_COUNT))
 
 
 @dataclass(frozen=True)
@@ -161,12 +153,14 @@ class CameraProfile:
     vignette: int = 0             # 0=OFF, 1=Low, 2=Mid, 3=High
     leak_mode: int = 0            # 0=OFF, 1=Subtle, 2=Warm, 3=Random
     frame_mode: int = 0           # 0=OFF, 1=Bar, 2=Polaroid
-    stamp_mode: int = 0           # 0=OFF, 1=Y M D, 2=Y M D H:M, 3=M D Y, 4=D M Y, 5=D H:M
+    wm_style: int = WM_STYLE_OFF  # 0=OFF, 1..10=universal brand badge
+    default_wm_style: int = WM_STYLE_NIKON  # 1..10 recommended brand (first tap from OFF)
+    stamp_mode: int = 0           # 0=OFF, 1..5
     stamp_style: int = 0          # color index | STAMP_GLOW_FLAG
-    shutter_en: int = 1           # 0/1
+    shutter_en: int = 0           # 0/1
     shutter_idx: int = 0          # 0..4
     shutter_volume: int = 0       # 0..5 (0=100%, 5=75%)
-    lut_hint: str = ''            # informational builtin LUT / NP3 recipe hint
+    lut_hint: str = ''            # informational builtin LUT / NP3 recipe id
 
 
 def validate_profile(p: CameraProfile) -> CameraProfile:
@@ -200,6 +194,10 @@ def validate_profile(p: CameraProfile) -> CameraProfile:
         raise ValueError(f'leak_mode out of range: {p.leak_mode}')
     if not (0 <= p.frame_mode < len(FRAME_NAMES)):
         raise ValueError(f'frame_mode out of range: {p.frame_mode}')
+    if not (0 <= p.wm_style <= WM_STYLE_COUNT):
+        raise ValueError(f'wm_style out of range: {p.wm_style}')
+    if not (1 <= p.default_wm_style <= WM_STYLE_COUNT):
+        raise ValueError(f'default_wm_style out of range: {p.default_wm_style}')
     if not (0 <= p.stamp_mode <= len(STAMP_FORMATS)):
         raise ValueError(f'stamp_mode out of range: {p.stamp_mode}')
     if not (0 <= p.stamp_style <= STAMP_STYLE_MAX):
@@ -213,120 +211,164 @@ def validate_profile(p: CameraProfile) -> CameraProfile:
     return p
 
 
-DEFAULT_CUSTOMS: tuple[CameraProfile, ...] = (
-    CameraProfile(id=0, slug='custom-1', name='Custom 1', zh='自定义 1', lut_slot=16, lut_hint='airy-day'),
-    CameraProfile(id=1, slug='custom-2', name='Custom 2', zh='自定义 2', lut_slot=3,  lut_hint='spektra-pro400h'),
-    CameraProfile(id=2, slug='custom-3', name='Custom 3', zh='自定义 3', lut_slot=4,  lut_hint='spektra-v3-250d'),
-    CameraProfile(id=3, slug='custom-4', name='Custom 4', zh='自定义 4', lut_slot=14, lut_hint='cold-white-portrait'),
-    CameraProfile(id=4, slug='custom-5', name='Custom 5', zh='自定义 5', lut_slot=15, lut_hint='cinema-teal'),
-)
-DEFAULT_CUSTOM = DEFAULT_CUSTOMS[0]
-
-# 6 Popular All-Scenario Cloud Color presets (IDs 5..10): Direct-ISP filter + matching brand shutter sound
+# 16 Cloud Color Simulated Cameras (IDs 0..15 <-> Z30/NP3/B01..B16.YF4).
+# Aligned 1:1 with upstream host/builtin_np3.py. All CPU post-FX & watermark default OFF (0 ms).
+# Only明確 brand recipes enable simulated shutter sound by default.
 CLOUD_PROFILES: tuple[CameraProfile, ...] = (
-    CameraProfile(
-        id=PROFILE_CLOUD_PORTRAIT, slug='cloud-hassy-port', name='C-Hassy-Port', zh='C-哈苏-人像',
-        np3_slot=1, shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='hasselblad-portrait',
-    ),
-    CameraProfile(
-        id=PROFILE_CLOUD_STREET, slug='cloud-nikon-scene', name='C-Nikon-Scene', zh='C-尼康-风光',
-        np3_slot=2, shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='natural-landscape',
-    ),
-    CameraProfile(
-        id=PROFILE_CLOUD_VIVID, slug='cloud-fuji-cc', name='C-Fuji-CC', zh='C-富士-正片',
-        np3_slot=3, shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='fuji-cc',
-    ),
-    CameraProfile(
-        id=PROFILE_CLOUD_CINE, slug='cloud-fuji-airy', name='C-Fuji-Airy', zh='C-富士-清新',
-        np3_slot=4, shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='airy-day',
-    ),
-    CameraProfile(
-        id=PROFILE_CLOUD_NIGHT, slug='cloud-arri-teal', name='C-ARRI-Teal', zh='C-阿莱-青橙',
-        np3_slot=5, shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='cinema-teal',
-    ),
-    CameraProfile(
-        id=PROFILE_CLOUD_MONO, slug='cloud-leica-mtone', name='C-Leica-MTone', zh='C-徕卡-德味',
-        np3_slot=6, shutter_en=1, shutter_idx=1, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='leica-mtone',
-    ),
+    CameraProfile(id=0,  slug='filmic',              name='Filmic',        zh='经典胶片',     np3_slot=1,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='filmic'),
+    CameraProfile(id=1,  slug='vitality-film',       name='Vitality Film', zh='活力胶片',     np3_slot=2,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='vitality-film'),
+    CameraProfile(id=2,  slug='japanesque-film',     name='Japanesque',    zh='和风胶片',     np3_slot=3,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='japanesque-film'),
+    CameraProfile(id=3,  slug='negative-cyan',       name='Negative Cyan', zh='青调负片',     np3_slot=4,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='negative-cyan'),
+    CameraProfile(id=4,  slug='vibrant-2383',        name='Vibrant 2383',  zh='鲜明 2383',    np3_slot=5,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_KODAK, shutter_en=0, shutter_idx=0, lut_hint='vibrant-2383'),
+    CameraProfile(id=5,  slug='vintage-portrait',    name='Vintage Port',  zh='复古港风',     np3_slot=6,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='vintage-portrait'),
+    CameraProfile(id=6,  slug='vintage-flash',       name='Vintage Flash', zh='复古闪光',     np3_slot=7,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_RICOH, shutter_en=1, shutter_idx=3, lut_hint='vintage-flash'),
+    CameraProfile(id=7,  slug='teal-orange',         name='Teal&Orange',   zh='青橙',         np3_slot=8,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='teal-orange'),
+    CameraProfile(id=8,  slug='movie-green-orange',  name='Movie GrnOrg',  zh='电影绿橙',     np3_slot=9,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='movie-green-orange'),
+    CameraProfile(id=9,  slug='cinematic-night-red', name='Cine NightRed', zh='电影夜红',     np3_slot=10,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='cinematic-night-red'),
+    CameraProfile(id=10, slug='hidamari',            name='Hidamari',      zh='向阳日系',     np3_slot=11,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='hidamari'),
+    CameraProfile(id=11, slug='air-green',           name='Air Green',     zh='空气绿',       np3_slot=12,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='air-green'),
+    CameraProfile(id=12, slug='pale-tale',           name='Pale Tale',     zh='淡彩物语',     np3_slot=13,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='pale-tale'),
+    CameraProfile(id=13, slug='cafe-cat',            name='Cafe Cat',      zh='咖啡馆的猫',   np3_slot=14,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='cafe-cat'),
+    CameraProfile(id=14, slug='golden-brown',        name='Golden Brown',  zh='金棕',         np3_slot=15,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_HASSY, shutter_en=1, shutter_idx=4, lut_hint='golden-brown'),
+    CameraProfile(id=15, slug='faded-blue',          name='Faded Blue',    zh='褪色蓝',       np3_slot=16,
+                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_NIKON, shutter_en=0, shutter_idx=0, lut_hint='faded-blue'),
 )
 
-# 7 Curated Virtual Film Camera presets (IDs 11..17): np3_slot=0, full 65^3 DLTP v5 LUT
-# Default stamp_mode=0 so the sleek dual-line EXIF+DateTime watermark owns the bottom bar cleanly.
+# 16 Virtual Film Cameras (IDs 16..31 <-> Z30/LUT/LUT01..16.YF4 strictly in physical slot order).
 FILM_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
-        id=PROFILE_PORTRA_400, slug='portra-400', name='Portra 400', zh='柯达 Portra 400',
-        lut_slot=1, lut_strength=0, skin_level=1, soft_style=1, soft_level=0, halation=1,
+        id=16, slug='portra-400', name='Portra 400', zh='柯达 Portra 400',
+        lut_slot=1, skin_level=1, soft_style=1, soft_level=0, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        vignette=0, leak_mode=0, frame_mode=1,  # Gallery white bottom bar
-        shutter_en=1, shutter_idx=2, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='spektra-portra-400',
+        frame_mode=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        shutter_en=1, shutter_idx=2, lut_hint='spektra-portra-400',
     ),
     CameraProfile(
-        id=PROFILE_GOLD_200, slug='gold-200', name='Gold 200', zh='柯达 Gold 200',
-        lut_slot=2, lut_strength=0, halation=2,
+        id=17, slug='gold-200', name='Gold 200', zh='柯达 Gold 200',
+        lut_slot=2, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, leak_mode=1, frame_mode=2,  # Subtle dual-corner leak + Polaroid frame
-        stamp_mode=0, stamp_style=0,
-        shutter_en=1, shutter_idx=1, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='spektra-gold-200',
+        vignette=1, leak_mode=1, frame_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        shutter_en=1, shutter_idx=1, lut_hint='spektra-gold-200',
     ),
     CameraProfile(
-        id=PROFILE_V3_500T, slug='v3-500t', name='Vision3 500T', zh='柯达 Vision3 500T',
-        lut_slot=6, lut_strength=0, aspect_idx=5, soft_style=2, soft_level=0, halation=3,
+        id=18, slug='pro-400h', name='Pro 400H', zh='富士 Pro 400H',
+        lut_slot=3, skin_level=1, soft_style=1, soft_level=0, halation=1,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
+        frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=3, lut_hint='spektra-pro400h',
+    ),
+    CameraProfile(
+        id=19, slug='v3-250d', name='Vision3 250D', zh='柯达 Vision3 250D',
+        lut_slot=4, aspect_idx=4, soft_style=2, soft_level=0, halation=2,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
+        vignette=1, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
+        shutter_en=1, shutter_idx=4, lut_hint='spektra-v3-250d',
+    ),
+    CameraProfile(
+        id=20, slug='velvia-100', name='Velvia 100', zh='富士 Velvia 100',
+        lut_slot=5, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=0, lut_hint='spektra-velvia-100',
+    ),
+    CameraProfile(
+        id=21, slug='v3-500t', name='Vision3 500T', zh='柯达 Vision3 500T',
+        lut_slot=6, aspect_idx=5, soft_style=2, soft_level=0, halation=3,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=1, leak_mode=2, frame_mode=0,  # Warm dual-edge burn + full 2.39:1 frame
-        shutter_en=1, shutter_idx=4, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='spektra-v3-500t',
+        vignette=1, leak_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        shutter_en=1, shutter_idx=4, lut_hint='spektra-v3-500t',
     ),
     CameraProfile(
-        id=PROFILE_CLASSIC_NEG, slug='classic-neg', name='Classic Neg', zh='富士 Classic Neg',
-        lut_slot=11, lut_strength=0, aspect_idx=1, halation=1,
+        id=22, slug='ektar-100', name='Ektar 100', zh='柯达 Ektar 100',
+        lut_slot=7, vignette=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        shutter_en=1, shutter_idx=2, lut_hint='spektra-ektar-100',
+    ),
+    CameraProfile(
+        id=23, slug='portra-800', name='Portra 800', zh='柯达 Portra 800',
+        lut_slot=8, soft_style=1, soft_level=0, halation=2,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
+        vignette=1, frame_mode=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        shutter_en=1, shutter_idx=2, lut_hint='spektra-portra-800',
+    ),
+    CameraProfile(
+        id=24, slug='fuji-c200', name='Fuji C200', zh='富士 C200',
+        lut_slot=9, aspect_idx=1, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        vignette=2, leak_mode=0, frame_mode=1,  # Mid vignette + gallery white bar
-        stamp_mode=0, stamp_style=0,
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='fuji-nc',
+        leak_mode=1, frame_mode=2, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=3, lut_hint='spektra-fujic200',
     ),
     CameraProfile(
-        id=PROFILE_VELVIA_100, slug='velvia-100', name='Velvia 100', zh='富士 Velvia 100',
-        lut_slot=5, lut_strength=0, halation=0,
-        grain_style=0, grain_strength_code=0,
-        vignette=0, leak_mode=0, frame_mode=0,  # Clean slide film
-        shutter_en=1, shutter_idx=0, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='spektra-velvia-100',
+        id=25, slug='provia-100f', name='Provia 100F', zh='富士 Provia 100F',
+        lut_slot=10, vignette=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=0, lut_hint='spektra-provia-100f',
     ),
     CameraProfile(
-        id=PROFILE_HP5_400, slug='hp5-400', name='HP5 400', zh='伊尔福 HP5 400',
-        lut_slot=13, lut_strength=0, aspect_idx=2, halation=0,  # Force-OFF warm halation on B&W
-        grain_style=2, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=2, leak_mode=0, frame_mode=1,  # 5:4 silver-gelatin gallery bar
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='ricoh-gr3-hibw',
+        id=26, slug='classic-neg', name='Classic Neg', zh='富士 Classic Neg',
+        lut_slot=11, aspect_idx=1, halation=1,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
+        vignette=2, frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=3, lut_hint='fuji-nc',
     ),
     CameraProfile(
-        id=PROFILE_GR3_POS, slug='gr3-positive', name='GR3 Positive', zh='理光 GR3 正片',
-        lut_slot=12, lut_strength=0, aspect_idx=1, halation=0,
+        id=27, slug='gr3-positive', name='GR3 Positive', zh='理光 GR3 正片',
+        lut_slot=12, aspect_idx=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, leak_mode=0, frame_mode=0,  # Crisp street positive
-        shutter_en=1, shutter_idx=3, shutter_volume=SHUTTER_VOL_BY_PCT[100],
-        lut_hint='ricoh-gr3-p',
+        vignette=1, wm_style=WM_STYLE_RICOH, default_wm_style=WM_STYLE_RICOH,
+        shutter_en=1, shutter_idx=3, lut_hint='ricoh-gr3-p',
+    ),
+    CameraProfile(
+        id=28, slug='hp5-400', name='HP5 400', zh='伊尔福 HP5 400',
+        lut_slot=13, aspect_idx=2, halation=0,
+        grain_style=2, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
+        vignette=2, frame_mode=1, wm_style=WM_STYLE_ILFORD, default_wm_style=WM_STYLE_ILFORD,
+        shutter_en=1, shutter_idx=3, lut_hint='ricoh-gr3-hibw',
+    ),
+    CameraProfile(
+        id=29, slug='cold-portrait', name='Cold Portrait', zh='冷白人像',
+        lut_slot=14, skin_level=2, soft_style=1, soft_level=0,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
+        frame_mode=1, wm_style=WM_STYLE_HASSY, default_wm_style=WM_STYLE_HASSY,
+        shutter_en=1, shutter_idx=4, lut_hint='cold-white-portrait',
+    ),
+    CameraProfile(
+        id=30, slug='cinema-teal', name='Cinema Teal', zh='电影青橙',
+        lut_slot=15, aspect_idx=5, soft_style=2, soft_level=0, halation=2,
+        grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
+        vignette=1, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
+        shutter_en=1, shutter_idx=4, lut_hint='cinema-teal',
+    ),
+    CameraProfile(
+        id=31, slug='airy-day', name='Airy Day', zh='日系空气',
+        lut_slot=16, soft_style=1, soft_level=0, halation=1,
+        frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        shutter_en=1, shutter_idx=3, lut_hint='airy-day',
     ),
 )
 
 BUILTIN_PROFILES: tuple[CameraProfile, ...] = CLOUD_PROFILES + FILM_PROFILES
-
-for _prof in (*DEFAULT_CUSTOMS, *BUILTIN_PROFILES):
+assert len(CLOUD_PROFILES) == CLOUD_COUNT
+assert len(FILM_PROFILES) == FILM_COUNT
+assert len(BUILTIN_PROFILES) == TOTAL_PROFILES
+for _i, _prof in enumerate(BUILTIN_PROFILES):
+    assert _prof.id == _i
     validate_profile(_prof)
 
-PROFILE_COUNT = len(BUILTIN_PROFILES)          # 13 (6 cloud + 7 film)
-TOTAL_PROFILES = CUSTOM_COUNT + PROFILE_COUNT  # 18
-PROFILE_NAMES = DEFAULT_CUSTOM_NAMES + tuple(p.name for p in BUILTIN_PROFILES)
+PROFILE_COUNT = TOTAL_PROFILES
+PROFILE_NAMES = tuple(p.name for p in BUILTIN_PROFILES)
+DEFAULT_WM_STYLES = bytes(p.default_wm_style for p in BUILTIN_PROFILES)
 VALID_ACTIVE_IDS = frozenset((*range(TOTAL_PROFILES), PROFILE_NONE))
 
 
@@ -355,124 +397,148 @@ def pack_profile_words(p: CameraProfile) -> tuple[int, int]:
         | ((p.shutter_volume & 0x7) << 10)
         | ((p.leak_mode & 0x3) << 13)
         | ((p.frame_mode & 0x3) << 15)
+        | ((p.wm_style & 0xF) << 17)
     )
     return w1, w2
 
 
-def unpack_profile_words(w1: int, w2: int, *, profile_id: int = PROFILE_CUSTOM_1) -> CameraProfile:
+def unpack_profile_words(w1: int, w2: int, *, profile_id: int = 0) -> CameraProfile:
     """Decode (w1, w2) into a validated CameraProfile."""
-    is_custom = 0 <= profile_id < CUSTOM_COUNT
     lut_slot = w1 & 0x1F
     np3_slot = (w1 >> 19) & 0x1F
+    if lut_slot > LUT_SLOTS:
+        lut_slot = 0
+    if np3_slot > NP3_SLOTS:
+        np3_slot = 0
     if lut_slot and np3_slot:
-        np3_slot = 0  # safety: Photo LUT takes precedence if corrupt record sets both
+        np3_slot = 0
+    wm_style = (w2 >> 17) & 0xF
+    if wm_style > WM_STYLE_COUNT:
+        wm_style = 0
+    def_wm = BUILTIN_PROFILES[profile_id].default_wm_style if 0 <= profile_id < TOTAL_PROFILES else WM_STYLE_NIKON
+    frame = (w2 >> 15) & 0x3
+    if frame > 2:
+        frame = 0
     p = CameraProfile(
         id=profile_id,
-        slug=f'custom-{profile_id + 1}' if is_custom else f'profile-{profile_id}',
-        name=f'Custom {profile_id + 1}' if is_custom else f'Profile {profile_id}',
-        zh=f'自定义 {profile_id + 1}' if is_custom else f'相机 {profile_id}',
+        slug=BUILTIN_PROFILES[profile_id].slug if 0 <= profile_id < TOTAL_PROFILES else f'profile-{profile_id}',
+        name=BUILTIN_PROFILES[profile_id].name if 0 <= profile_id < TOTAL_PROFILES else f'Profile {profile_id}',
+        zh=BUILTIN_PROFILES[profile_id].zh if 0 <= profile_id < TOTAL_PROFILES else f'相机 {profile_id}',
         lut_slot=lut_slot,
         lut_strength=(w1 >> 5) & 0x3,
         halation=(w1 >> 7) & 0x3,
         grain_style=(w1 >> 9) & 0x3,
-        grain_strength_code=(w1 >> 11) & 0x7,
+        grain_strength_code=min((w1 >> 11) & 0x7, GRAIN_STRENGTHS - 1),
         grain_nef=(w1 >> 14) & 0x1,
-        soft_style=(w1 >> 15) & 0x3,
-        soft_level=(w1 >> 17) & 0x3,
+        soft_style=min((w1 >> 15) & 0x3, len(SOFT_STYLES) - 1),
+        soft_level=min((w1 >> 17) & 0x3, len(SOFT_LEVELS) - 1),
         np3_slot=np3_slot,
         skin_level=(w1 >> 24) & 0x3,
-        aspect_idx=(w1 >> 26) & 0x7,
+        aspect_idx=min((w1 >> 26) & 0x7, ASPECT_COUNT - 1),
         vignette=(w1 >> 29) & 0x3,
-        stamp_mode=w2 & 0x7,
+        stamp_mode=min(w2 & 0x7, len(STAMP_FORMATS)),
         stamp_style=(w2 >> 3) & 0x7,
         shutter_en=(w2 >> 6) & 0x1,
-        shutter_idx=(w2 >> 7) & 0x7,
-        shutter_volume=(w2 >> 10) & 0x7,
+        shutter_idx=min((w2 >> 7) & 0x7, SHUTTER_SLOTS - 1),
+        shutter_volume=min((w2 >> 10) & 0x7, len(SHUTTER_VOLUMES) - 1),
         leak_mode=(w2 >> 13) & 0x3,
-        frame_mode=(w2 >> 15) & 0x3,
+        frame_mode=frame,
+        wm_style=wm_style,
+        default_wm_style=def_wm,
     )
     validate_profile(p)
     return p
 
 
-def pack_wm_word(enabled: bool = True, pos: int = WM_POS_BL,
-                 *, vig: int | None = None, leak: int | None = None, frame: int | None = None) -> int:
-    if not (0 <= pos < WM_POS_COUNT):
-        raise ValueError(f'Invalid watermark position: {pos}')
-    w = (1 if enabled else 0) | WM_VALID_BIT | (pos << WM_POS_SHIFT)
-    if vig is not None and leak is not None and frame is not None:
-        w |= FF_VALID_BIT | ((vig & 3) << FF_VIG_SHIFT) | ((leak & 3) << FF_LEAK_SHIFT) | ((frame & 3) << FF_FRAME_SHIFT)
-    return w
+def cams_cfg_checksum(words_90: tuple[int, ...] | list[int]) -> int:
+    x = 0
+    for w in words_90:
+        x ^= (w & 0xFFFFFFFF)
+    return (~x) & 0xFFFFFFFF
 
 
-def unpack_wm_word(w3: int) -> tuple[bool, int]:
-    if not (w3 & WM_VALID_BIT):
-        return True, WM_POS_BL
-    pos = (w3 >> WM_POS_SHIFT) & WM_POS_MASK
-    if pos >= WM_POS_COUNT:
-        pos = WM_POS_BL
-    return bool(w3 & 1), pos
-
-
-def unpack_ff_from_w3(w3: int) -> tuple[int, int, int] | None:
-    if not (w3 & FF_VALID_BIT):
-        return None
-    vig = (w3 >> FF_VIG_SHIFT) & 3
-    leak = (w3 >> FF_LEAK_SHIFT) & 3
-    frame = (w3 >> FF_FRAME_SHIFT) & 3
-    if frame > 2:
-        frame = 0
-    return vig, leak, frame
-
-
-def pack_record(active_id: int, custom: CameraProfile = DEFAULT_CUSTOM, *, modified: bool = False,
-                wm_enabled: bool = True, wm_pos: int = WM_POS_BL) -> tuple[int, int, int, int]:
+def pack_cams_cfg(
+    *,
+    active_id: int = PROFILE_NONE,
+    paused: bool = False,
+    silent_tracked: bool = False,
+    silent_prev: int = 0,
+    silent_owned: bool = False,
+    last_cloud_id: int = 0,
+    last_film_id: int = FILM_START,
+    pause_snap: tuple[int, int, int, int] = (0, 0, PROFILE_NONE, 0),
+    profiles_words: list[tuple[int, int]] | tuple[tuple[int, int], ...] | None = None,
+) -> bytes:
+    """Serialize Z30/WL-CAMS.CFG (364 bytes, checksummed)."""
     if active_id not in VALID_ACTIVE_IDS:
         raise ValueError(f'Invalid active_id: {active_id}')
-    w0 = (active_id & 0xFF) | (FLAG_MODIFIED if modified else 0) | (SCHEMA_VERSION << 16)
-    w1, w2 = pack_profile_words(custom)
-    w3 = pack_wm_word(wm_enabled, wm_pos)
-    return w0, w1, w2, w3
+    ctrl = active_id & 0xFF
+    if paused:
+        ctrl |= FLAG_PAUSED
+    if silent_tracked:
+        ctrl |= FLAG_SILENT_TRACKED
+    if silent_prev:
+        ctrl |= FLAG_SILENT_PREV
+    if silent_owned:
+        ctrl |= FLAG_SILENT_OWNED
+    last_ids = (last_cloud_id & 0xFF) | ((last_film_id & 0xFF) << 8)
+    words: list[int] = [CAMS_CFG_MAGIC, CAMS_CFG_VERSION, ctrl, last_ids]
+    words.extend(v & 0xFFFFFFFF for v in pause_snap)
+    if profiles_words is None:
+        profiles_words = [pack_profile_words(p) for p in BUILTIN_PROFILES]
+    if len(profiles_words) != TOTAL_PROFILES:
+        raise ValueError(f'Expected {TOTAL_PROFILES} profiles, got {len(profiles_words)}')
+    for w1, w2 in profiles_words:
+        words.extend((w1 & 0xFFFFFFFF, w2 & 0xFFFFFFFF))
+    words.extend([0] * 18)  # 72 bytes reserved
+    assert len(words) == CAMS_CFG_WORDS - 1
+    words.append(cams_cfg_checksum(words))
+    return struct.pack(f'<{CAMS_CFG_WORDS}I', *words)
 
 
-def pack_records(active_id: int, customs: tuple[CameraProfile, ...] = DEFAULT_CUSTOMS, *,
-                 modified: bool = False, wm_enabled: bool = True,
-                 wm_pos: int = WM_POS_BL) -> dict[int, tuple[int, int, int, int]]:
-    if len(customs) != CUSTOM_COUNT:
-        raise ValueError(f'Expected {CUSTOM_COUNT} custom profiles, got {len(customs)}')
-    wcp1 = pack_record(active_id, customs[0], modified=modified, wm_enabled=wm_enabled, wm_pos=wm_pos)
-    c2w1, c2w2 = pack_profile_words(customs[1])
-    c3w1, c3w2 = pack_profile_words(customs[2])
-    c4w1, c4w2 = pack_profile_words(customs[3])
-    c5w1, c5w2 = pack_profile_words(customs[4])
-    return {
-        MAGIC: wcp1,
-        MAGIC2: (c2w1, c2w2, c3w1, c3w2),
-        MAGIC3: (c4w1, c4w2, c5w1, c5w2),
-    }
-
-
-def unpack_record(words: tuple[int, int, int, int]) -> tuple[int, bool, CameraProfile]:
-    """Decode WCP1; transparently accepts legacy v1/v2 records."""
-    w0, w1, w2, _w3 = words
-    version = (w0 >> 16) & 0xFFFF
-    if version not in (1, 2, SCHEMA_VERSION):
-        raise ValueError(f'Unsupported camera profile schema version: {version}')
-    active_id = w0 & 0xFF
-    if version == 1:
-        active_id = PROFILE_CUSTOM_1 if active_id == 15 else (active_id if active_id in VALID_ACTIVE_IDS else PROFILE_NONE)
+def unpack_cams_cfg(raw: bytes) -> dict:
+    """Validate and decode Z30/WL-CAMS.CFG. Raises ValueError if corrupt."""
+    if len(raw) != CAMS_CFG_BYTES:
+        raise ValueError(f'Unexpected WL-CAMS.CFG size: {len(raw)} (expected {CAMS_CFG_BYTES})')
+    words = struct.unpack(f'<{CAMS_CFG_WORDS}I', raw)
+    if words[0] != CAMS_CFG_MAGIC:
+        raise ValueError(f'Bad WL-CAMS.CFG magic: {words[0]:#x}')
+    if words[1] != CAMS_CFG_VERSION:
+        raise ValueError(f'Unsupported WL-CAMS.CFG version: {words[1]}')
+    if cams_cfg_checksum(words[:-1]) != words[-1]:
+        raise ValueError('WL-CAMS.CFG checksum mismatch')
+    ctrl = words[2]
+    active_id = ctrl & 0xFF
     if active_id not in VALID_ACTIVE_IDS:
-        raise ValueError(f'Invalid active_id: {active_id}')
-    modified = bool(w0 & FLAG_MODIFIED)
-    custom = unpack_profile_words(w1, w2, profile_id=PROFILE_CUSTOM_1)
-    return active_id, modified, custom
+        raise ValueError(f'Invalid active_id in WL-CAMS.CFG: {active_id}')
+    last_ids = words[3]
+    last_cloud_id = last_ids & 0xFF
+    last_film_id = (last_ids >> 8) & 0xFF
+    if last_cloud_id >= CLOUD_COUNT:
+        last_cloud_id = 0
+    if not (FILM_START <= last_film_id < TOTAL_PROFILES):
+        last_film_id = FILM_START
+    profiles = [(words[8 + i * 2], words[8 + i * 2 + 1]) for i in range(TOTAL_PROFILES)]
+    return dict(
+        version=words[1],
+        active_id=active_id,
+        paused=bool(ctrl & FLAG_PAUSED),
+        silent_tracked=bool(ctrl & FLAG_SILENT_TRACKED),
+        silent_prev=1 if (ctrl & FLAG_SILENT_PREV) else 0,
+        silent_owned=bool(ctrl & FLAG_SILENT_OWNED),
+        last_cloud_id=last_cloud_id,
+        last_film_id=last_film_id,
+        pause_snap=words[4:8],
+        profiles_words=profiles,
+    )
 
 
 def parse_cam_names(raw: bytes | str) -> list[str]:
-    """Parse Z30/CAM_NAMES.TXT matching modules/camera_profile/camera_profile.c.
+    """Parse Z30/CAM_NAMES.TXT for all 32 cameras.
 
-    Supports UTF-8 BOM, CRLF/LF, '#' comment lines, '1=Name' / '1:Name' (1..11)
-    and positional non-empty lines for Custom 1..5 + Cloud 1..6.
+    Supports UTF-8 BOM, CRLF/LF, '#' comments, numeric '1..32=Name' / '1..32:Name',
+    prefixed 'C01..C16=Name' (Cloud 0..15) / 'F01..F16=Name' (Film 16..31),
+    and positional non-empty lines.
     """
     if isinstance(raw, bytes):
         if raw.startswith(b'\xef\xbb\xbf'):
@@ -480,7 +546,7 @@ def parse_cam_names(raw: bytes | str) -> list[str]:
         text = raw.decode('latin-1')
     else:
         text = raw.lstrip('\ufeff')
-    names = list(PROFILE_NAMES[:RENAMABLE_COUNT])
+    names = list(PROFILE_NAMES)
     seq = 0
     for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n'):
         s = line.strip()
@@ -491,15 +557,21 @@ def parse_cam_names(raw: bytes | str) -> list[str]:
         for sep in ('=', ':'):
             if sep in s:
                 left, right = s.split(sep, 1)
-                left_s = left.strip()
-                if left_s.isdigit():
-                    n = int(left_s)
-                    if 1 <= n <= RENAMABLE_COUNT:
+                lk = left.strip().upper()
+                if lk.isdigit():
+                    n = int(lk)
+                    if 1 <= n <= TOTAL_PROFILES:
                         idx = n - 1
                         val = right.strip()
                         break
+                elif len(lk) >= 2 and lk[0] in ('C', 'F') and lk[1:].isdigit():
+                    n = int(lk[1:])
+                    if 1 <= n <= 16:
+                        idx = (n - 1) if lk[0] == 'C' else (FILM_START + n - 1)
+                        val = right.strip()
+                        break
         if idx is None:
-            if seq >= RENAMABLE_COUNT:
+            if seq >= TOTAL_PROFILES:
                 continue
             idx = seq
             seq += 1
@@ -512,27 +584,32 @@ def parse_cam_names(raw: bytes | str) -> list[str]:
 def default_cam_names_template() -> str:
     """Human-friendly starter template written to Z30/CAM_NAMES.TXT."""
     lines = [
-        '# HaloLab Z30 Camera Profile Names (Custom 1..5 + Cloud 1..6)',
+        '# HaloLab Z30 v15 Camera Names (16 Cloud + 16 Film)',
         '# Edit after "=" using printable ASCII (max 16 chars).',
-        '# Delete a line or leave blank to keep the default name.',
-        '# Custom slots 1..5:',
+        '# Use C01..C16 (or 1..16) for Cloud Color cameras (Z30/NP3/B01..B16.YF4).',
+        '# Use F01..F16 (or 17..32) for Film cameras (Z30/LUT/LUT01..16.YF4).',
+        '# Cloud Color Cameras (Direct-ISP):',
     ]
-    for i in range(CUSTOM_COUNT):
-        lines.append(f'{i + 1}={DEFAULT_CUSTOM_NAMES[i]}')
-    lines.append('# Nikon Imaging Cloud (.NP3) slots 6..11 (B01..B06.YF4):')
-    for j, p in enumerate(CLOUD_PROFILES):
-        lines.append(f'{CUSTOM_COUNT + j + 1}={p.name}')
+    for i, p in enumerate(CLOUD_PROFILES):
+        lines.append(f'C{i + 1:02d}={p.name}')
+    lines.append('# Virtual Film Cameras (65^3 3D LUT):')
+    for j, p in enumerate(FILM_PROFILES):
+        lines.append(f'F{j + 1:02d}={p.name}')
     return '\n'.join(lines) + '\n'
+
+
+def next_wm_style(cur: int, default_style: int) -> int:
+    """Decision 3 single-row cycle: OFF -> recommended brand -> remaining 9 -> OFF."""
+    d = default_style if 1 <= default_style <= WM_STYLE_COUNT else WM_STYLE_NIKON
+    if cur == 0:
+        return d
+    nxt = (cur % WM_STYLE_COUNT) + 1
+    return 0 if nxt == d else nxt
 
 
 def summary_line(p: CameraProfile) -> str:
     color = f'LUT{p.lut_slot:02d}@{LUT_STRENGTH_PCTS[p.lut_strength]}%' if p.lut_slot else (
         f'NP3 B{p.np3_slot:02d}' if p.np3_slot else 'Stock'
     )
-    skin = f'Skin={SKIN_LEVELS[p.skin_level]}'
-    asp = f'Asp={ASPECT_NAMES[p.aspect_idx]}'
-    vig = f'Vig={VIGNETTE_NAMES[p.vignette]}'
-    lk = f'Leak={LEAK_NAMES[p.leak_mode]}'
-    fr = f'Frm={FRAME_NAMES[p.frame_mode]}'
-    hal = f'Hal={HALATION_STRENGTHS[p.halation]}'
-    return f'{p.name}: {color} | {asp} | {skin} | {hal} | {vig} | {lk} | {fr}'
+    wm = WM_STYLE_NAMES[p.wm_style]
+    return f'{p.name}: {color} | Asp={ASPECT_NAMES[p.aspect_idx]} | Hal={HALATION_STRENGTHS[p.halation]} | Vig={VIGNETTE_NAMES[p.vignette]} | Leak={LEAK_NAMES[p.leak_mode]} | Frm={FRAME_NAMES[p.frame_mode]} | WM={wm}'

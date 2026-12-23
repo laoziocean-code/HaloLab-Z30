@@ -1,10 +1,17 @@
 /* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
- * Classic camera-brand logo + dual-line live EXIF/date watermark (v3).
- *   - Bottom-Left  : large classic brand logo + simulated model name
+ * Classic camera-brand logo + dual-line live EXIF/date watermark (v4 fast edition).
+ *   - Bottom-Left  : 1 of 10 classic universal brand badges (wm_style 1..10; 0 = OFF)
  *   - Bottom-Right : Line 1 (Bold)    "21mm  f/4.0  1/30s  ISO800"
  *                    Line 2 (Regular) "2026.12.19  20:41" (from info + 0x2624)
+ *
+ * v15 optimizations:
+ *   - Localized 4 KiB page verification covering only the badge & EXIF boxes (~40-80 pages
+ *     instead of scanning the entire 40 MB Y/C planes under CPSID i).
+ *   - Zero-division RLE coordinate stepping (incremental sx, sy counters).
+ *   - Early single-instruction bail when wm_style == 0.
+ *
  * Pixel contract matches z30_extensions.host.cam_watermark.apply_frame.
  */
 
@@ -18,7 +25,7 @@ struct wm_call {
     const u8 *ctx;      /* capture context (r4) */
     u32 site;           /* return address of the encode call (site + 5) */
     u32 *cam_state;     /* camera_profile state block */
-    const u8 *atlas;    /* v3 atlas: <II count, exif_off, 18x16B entries, RLE, EXF2 */
+    const u8 *atlas;    /* v4 atlas: <II count, exif_off, 10x16B entries, RLE, EXF2 */
     u32 focal_num;      /* focal length numerator */
     u32 focal_den;      /* focal length denominator */
     u32 f_num;          /* aperture numerator */
@@ -26,11 +33,12 @@ struct wm_call {
     u32 exp_num;        /* shutter speed numerator */
     u32 exp_den;        /* shutter speed denominator */
     u32 iso;            /* ISO speed (e.g. 400) */
+    u32 wm_style;       /* 0 = OFF, 1..10 = brand badge index + 1 */
 };
 
 enum {
-    CS_ACTIVE_ID  = 0,  /* +0:   active_id (0..17, 0xFF = none) */
-    CS_WM_ENABLED = 6,  /* +24:  1 = enabled, 0 = off */
+    CS_ACTIVE_ID  = 0,  /* +0:   active_id (0..31, 0xFF = none) */
+    CS_WM_ENABLED = 6,  /* +24:  current wm_style (0=OFF, 1..10) */
     CS_FRAME      = 76, /* +304: 0=OFF, 1=Bar, 2=Polaroid */
 };
 
@@ -45,7 +53,7 @@ enum {
     CODE_SKIP_EXT    = 7,
 };
 
-#define BADGE_MAX_COUNT  18u
+#define BADGE_MAX_COUNT  10u
 #define EXIF_MAGIC       0x32465845u /* 'EXF2' */
 #define EXIF_BUF_MAX     64u
 
@@ -96,9 +104,9 @@ static u32 translate(u32 va)
     return par;
 }
 
-static u32 check_pages(u32 begin, u32 end)
+static u32 check_pages_range(u32 begin, u32 end, u32 *kind_io)
 {
-    u32 cpsr, sctlr, ttbcr, kind = 1u;
+    u32 cpsr, sctlr, ttbcr;
     __asm__ volatile ("mrs %0, cpsr" : "=r"(cpsr));
     if ((cpsr & 31u) != 0x13u && (cpsr & 31u) != 0x1Fu)
         return 0u;
@@ -115,17 +123,39 @@ static u32 check_pages(u32 begin, u32 end)
         if (inner == 1u || inner == 3u)
             return 0u;
         if (inner || outer)
-            kind = 2u;
+            *kind_io = 2u;
     }
-    return kind;
+    return 1u;
 }
 #else
-static u32 check_pages(u32 begin, u32 end)
+static u32 check_pages_range(u32 begin, u32 end, u32 *kind_io)
 {
-    (void)begin; (void)end;
+    (void)begin; (void)end; (void)kind_io;
     return 1u;
 }
 #endif
+
+static u32 check_rect_pages(u32 yb, u32 cb, u32 pitch_y, u32 pitch_c, u32 fmt,
+                            u32 rx, u32 ry, u32 rw, u32 rh, u32 *kind_io)
+{
+    if (!rw || !rh) return 1u;
+    u32 y_begin = yb + ry * pitch_y + rx;
+    u32 y_end = yb + (ry + rh - 1u) * pitch_y + rx + rw;
+    if (!check_pages_range(y_begin, y_end, kind_io))
+        return 0u;
+    if (cb) {
+        u32 c_span = (rw + 1u) & ~1u;
+        u32 cy0 = (fmt == 2u) ? (ry >> 1) : ry;
+        u32 cy1 = (fmt == 2u) ? ((ry + rh + 1u) >> 1) : (ry + rh);
+        if (cy1 > cy0) {
+            u32 c_begin = cb + cy0 * pitch_c + (rx & ~1u);
+            u32 c_end = cb + (cy1 - 1u) * pitch_c + (rx & ~1u) + c_span;
+            if (!check_pages_range(c_begin, c_end, kind_io))
+                return 0u;
+        }
+    }
+    return 1u;
+}
 
 static u32 bar_height(u32 width, u32 height, u32 frame_mode)
 {
@@ -220,11 +250,9 @@ static u32 compute_scale_q8(u32 width, u32 height, u32 frame_mode, u32 badge_h)
 static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
                          u32 pitch_y, u32 pitch_c, u32 fmt,
                          const u8 *atlas, u32 count, u32 badge_id,
-                         u32 ori, u32 frame_mode, u32 scale_q8, u32 maintain)
+                         u32 ori, u32 frame_mode, u32 scale_q8)
 {
     if (badge_id >= count) return;
-    /* v3 entry at offset 8 + badge_id * 16:
-     * <HHBBBBBBBB I = w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, 0, off */
     const u8 *ent = atlas + 8u + badge_id * 16u;
     u32 w = rd_u16(ent + 0);
     u32 h = rd_u16(ent + 2);
@@ -247,47 +275,52 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
     if (!compute_origin(width, height, box_w, box_h, ori, 0u, frame_mode, &ux0, &uy0))
         return;
 
+    /* Localized page-table check strictly on the badge rectangle. */
+    u32 kind = 1u;
+    if (!check_rect_pages((u32)yb, (u32)cb_plane, pitch_y, pitch_c, fmt, ux0, uy0, box_w, box_h, &kind))
+        return;
+    u32 maintain = (kind == 2u) ? 1u : 0u;
     if (maintain)
         cache_rect(yb, cb_plane, pitch_y, pitch_c, fmt, ux0, uy0, box_w, box_h, 0u);
 
-    u32 total = w * h;
-    u32 pos_px = 0u;
     const u8 *p = atlas + off;
+    u32 sx = 0u, sy = 0u;
     u32 last_sy = 0xFFFFFFFFu;
     u32 last_v = 0u;
     u32 sy_ok = 0u;
-    while (pos_px < total) {
+    while (sy < h) {
         u32 b = *p++;
         u32 code = b & 7u;
         if (code == CODE_SKIP_EXT) {
-            u32 blocks = (u32)(*p++) + 1u;
-            pos_px += blocks * 32u;
+            u32 skip = ((u32)(*p++) + 1u) * 32u;
+            sx += skip;
+            while (sx >= w) { sx -= w; sy++; }
             continue;
         }
         u32 run = (b >> 3) + 1u;
         if (code == CODE_TRANS) {
-            pos_px += run;
+            sx += run;
+            while (sx >= w) { sx -= w; sy++; }
             continue;
         }
-        for (u32 k = 0u; k < run && pos_px < total; ++k) {
-            u32 sy = pos_px / w;
-            u32 sx = pos_px - sy * w;
-            pos_px++;
+        for (u32 k = 0u; k < run && sy < h; ++k) {
+            u32 cur_sx = sx, cur_sy = sy;
+            if (++sx == w) { sx = 0u; sy++; }
             u32 u, v;
             if (scale_q8 == 256u) {
-                /* Fast 1:1 path (full-size 3:2 / 4:3 / 5:4 / 16:9): zero software division! */
-                u = sx;
-                v = sy;
+                /* Zero-division 1:1 fast path */
+                u = cur_sx;
+                v = cur_sy;
             } else {
-                if (sy != last_sy) {
-                    last_sy = sy;
-                    u32 tv = (sy * scale_q8 + 255u) >> 8;
-                    sy_ok = (tv < dh && ((tv * 256u) / scale_q8) == sy) ? 1u : 0u;
+                if (cur_sy != last_sy) {
+                    last_sy = cur_sy;
+                    u32 tv = (cur_sy * scale_q8 + 255u) >> 8;
+                    sy_ok = (tv < dh && ((tv * 256u) / scale_q8) == cur_sy) ? 1u : 0u;
                     last_v = tv;
                 }
                 if (!sy_ok) continue;
-                u = (sx * scale_q8 + 255u) >> 8;
-                if (u >= dw || ((u * 256u) / scale_q8) != sx) continue;
+                u = (cur_sx * scale_q8 + 255u) >> 8;
+                if (u >= dw || ((u * 256u) / scale_q8) != cur_sx) continue;
                 v = last_v;
             }
             u32 x, y;
@@ -310,7 +343,7 @@ static void render_badge(u8 *yb, u8 *cb_plane, u32 width, u32 height,
             } else {
                 u32 py_t, cb_t, cr_t, half;
                 if (code == CODE_TEXT_HALF || code == CODE_TEXT_FULL) {
-                    if (on_white && sx < keep_white_x) {
+                    if (on_white && cur_sx < keep_white_x) {
                         py_t = 248u; cb_t = 128u; cr_t = 128u;
                     } else {
                         py_t = body_ty; cb_t = body_tcb; cr_t = body_tcr;
@@ -477,7 +510,7 @@ static const u8 *find_glyph(const u8 *tbl_base, u32 gcnt, u8 ch)
 static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
                            const u8 *sub_tbl, const char *str, u32 slen,
                            u32 scale_q8, s32 ux_right, s32 uy_top,
-                           u32 ori, u32 on_white, u32 ink, u32 maintain)
+                           u32 ori, u32 on_white, u32 ink)
 {
     if (!slen || !sub_tbl) return;
     u32 gh = rd_u32(sub_tbl);
@@ -499,14 +532,13 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
     s32 sh_off = (!on_white) ? (s32)(scale_q8 >> 8) : 0;
     if (!on_white && sh_off < 1) sh_off = 1;
 
-    /* Compute tight cache rect covering text + optional drop shadow */
-    if (maintain) {
+    u32 rx = 0u, ry = 0u, rw = 0u, rh = 0u;
+    {
         s32 u0 = ux_right - (s32)edw;
         s32 v0 = uy_top;
         u32 bw = edw + (u32)sh_off;
         u32 bh = edh + (u32)sh_off;
         s32 x0, y0;
-        u32 rx, ry, rw, rh;
         if (ori == ORIENT_CW) {
             x0 = v0; y0 = (s32)height - 1 - (u0 + (s32)bw - 1);
             rw = bh; rh = bw;
@@ -522,8 +554,16 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
         rx = (u32)x0; ry = (u32)y0;
         if (rx + rw > width) rw = (rx < width) ? (width - rx) : 0u;
         if (ry + rh > height) rh = (ry < height) ? (height - ry) : 0u;
-        if (rw && rh) cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 0u);
+        if (!rw || !rh) return;
     }
+
+    /* Localized page-table check strictly on the text line rectangle. */
+    u32 kind = 1u;
+    if (!check_rect_pages((u32)yb, 0u, pitch_y, 0u, 1u, rx, ry, rw, rh, &kind))
+        return;
+    u32 maintain = (kind == 2u) ? 1u : 0u;
+    if (maintain)
+        cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 0u);
 
     u32 pass_end = on_white ? 1u : 2u;
     for (u32 pass = 0u; pass < pass_end; ++pass) {
@@ -604,41 +644,18 @@ static void draw_text_line(u8 *yb, u32 width, u32 height, u32 pitch_y,
         }
     }
 
-    if (maintain) {
-        s32 u0 = ux_right - (s32)edw;
-        s32 v0 = uy_top;
-        u32 bw = edw + (u32)sh_off;
-        u32 bh = edh + (u32)sh_off;
-        s32 x0, y0;
-        u32 rx, ry, rw, rh;
-        if (ori == ORIENT_CW) {
-            x0 = v0; y0 = (s32)height - 1 - (u0 + (s32)bw - 1);
-            rw = bh; rh = bw;
-        } else if (ori == ORIENT_CCW) {
-            x0 = (s32)width - 1 - (v0 + (s32)bh - 1); y0 = u0;
-            rw = bh; rh = bw;
-        } else {
-            x0 = u0; y0 = v0;
-            rw = bw; rh = bh;
-        }
-        if (x0 < 0) { if ((s32)rw + x0 <= 0) return; rw = (u32)((s32)rw + x0); x0 = 0; }
-        if (y0 < 0) { if ((s32)rh + y0 <= 0) return; rh = (u32)((s32)rh + y0); y0 = 0; }
-        rx = (u32)x0; ry = (u32)y0;
-        if (rx + rw > width) rw = (rx < width) ? (width - rx) : 0u;
-        if (ry + rh > height) rh = (ry < height) ? (height - ry) : 0u;
-        if (rw && rh) cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 1u);
-    }
+    if (maintain)
+        cache_rect(yb, 0, pitch_y, 0u, 1u, rx, ry, rw, rh, 1u);
 }
 
 ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
 {
     if (!c || !c->cam_state || !c->atlas || !c->args || !c->ctx)
         return 0u;
-    if (!c->cam_state[CS_WM_ENABLED])
+    u32 wm_style = c->wm_style;
+    if (wm_style == 0u || wm_style > BADGE_MAX_COUNT)
         return 0u;
-    u32 badge_id = c->cam_state[CS_ACTIVE_ID] & 0xFFu;
-    if (badge_id >= BADGE_MAX_COUNT)
-        return 0u;
+    u32 badge_id = wm_style - 1u;
     if (c->site != SITE_MAIN)
         return 0u;
     const u8 *info = *(const u8 *const *)(c->ctx + INFO_FIELD);
@@ -669,11 +686,7 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
     u32 c_end = cb_addr + (c_rows - 1u) * pitch_c + c_span;
     if (y_end <= yb_addr || c_end <= cb_addr || (cb_addr < y_end && yb_addr < c_end))
         return 0u;
-    u32 pk_y = check_pages(yb_addr, y_end);
-    u32 pk_c = check_pages(cb_addr, c_end);
-    if (!pk_y || !pk_c)
-        return 0u;
-    u32 maintain = (pk_y == 2u || pk_c == 2u) ? 1u : 0u;
+
     u32 ori = info[ORIENT_OFFSET];
     if (ori != ORIENT_CCW && ori != ORIENT_CW) ori = ORIENT_LANDSCAPE;
 
@@ -687,7 +700,7 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
     u32 scale_q8 = compute_scale_q8(width, height, frame_mode, badge_h);
 
     render_badge((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt,
-                 c->atlas, count, badge_id, ori, frame_mode, scale_q8, maintain);
+                 c->atlas, count, badge_id, ori, frame_mode, scale_q8);
 
     if (exif_off) {
         const u8 *exif_tbl = c->atlas + exif_off;
@@ -729,11 +742,11 @@ ENTRY_ATTR u32 cam_watermark(const struct wm_call *c)
                 if (slen)
                     draw_text_line((u8 *)yb_addr, width, height, pitch_y, main_tbl,
                                    exif_buf, slen, scale_q8, ux_right, uy_top, ori,
-                                   on_white, on_white ? 38u : 248u, maintain);
+                                   on_white, on_white ? 38u : 248u);
                 if (dlen)
                     draw_text_line((u8 *)yb_addr, width, height, pitch_y, date_tbl,
                                    date_buf, dlen, scale_q8, ux_right, uy_top + (s32)(eh1 + gap_s), ori,
-                                   on_white, on_white ? 102u : 214u, maintain);
+                                   on_white, on_white ? 102u : 214u);
             }
         }
     }

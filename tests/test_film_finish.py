@@ -138,7 +138,7 @@ class NativeFilmFinishParityTests(unittest.TestCase):
                 st_words[75] = leak
                 st_words[76] = frame
                 uc.mem_write(st, struct.pack(f'<{len(st_words)}I', *st_words))
-                uc.mem_write(call, struct.pack('<4I', args, ctx, 0x100A619D, st))
+                uc.mem_write(call, struct.pack('<6I', args, ctx, 0x100A619D, st, 0, 0))
 
                 uc.reg_write(UC_ARM_REG_R0, call)
                 uc.reg_write(UC_ARM_REG_SP, stack_top)

@@ -14,8 +14,8 @@ them with 8-bit immediates.
 SLOT_COUNT = 256
 STOCK_SLOTS = frozenset((*range(14), *range(20, 25), 26, 30, 31, 40, 59, 70, *range(72, 75), 77,
                          *range(79, 83), *range(84, 90), *range(100, 115), 177, *range(190, 200), 215))
-BLOCKS = dict(sound_group=(117, 1), zebra=(118, 7), stamp=(126, 19), sound=(145, 28),
-              nef=(178, 9), modules=(216, 8), video=(224, 11), aspect=(235, 17), portrait=(200, 11), gyro=(41, 13), trk3d=(60, 7), afcol=(32, 7),
+BLOCKS = dict(sound_group=(117, 1), zebra=(118, 6), hal_root=(124, 1), stamp=(126, 19), sound=(145, 28),
+              nef=(178, 9), modules=(216, 8), video=(224, 10), hal_value=(234, 1), aspect=(235, 17), portrait=(200, 11), gyro=(41, 13), trk3d=(60, 7), afcol=(32, 7),
               grain=(90, 9), plut=(54, 5),
               # LUT strength page (photo/photo_lut_strength_ui.py): its root label and current value.
               plut_st=(14, 2),

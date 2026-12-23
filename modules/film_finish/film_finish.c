@@ -1,10 +1,18 @@
 /* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
- * Film Finish post-hook (v7 fast edition): optical vignette (center-skipping),
+ * Film Finish post-hook (v15 fast edition): optical vignette (center-skipping),
  * rich amber-orange film light leak (1D precomputed lookup, zero inner division),
  * and refined gallery/Polaroid white border frames (u32 word fills) rendered
  * directly onto the main JPEG Y/C planes (NV16 / NV12). Never touches NEF.
+ *
+ * v15 optimizations:
+ *   - Unified WBWA cached VA alias via pipeline pipe_alias() shared across vignette,
+ *     light leak and white frame (single whole-cache clean+invalidate before & after,
+ *     eliminating ~10,000 IRQ-masked check_pages calls).
+ *   - Dual-core par_for over 32-row horizontal bands for vignette and light leak.
+ *   - 32-bit word burst fills for white border frames directly on the cached alias.
+ *
  * Pixel contract matches z30_extensions.host.film_finish.apply_film_finish.
  */
 
@@ -15,11 +23,17 @@ typedef int s32;
 typedef unsigned short u16;
 typedef unsigned char u8;
 
+typedef u32 (*ff_par_cb)(void *arg, u32 begin, u32 end, u32 who);
+typedef u32 (*ff_par_for_fn)(ff_par_cb fn, void *arg, u32 count, u32 step);
+typedef u32 (*ff_alias_fn)(u32 va, u32 bytes);
+
 struct ff_call {
-    const u32 *args;    /* stock encode argument block; args[0] = image descriptor */
-    const u8 *ctx;      /* capture context (r4) */
-    u32 site;           /* return address of the encode call (site + 5) */
-    u32 *cam_state;     /* camera_profile state block */
+    const u32 *args;           /* stock encode argument block; args[0] = image descriptor */
+    const u8 *ctx;             /* capture context (r4) */
+    u32 site;                  /* return address of the encode call (site + 5) */
+    u32 *cam_state;            /* camera_profile state block */
+    ff_par_for_fn par_for;     /* optional dual-core dispatcher (0 = single core) */
+    ff_alias_fn pipe_alias;    /* optional WBWA cached alias mapper (0 = fallback) */
 };
 
 enum {
@@ -44,8 +58,6 @@ enum {
 #define VIGNETTE_MIN_GAIN 92
 
 /* Rich amber-orange film burn (saturated warm chroma, restrained Y lift). */
-#define LEAK_CB 52u
-#define LEAK_CR 212u
 #define LEAK_LUT_MAX 800u
 
 #define FRAME_Y  248u
@@ -53,6 +65,7 @@ enum {
 #define FRAME_CR 128u
 #define FRAME_Y4 0xF8F8F8F8u
 #define FRAME_C4 0x80808080u
+#define WHOLE_CACHE_SZ 0x50000u
 
 #ifdef HOST_TEST
 #define CACHE_CLEAN_INVALIDATE(p, n) do { (void)(p); (void)(n); } while (0)
@@ -151,7 +164,6 @@ static void fill_span_u32(u8 *dst, u32 span, u32 pat4, u8 b0, u8 b1)
         i++;
     }
     if (i < span && (i & 1u)) {
-        /* Swap pattern phase if unaligned start was odd (chroma never hits this since rx0 is even). */
         u32 pswap = ((pat4 & 0xFFu) << 8) | ((pat4 >> 8) & 0xFFu);
         pswap |= (pswap << 16);
         while (i + 4u <= span) {
@@ -193,27 +205,39 @@ static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pi
     }
 }
 
-static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level,
-                           u32 x_lo, u32 x_hi, u32 y_lo, u32 y_hi, u32 maintain)
-{
-    static const s32 K_TBL[4] = { 0, 44, 92, 148 };
-    s32 k = K_TBL[level & 3u];
-    if (!k || x_lo >= x_hi || y_lo >= y_hi) return;
-    s32 w = (s32)width;
-    s32 h = (s32)height;
-    /* Division-free Q16 stepping + exact center-circle skip (zero I/O on untouched center!). */
-    s32 step_x = (512 << 16) / w;
-    s32 step_y = (512 << 16) / h;
-    s32 nx0_q = (s32)((((long long)(1 - w)) * (256LL << 16)) / w);
-    s32 ny0_q = (s32)((((long long)(1 - h)) * (256LL << 16)) / h);
+struct vig_job {
+    u8 *yb;
+    u32 width;
+    u32 height;
+    u32 pitch_y;
+    s32 k;
+    s32 step_x;
+    s32 step_y;
+    s32 nx0_q;
+    s32 ny0_q;
+    u32 x_lo;
+    u32 x_hi;
+    u32 y_lo;
+    u32 maintain;
+};
 
-    for (u32 y = y_lo; y < y_hi; ++y) {
+static u32 vignette_worker(void *arg, u32 begin, u32 end, u32 who)
+{
+    (void)who;
+    const struct vig_job *j = (const struct vig_job *)arg;
+    u8 *yb = j->yb;
+    u32 pitch_y = j->pitch_y, x_lo = j->x_lo, x_hi = j->x_hi, maintain = j->maintain;
+    s32 k = j->k, step_x = j->step_x, step_y = j->step_y;
+    s32 nx0_q = j->nx0_q, ny0_q = j->ny0_q;
+    u32 y_start = j->y_lo + begin;
+    u32 y_end = j->y_lo + end;
+
+    for (u32 y = y_start; y < y_end; ++y) {
         s32 ny = (ny0_q + (s32)y * step_y) >> 16;
         s32 ny2 = (ny * ny) >> 8;
         s32 rem = VIGNETTE_START - ny2;
         u8 *yr = yb + y * pitch_y;
         if (rem < 0) {
-            /* Entire row outside center circle. */
             if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, x_hi - x_lo);
             s32 nx_q = nx0_q + (s32)x_lo * step_x;
             for (u32 x = x_lo; x < x_hi; ++x) {
@@ -226,7 +250,6 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
             }
             if (maintain) CACHE_CLEAN(yr + x_lo, x_hi - x_lo);
         } else {
-            /* Compute max |nx| strictly inside center circle: ((nx*nx)>>8) <= rem. */
             u32 max_nx = isqrt_u32((u32)((rem + 1) << 8) - 1u);
             s32 inner_l_q = (-(s32)max_nx << 16) - nx0_q;
             s32 inner_r_q = (((s32)max_nx + 1) << 16) - nx0_q;
@@ -234,7 +257,6 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
             s32 ir = inner_r_q / step_x;
             if (il < (s32)x_lo) il = (s32)x_lo;
             if (ir > (s32)x_hi) ir = (s32)x_hi;
-            /* Process left wing [x_lo, il) */
             if ((s32)x_lo < il) {
                 u32 lw = (u32)il - x_lo;
                 if (maintain) CACHE_CLEAN_INVALIDATE(yr + x_lo, lw);
@@ -251,7 +273,6 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
                 }
                 if (maintain) CACHE_CLEAN(yr + x_lo, lw);
             }
-            /* Process right wing [ir, x_hi) */
             if (ir < (s32)x_hi) {
                 u32 rx0 = (ir < (s32)x_lo) ? x_lo : (u32)ir;
                 u32 rw = x_hi - rx0;
@@ -271,49 +292,81 @@ static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level
             }
         }
     }
+    return 0u;
 }
 
-static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
-                            u32 fmt, u32 edge, u32 ori, u32 span_div, u32 peak, u32 cy_third,
-                            u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
+static void apply_vignette(u8 *yb, u32 width, u32 height, u32 pitch_y, u32 level,
+                           u32 x_lo, u32 x_hi, u32 y_lo, u32 y_hi, u32 maintain,
+                           ff_par_for_fn par_for)
 {
-    if (!peak) return;
-    u32 mapped = edge & 3u;
-    if (ori == ORIENT_CCW) {
-        static const u8 M_CCW[4] = { 3u, 2u, 0u, 1u };
-        mapped = M_CCW[mapped];
-    } else if (ori == ORIENT_CW) {
-        static const u8 M_CW[4] = { 2u, 3u, 1u, 0u };
-        mapped = M_CW[mapped];
-    }
-    u32 is_420 = (fmt == 2u);
-    u16 w_lut[LEAK_LUT_MAX];
-    u8 cb_lut[LEAK_LUT_MAX];
-    u8 cr_lut[LEAK_LUT_MAX];
+    static const s32 K_TBL[4] = { 0, 44, 92, 148 };
+    s32 k = K_TBL[level & 3u];
+    if (!k || x_lo >= x_hi || y_lo >= y_hi) return;
+    s32 w = (s32)width;
+    s32 h = (s32)height;
+    struct vig_job job;
+    job.yb = yb;
+    job.width = width;
+    job.height = height;
+    job.pitch_y = pitch_y;
+    job.k = k;
+    job.step_x = (512 << 16) / w;
+    job.step_y = (512 << 16) / h;
+    job.nx0_q = (s32)((((long long)(1 - w)) * (256LL << 16)) / w);
+    job.ny0_q = (s32)((((long long)(1 - h)) * (256LL << 16)) / h);
+    job.x_lo = x_lo;
+    job.x_hi = x_hi;
+    job.y_lo = y_lo;
+    job.maintain = maintain;
 
-    if (mapped == 0u || mapped == 1u) {
-        u32 span = (width / span_div) & ~1u;
-        if (span < 2u) span = 2u;
-        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
-        for (u32 d = 0u; d < span; ++d) {
-            u32 t = ((span - d) * 256u) / span;
-            u32 t2 = (t * t) >> 8;
-            w_lut[d] = (u16)((t2 * t) >> 8);
-            /* Deep crimson-orange at film edge -> warm amber gold inward. */
-            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
-            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
-        }
-        u32 x0 = (mapped == 0u) ? 0u : (width - span);
-        u32 x1 = x0 + span;
-        u32 ax0 = (x0 < fx_lo) ? fx_lo : x0;
-        u32 ax1 = (x1 > fx_hi) ? fx_hi : x1;
-        if (ax0 >= ax1) return;
-        s32 cy = (s32)((height * cy_third) / 6u);
-        s32 half_h = (s32)((height * 3u) / 5u);
-        if (half_h < 1) half_h = 1;
+    u32 count = y_hi - y_lo;
+    if (par_for && count >= 64u) {
+        par_for(vignette_worker, &job, count, 32u);
+    } else {
+        vignette_worker(&job, 0u, count, 0u);
+    }
+}
+
+struct leak_job {
+    u8 *yb;
+    u8 *cb;
+    u32 pitch_y;
+    u32 pitch_c;
+    u32 is_420;
+    u32 horiz; /* 1 = left/right edge (mapped 0/1), 0 = top/bottom edge (mapped 2/3) */
+    u32 mapped;
+    u32 x0, x1, ax0, ax1;
+    u32 y0, y1, ay0;
+    u32 peak;
+    s32 c_mid;
+    s32 half_ext;
+    u32 inv_half_w;
+    u32 maintain;
+    const u16 *w_lut;
+    const u8 *cb_lut;
+    const u8 *cr_lut;
+};
+
+static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
+{
+    (void)who;
+    const struct leak_job *j = (const struct leak_job *)arg;
+    u8 *yb = j->yb, *cb = j->cb;
+    u32 pitch_y = j->pitch_y, pitch_c = j->pitch_c;
+    u32 is_420 = j->is_420, maintain = j->maintain;
+    const u16 *w_lut = j->w_lut;
+    const u8 *cb_lut = j->cb_lut, *cr_lut = j->cr_lut;
+    u32 y_start = j->ay0 + begin;
+    u32 y_end = j->ay0 + end;
+
+    if (j->horiz) {
+        u32 ax0 = j->ax0, ax1 = j->ax1, x0 = j->x0, x1 = j->x1;
+        u32 is_left = (j->mapped == 0u);
+        s32 cy = j->c_mid, half_h = j->half_ext;
+        u32 peak = j->peak;
         u32 c_x0 = ax0 & ~1u;
         u32 c_span = ((ax1 + 1u) & ~1u) - c_x0;
-        for (u32 y = fy_lo; y < fy_hi; ++y) {
+        for (u32 y = y_start; y < y_end; ++y) {
             s32 vy = (s32)y - cy;
             if (vy < 0) vy = -vy;
             u32 v_w = (vy >= half_h) ? 48u : (48u + (u32)(((half_h - vy) * 208) / half_h));
@@ -328,7 +381,7 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
                 if (do_c) CACHE_CLEAN_INVALIDATE(cr + c_x0, c_span);
             }
             for (u32 x = ax0; x < ax1; ++x) {
-                u32 dist = (mapped == 0u) ? (x - x0) : (x1 - 1u - x);
+                u32 dist = is_left ? (x - x0) : (x1 - 1u - x);
                 u32 a = ((u32)w_lut[dist] * row_pk) >> 8;
                 if (!a) continue;
                 u32 yv = yr[x];
@@ -347,27 +400,14 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
             }
         }
     } else {
-        u32 span = (height / span_div) & ~1u;
-        if (span < 2u) span = 2u;
-        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
-        for (u32 d = 0u; d < span; ++d) {
-            u32 t = ((span - d) * 256u) / span;
-            u32 t2 = (t * t) >> 8;
-            w_lut[d] = (u16)((t2 * t) >> 8);
-            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
-            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
-        }
-        u32 y0 = (mapped == 2u) ? 0u : (height - span);
-        u32 y1 = y0 + span;
-        u32 ay0 = (y0 < fy_lo) ? fy_lo : y0;
-        u32 ay1 = (y1 > fy_hi) ? fy_hi : y1;
-        if (ay0 >= ay1) return;
-        s32 cx = (s32)((width * cy_third) / 6u);
-        s32 half_w = (s32)((width * 3u) / 5u);
-        if (half_w < 1) half_w = 1;
-        u32 inv_half_w = ((u32)(208u << 16)) / (u32)half_w;
-        for (u32 y = ay0; y < ay1; ++y) {
-            u32 dist = (mapped == 2u) ? (y - y0) : (y1 - 1u - y);
+        u32 fx_lo = j->ax0, fx_hi = j->ax1, y0 = j->y0, y1 = j->y1;
+        u32 is_top = (j->mapped == 2u);
+        s32 cx = j->c_mid, half_w = j->half_ext;
+        u32 inv_half_w = j->inv_half_w, peak = j->peak;
+        u32 c_x0 = fx_lo & ~1u;
+        u32 c_span = ((fx_hi + 1u) & ~1u) - c_x0;
+        for (u32 y = y_start; y < y_end; ++y) {
+            u32 dist = is_top ? (y - y0) : (y1 - 1u - y);
             u32 wy = ((u32)w_lut[dist] * peak) >> 8;
             if (!wy) continue;
             u8 *yr = yb + y * pitch_y;
@@ -376,7 +416,7 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
             u8 *cr = cb + cy_row * pitch_c;
             if (maintain) {
                 CACHE_CLEAN_INVALIDATE(yr + fx_lo, fx_hi - fx_lo);
-                if (do_c) CACHE_CLEAN_INVALIDATE(cr + (fx_lo & ~1u), ((fx_hi + 1u) & ~1u) - (fx_lo & ~1u));
+                if (do_c) CACHE_CLEAN_INVALIDATE(cr + c_x0, c_span);
             }
             for (u32 x = fx_lo; x < fx_hi; ++x) {
                 s32 vx = (s32)x - cx;
@@ -396,33 +436,120 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
             }
             if (maintain) {
                 CACHE_CLEAN(yr + fx_lo, fx_hi - fx_lo);
-                if (do_c) CACHE_CLEAN(cr + (fx_lo & ~1u), ((fx_hi + 1u) & ~1u) - (fx_lo & ~1u));
+                if (do_c) CACHE_CLEAN(cr + c_x0, c_span);
             }
         }
+    }
+    return 0u;
+}
+
+static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                            u32 fmt, u32 edge, u32 ori, u32 span_div, u32 peak, u32 cy_third,
+                            u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain,
+                            ff_par_for_fn par_for)
+{
+    if (!peak) return;
+    u32 mapped = edge & 3u;
+    if (ori == ORIENT_CCW) {
+        static const u8 M_CCW[4] = { 3u, 2u, 0u, 1u };
+        mapped = M_CCW[mapped];
+    } else if (ori == ORIENT_CW) {
+        static const u8 M_CW[4] = { 2u, 3u, 1u, 0u };
+        mapped = M_CW[mapped];
+    }
+    u16 w_lut[LEAK_LUT_MAX];
+    u8 cb_lut[LEAK_LUT_MAX];
+    u8 cr_lut[LEAK_LUT_MAX];
+
+    struct leak_job job;
+    job.yb = yb; job.cb = cb;
+    job.pitch_y = pitch_y; job.pitch_c = pitch_c;
+    job.is_420 = (fmt == 2u);
+    job.mapped = mapped;
+    job.peak = peak;
+    job.maintain = maintain;
+    job.w_lut = w_lut; job.cb_lut = cb_lut; job.cr_lut = cr_lut;
+    job.inv_half_w = 0u;
+
+    u32 count = 0u;
+    if (mapped == 0u || mapped == 1u) {
+        u32 span = (width / span_div) & ~1u;
+        if (span < 2u) span = 2u;
+        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
+        for (u32 d = 0u; d < span; ++d) {
+            u32 t = ((span - d) * 256u) / span;
+            u32 t2 = (t * t) >> 8;
+            w_lut[d] = (u16)((t2 * t) >> 8);
+            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
+            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
+        }
+        u32 x0 = (mapped == 0u) ? 0u : (width - span);
+        u32 x1 = x0 + span;
+        u32 ax0 = (x0 < fx_lo) ? fx_lo : x0;
+        u32 ax1 = (x1 > fx_hi) ? fx_hi : x1;
+        if (ax0 >= ax1 || fy_lo >= fy_hi) return;
+        s32 half_h = (s32)((height * 3u) / 5u);
+        if (half_h < 1) half_h = 1;
+        job.horiz = 1u;
+        job.x0 = x0; job.x1 = x1; job.ax0 = ax0; job.ax1 = ax1;
+        job.y0 = 0u; job.y1 = 0u; job.ay0 = fy_lo;
+        job.c_mid = (s32)((height * cy_third) / 6u);
+        job.half_ext = half_h;
+        count = fy_hi - fy_lo;
+    } else {
+        u32 span = (height / span_div) & ~1u;
+        if (span < 2u) span = 2u;
+        if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
+        for (u32 d = 0u; d < span; ++d) {
+            u32 t = ((span - d) * 256u) / span;
+            u32 t2 = (t * t) >> 8;
+            w_lut[d] = (u16)((t2 * t) >> 8);
+            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
+            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
+        }
+        u32 y0 = (mapped == 2u) ? 0u : (height - span);
+        u32 y1 = y0 + span;
+        u32 ay0 = (y0 < fy_lo) ? fy_lo : y0;
+        u32 ay1 = (y1 > fy_hi) ? fy_hi : y1;
+        if (ay0 >= ay1 || fx_lo >= fx_hi) return;
+        s32 half_w = (s32)((width * 3u) / 5u);
+        if (half_w < 1) half_w = 1;
+        job.horiz = 0u;
+        job.x0 = 0u; job.x1 = 0u; job.ax0 = fx_lo; job.ax1 = fx_hi;
+        job.y0 = y0; job.y1 = y1; job.ay0 = ay0;
+        job.c_mid = (s32)((width * cy_third) / 6u);
+        job.half_ext = half_w;
+        job.inv_half_w = ((u32)(208u << 16)) / (u32)half_w;
+        count = ay1 - ay0;
+    }
+
+    /* Step 32 keeps 4:2:0 pairs disjoint across workers when ay0 is even; guard odd ay0 to single-core. */
+    if (par_for && count >= 64u && (!job.is_420 || ((job.ay0 & 1u) == 0u))) {
+        par_for(leak_worker, &job, count, 32u);
+    } else {
+        leak_worker(&job, 0u, count, 0u);
     }
 }
 
 static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
                        u32 fmt, u32 mode, u32 ori, u32 seed,
-                       u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain)
+                       u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain,
+                       ff_par_for_fn par_for)
 {
     if (fx_lo >= fx_hi || fy_lo >= fy_hi) return;
     if (mode == 1u) {
-        /* Subtle balanced dual-corner kiss */
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 10u, 92u, 2u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 14u, 60u, 4u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 10u, 92u, 2u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 14u, 60u, 4u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     } else if (mode == 2u) {
-        /* Warm dual-edge organic amber-red burn */
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 8u, 152u, 3u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 11u, 84u, 1u, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 8u, 152u, 3u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 11u, 84u, 1u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     } else if (mode == 3u) {
-        /* Random primary + softer opposite-edge echo */
         u32 e1 = seed & 3u;
         u32 e2 = e1 ^ 1u;
         u32 c1 = (seed & 4u) ? 2u : 4u;
         u32 c2 = (seed & 4u) ? 4u : 2u;
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e1, ori, 9u, 136u, c1, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e2, ori, 12u, 72u, c2, fx_lo, fx_hi, fy_lo, fy_hi, maintain);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e1, ori, 9u, 136u, c1, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e2, ori, 12u, 72u, c2, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     }
 }
 
@@ -453,7 +580,6 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     u32 fmt = desc[0];
     if (fmt != 1u && fmt != 2u)
         return 0u;
-    /* Z30 stock JPEG encode descriptor layout (matches date_stamp.py & halation.c). */
     u32 pitch_y = rd_u16(desc + 2);
     u32 pitch_c = rd_u16(desc + 4);
     u32 width = rd_u16(desc + 10);
@@ -465,34 +591,51 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
         !yb_addr || !cb_addr || pitch_y < width || pitch_c < c_span)
         return 0u;
 
-    u32 y_end = yb_addr + (height - 1u) * pitch_y + width;
+    u32 y_bytes = (height - 1u) * pitch_y + width;
     u32 c_rows = (fmt == 2u) ? ((height + 1u) >> 1) : height;
-    u32 c_end = cb_addr + (c_rows - 1u) * pitch_c + c_span;
+    u32 c_bytes = (c_rows - 1u) * pitch_c + c_span;
+    u32 y_end = yb_addr + y_bytes;
+    u32 c_end = cb_addr + c_bytes;
     if (y_end <= yb_addr || c_end <= cb_addr || (cb_addr < y_end && yb_addr < c_end))
         return 0u;
-    u32 pk_y = check_pages(yb_addr, y_end);
-    u32 pk_c = check_pages(cb_addr, c_end);
-    if (!pk_y || !pk_c)
-        return 0u;
-    u32 maintain = (pk_y == 2u || pk_c == 2u) ? 1u : 0u;
-    u32 ori = info[ORIENT_OFFSET];
 
+    u32 yb_work = yb_addr, cb_work = cb_addr;
+    u32 used_alias = 0u, maintain = 0u;
+    if (c->pipe_alias) {
+        u32 ya = c->pipe_alias(yb_addr, y_bytes);
+        u32 ca = ya ? c->pipe_alias(cb_addr, c_bytes) : 0u;
+        if (ya && ca) {
+            yb_work = ya;
+            cb_work = ca;
+            used_alias = 1u;
+        }
+    }
+    if (!used_alias) {
+        u32 pk_y = check_pages(yb_addr, y_end);
+        u32 pk_c = check_pages(cb_addr, c_end);
+        if (!pk_y || !pk_c)
+            return 0u;
+        maintain = (pk_y == 2u || pk_c == 2u) ? 1u : 0u;
+    } else {
+        CACHE_CLEAN_INVALIDATE((void *)yb_work, WHOLE_CACHE_SZ);
+    }
+
+    u32 ori = info[ORIENT_OFFSET];
     u32 top = 0u, bottom = 0u, left = 0u, right = 0u;
     if (frame) {
         u32 short_s = (width < height) ? width : height;
-        /* Refined gallery proportions matching mobile-camera Leica/Hasselblad frames. */
         u32 bot = (frame == 1u) ? ((short_s / 11u) & ~1u) : ((short_s / 9u) & ~1u);
         u32 side = (frame == 1u) ? 0u : ((short_s / 30u) & ~1u);
         top = side; bottom = side; left = side; right = side;
-        /* Verified against physical Z30 EXIF ori=8 (CCW -> raw left) & ori=6 (CW -> raw right). */
         if (ori == ORIENT_CCW) left = bot;
         else if (ori == ORIENT_CW) right = bot;
         else bottom = bot;
     }
 
+    u32 step_maintain = used_alias ? 0u : maintain;
     if (vig) {
-        apply_vignette((u8 *)yb_addr, width, height, pitch_y, vig,
-                       left, width - right, top, height - bottom, maintain);
+        apply_vignette((u8 *)yb_work, width, height, pitch_y, vig,
+                       left, width - right, top, height - bottom, step_maintain, c->par_for);
     }
     if (leak) {
 #ifdef HOST_TEST
@@ -500,14 +643,17 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
 #else
         u32 seed = MS_CLOCK_VAL ^ (width << 3) ^ (height << 1);
 #endif
-        apply_leak((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt,
-                   leak, ori, seed, left, width - right, top, height - bottom, maintain);
+        apply_leak((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt,
+                   leak, ori, seed, left, width - right, top, height - bottom, step_maintain, c->par_for);
     }
     if (frame) {
-        if (top) fill_rect((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt, 0u, 0u, width, top, maintain);
-        if (bottom) fill_rect((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt, 0u, height - bottom, width, height, maintain);
-        if (left) fill_rect((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt, 0u, 0u, left, height, maintain);
-        if (right) fill_rect((u8 *)yb_addr, (u8 *)cb_addr, width, height, pitch_y, pitch_c, fmt, width - right, 0u, width, height, maintain);
+        if (top) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, width, top, step_maintain);
+        if (bottom) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, height - bottom, width, height, step_maintain);
+        if (left) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, left, height, step_maintain);
+        if (right) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, width - right, 0u, width, height, step_maintain);
+    }
+    if (used_alias) {
+        CACHE_CLEAN_INVALIDATE((void *)yb_work, WHOLE_CACHE_SZ);
     }
     return 1u;
 }

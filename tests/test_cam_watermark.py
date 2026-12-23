@@ -39,13 +39,13 @@ class HostWatermarkTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(CODE).hexdigest(), P_SHA)
 
         count, exif_off = struct.unpack_from('<II', DATA, 0)
-        self.assertEqual(count, 18)
-        self.assertGreater(exif_off, 8 + 18 * 16)
+        self.assertEqual(count, 10)
+        self.assertGreater(exif_off, 8 + 10 * 16)
         self.assertEqual(struct.unpack_from('<I', DATA, exif_off)[0], host.EXIF_MAGIC)
         for i in range(count):
             w, h = struct.unpack_from('<HH', DATA, 8 + i * 16)
             self.assertEqual(h, 276)
-            self.assertTrue(660 <= w <= 1020, f'badge {i} width {w}')
+            self.assertTrue(520 <= w <= 960, f'badge {i} width {w}')
 
     def test_bottom_right_matches_date_stamp_rotation_contract(self):
         # Verify v3 portrait math matches lower-right physical bottom edge across all 3 orientations.
@@ -71,7 +71,7 @@ class HostWatermarkTests(unittest.TestCase):
         for fmode in (0, 1, 2):
             base_y = bytes([248 if fmode else 100]) * (w * h)
             yo, _ = host.apply_frame(
-                base_y, c_in, w, h, w, w, 1, DATA, 10, host.ORIENT_LANDSCAPE,
+                base_y, c_in, w, h, w, w, 1, DATA, 2, host.ORIENT_LANDSCAPE,
                 frame_mode=fmode, exif=(350, 10, 180, 100, 1, 250, 400),
             )
             left_changed = sum(1 for y in range(h) for x in range(w // 2) if yo[y * w + x] != base_y[y * w + x])
@@ -87,7 +87,7 @@ class HostWatermarkTests(unittest.TestCase):
         c_in = bytes([128]) * (w * h)
         for ori in (host.ORIENT_CCW, host.ORIENT_CW):
             yo, _ = host.apply_frame(
-                base_y, c_in, w, h, w, w, 1, DATA, 11, ori,
+                base_y, c_in, w, h, w, w, 1, DATA, 5, ori,
                 frame_mode=1, exif=(16, 1, 35, 10, 1, 25, 720), date_ymdhm=(2026, 12, 19, 22, 24),
             )
             # In portrait CCW (ori=8): bottom bar is x=[0..bot]; logo is at high y, EXIF at low y.
@@ -135,13 +135,13 @@ class NativeWatermarkParityTests(unittest.TestCase):
             stop_addr = 0x200F0000
 
             cases = [
-                (2000, 1200, 1, 0,  host.ORIENT_LANDSCAPE, 0, (350, 10, 180, 100, 1, 250, 400)),   # Custom 1 + EXIF
-                (2000, 1200, 2, 5,  host.ORIENT_LANDSCAPE, 0, (0, 0, 0, 0, 0, 0, 0)),              # Cloud Portrait, no EXIF
-                (2000, 1200, 1, 10, host.ORIENT_LANDSCAPE, 1, (350, 10, 200, 100, 1, 500, 100)),   # Leica Mono, Bar
-                (2000, 1200, 2, 11, host.ORIENT_CCW,       1, (500, 10, 180, 100, 1, 125, 200)),   # Portra 400 CCW Bar
-                (2000, 1200, 1, 12, host.ORIENT_CW,        2, (280, 10, 280, 100, 25, 10, 800)),   # Gold 200 CW Polaroid (2.5s)
-                (2000, 1200, 2, 16, host.ORIENT_LANDSCAPE, 1, (165, 10, 560, 100, 1, 60, 1600)),   # HP5 400 (16.5mm) Bar
-                (3800, 2400, 2, 12, host.ORIENT_LANDSCAPE, 2, (500, 10, 140, 100, 1, 1000, 400)),  # Full-size (step=1) Polaroid
+                (2000, 1200, 1, 0,  host.ORIENT_LANDSCAPE, 0, (350, 10, 180, 100, 1, 250, 400)),   # Nikon Z30 + EXIF
+                (2000, 1200, 2, 1,  host.ORIENT_LANDSCAPE, 0, (0, 0, 0, 0, 0, 0, 0)),              # Nikon Cloud, no EXIF
+                (2000, 1200, 1, 2,  host.ORIENT_LANDSCAPE, 1, (350, 10, 200, 100, 1, 500, 100)),   # Leica, Bar
+                (2000, 1200, 2, 3,  host.ORIENT_CCW,       1, (500, 10, 180, 100, 1, 125, 200)),   # Hasselblad CCW Bar
+                (2000, 1200, 1, 5,  host.ORIENT_CW,        2, (280, 10, 280, 100, 25, 10, 800)),   # Kodak CW Polaroid (2.5s)
+                (2000, 1200, 2, 6,  host.ORIENT_LANDSCAPE, 1, (165, 10, 560, 100, 1, 60, 1600)),   # Ilford (16.5mm) Bar
+                (3800, 2400, 2, 9,  host.ORIENT_LANDSCAPE, 2, (500, 10, 140, 100, 1, 1000, 400)),  # Full-size (1:1 zero-div) Polaroid
             ]
             for width, height, fmt, badge, ori, fmode, exif in cases:
                 ysz = width * height
@@ -179,13 +179,13 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 struct.pack_into('<II', desc_bytes, 20, yb, cb)
                 uc.mem_write(desc, bytes(desc_bytes))
                 uc.mem_write(args, struct.pack('<I', desc))
-                # CS_ACTIVE_ID=0, CS_WM_ENABLED=6 (+24), CS_FRAME=76 (+304)
+                # CS_ACTIVE_ID=0, CS_WM_STYLE=6 (+24), CS_FRAME=76 (+304); wm_call.wm_style = badge + 1
                 st_words = [0] * 80
                 st_words[0] = badge
-                st_words[6] = 1
+                st_words[6] = badge + 1
                 st_words[76] = fmode
                 uc.mem_write(st, struct.pack(f'<{len(st_words)}I', *st_words))
-                uc.mem_write(call, struct.pack('<12I', args, ctx, 0x100A619D, st, atlas_addr, *exif))
+                uc.mem_write(call, struct.pack('<13I', args, ctx, 0x100A619D, st, atlas_addr, *exif, badge + 1))
 
                 uc.reg_write(UC_ARM_REG_R0, call)
                 uc.reg_write(UC_ARM_REG_SP, stack_top)
@@ -218,14 +218,12 @@ class WatermarkToggleAndPositionPersistenceTests(unittest.TestCase):
         fx.call(int(self.fw['functions']['ensure'], 16))
         return fx
 
-    def test_toggle_and_position_persist_across_switch_and_reboot(self):
+    def _install_stubs(self, fx):
         from unicorn import UC_HOOK_CODE
         from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_R0
-        files = {}
-        fx = self._fixture(files)
         load_addr = int(self.report['features']['shutter_sound']['functions']['load'], 16) & ~1
         p1_addr = int(self.report['features']['camera_profile']['preview_stub'], 16) & ~1
-        hooks = [
+        return [
             fx.u.hook_add(UC_HOOK_CODE,
                           lambda uc, a, s, u: (uc.reg_write(UC_ARM_REG_R0, 1),
                                                uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))),
@@ -234,41 +232,36 @@ class WatermarkToggleAndPositionPersistenceTests(unittest.TestCase):
                           lambda uc, a, s, u: uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR)),
                           begin=p1_addr, end=p1_addr + 4),
         ]
+
+    def test_toggle_and_position_persist_across_switch_and_reboot(self):
+        files = {}
+        fx = self._fixture(files)
+        hooks = self._install_stubs(fx)
+        fx2 = None
+        hooks2 = []
         try:
-            # Default: ON, Bottom-Left (0)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 24), 1)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 32), cp_host.WM_POS_BL)
-
-            # Set position to Top-Right (5) -> ON preserved
-            self.assertEqual(fx.call(int(self.cam['functions']['cam_set_wm_pos'], 16), (cp_host.WM_POS_TR,)), 1)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 24), 1)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 32), cp_host.WM_POS_TR)
-            self.assertEqual(cp_host.unpack_wm_word(unpack_config(files[CFG_CAMERA_PATH])[cp_host.MAGIC][3]),
-                             (True, cp_host.WM_POS_TR))
-
-            # Toggle OFF -> Top-Right preserved!
-            self.assertEqual(fx.call(int(self.cam['functions']['cam_toggle_wm'], 16), ()), 1)
+            # Default: wm_style = 0 (OFF) before selecting a camera
             self.assertEqual(fx.word(self.cam['state_offset'] + 24), 0)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 32), cp_host.WM_POS_TR)
-
-            # Switch camera preset -> both OFF and Top-Right preserved!
-            self.assertEqual(fx.call(int(self.cam['functions']['cam_apply'], 16), (cp_host.PROFILE_GOLD_200, 0)), 1)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 24), 0)
-            self.assertEqual(fx.word(self.cam['state_offset'] + 32), cp_host.WM_POS_TR)
-
-            # Reboot preserves both OFF and Top-Right
+            # Apply Film 16 (Portra 400 -> Kodak watermark ON)
+            self.assertEqual(fx.call(int(self.cam['functions']['cam_apply'], 16), (16, 0)), 1)
+            self.assertEqual(fx.word(self.cam['state_offset'] + 24), host.WM_STYLE_KODAK)
+            # Cycle brand watermark once (Kodak=6 -> Ilford=7) and verify persistence across reboot
+            self.assertEqual(fx.call(int(self.cam['functions']['cam_cycle_wm'], 16), ()), 1)
+            self.assertEqual(fx.word(self.cam['state_offset'] + 24), host.WM_STYLE_ILFORD)
             fx2 = self._fixture(dict(files))
-            self.assertEqual(fx2.word(self.cam['state_offset'] + 24), 0)
-            self.assertEqual(fx2.word(self.cam['state_offset'] + 32), cp_host.WM_POS_TR)
-
-            # Toggle back ON and change position to Mid-Right (7)
-            self.assertEqual(fx2.call(int(self.cam['functions']['cam_toggle_wm'], 16), ()), 1)
-            self.assertEqual(fx2.call(int(self.cam['functions']['cam_set_wm_pos'], 16), (cp_host.WM_POS_MR,)), 1)
-            self.assertEqual(fx2.word(self.cam['state_offset'] + 24), 1)
-            self.assertEqual(fx2.word(self.cam['state_offset'] + 32), cp_host.WM_POS_MR)
+            hooks2 = self._install_stubs(fx2)
+            self.assertEqual(fx2.word(self.cam['state_offset'] + 24), host.WM_STYLE_ILFORD)
+            # Switch to Film 20 (Velvia 100 -> Fuji watermark) and back to 16 (keeps user's Ilford!)
+            self.assertEqual(fx2.call(int(self.cam['functions']['cam_apply'], 16), (20, 0)), 1)
+            self.assertEqual(fx2.word(self.cam['state_offset'] + 24), host.WM_STYLE_FUJI)
+            self.assertEqual(fx2.call(int(self.cam['functions']['cam_apply'], 16), (16, 0)), 1)
+            self.assertEqual(fx2.word(self.cam['state_offset'] + 24), host.WM_STYLE_ILFORD)
         finally:
             for h in hooks:
                 fx.u.hook_del(h)
+            if fx2 is not None:
+                for h in hooks2:
+                    fx2.u.hook_del(h)
 
     def test_watermark_hook_is_shared_before_date_stamp(self):
         self.assertIn('shared with date-stamp', self.wm['gate'])

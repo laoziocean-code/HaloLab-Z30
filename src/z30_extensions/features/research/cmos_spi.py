@@ -22,13 +22,16 @@ entry size, current segment, zero, zero), then CAPACITY entries.
 """
 import struct
 from ...assembly import constant as c, invoke as n, jump
-from ..menu.slots import page_slots
+from ..menu.slots import BLOCKS
 from . import cmos_dump as cd
 from . import cmos_trace as ct
 
 PAGE_INDEX = cd.PAGE_INDEX
 ROWS = 4
-TITLE_SLOT, ROOT_SLOT, LABEL_SLOT, MARK_SLOT, CURRENT_SLOT = page_slots('video', ROWS)
+TITLE_SLOT = ROOT_SLOT = BLOCKS['video'][0]
+LABEL_SLOT = ROOT_SLOT + 1
+MARK_SLOT = LABEL_SLOT + ROWS
+CURRENT_SLOT = MARK_SLOT + ROWS
 WRITER = 0x1019D868
 WRITER_PROLOGUE = bytes.fromhex('2de9f04387b00746')  # push.w {r4-r9,lr}; sub sp,#0x1c; mov r7,r0
 CAPACITY, ENTRY_BYTES, ENTRY_DATA = 4096, 32, 24

@@ -16,18 +16,20 @@ HOOK_BYTES = 256
 GATE_BYTES = 288
 
 
-def _hook(ensure, state_offset, buf, code, busy=0):
+def _hook(ensure, state_offset, buf, code, par_for=0, alias_fn=0, busy=0):
     """halation_hook(args, ctx, lr): fast-path return when strength == OFF."""
-    return (f'push {{r4-r7,lr}};sub sp,#20;mov r4,r0;mov r5,r1;mov r6,r2;'
+    return (f'push {{r4-r7,lr}};sub sp,#28;mov r4,r0;mov r5,r1;mov r6,r2;'
             f'{n(ensure)}cmp r0,#0;beq out;'
             + c('r1', state_offset) + 'add r7,r0,r1;'
             'ldr r0,[r7];cmp r0,#0;beq out;'
             'str r4,[sp];str r5,[sp,#4];str r6,[sp,#8];str r7,[sp,#12];'
             + c('r0', buf) + 'str r0,[sp,#16];'
+            + c('r0', (par_for | 1) if par_for else 0) + 'str r0,[sp,#20];'
+            + c('r0', (alias_fn | 1) if alias_fn else 0) + 'str r0,[sp,#24];'
             + parallel.busy_open(busy) + 'mov r0,sp;'
             + c('r12', code | 1) + 'blx r12;'
             + parallel.busy_close(busy) +
-            'out:add sp,#20;pop {r4-r7,pc};')
+            'out:add sp,#28;pop {r4-r7,pc};')
 
 
 def gate_call(hook):
@@ -57,7 +59,9 @@ def add(plan, downstream=False):
     code = plan.alloc(CODE)
     hook = plan.alloc(bytes(HOOK_BYTES))
     busy = parallel.busy(plan)
-    plan.put(hook, assemble(_hook(ensure, control['state_offset'], buf, code, busy), hook, HOOK_BYTES))
+    par_for = parallel.ensure(plan)
+    alias_fn = pipeline.alias_fn(plan)
+    plan.put(hook, assemble(_hook(ensure, control['state_offset'], buf, code, par_for, alias_fn, busy), hook, HOOK_BYTES))
     plan.jpeg_encode_post_hooks = list(getattr(plan, 'jpeg_encode_post_hooks', ())) + [hook]
     upstream_pre = list(getattr(plan, 'jpeg_encode_hooks', ()))
     report = dict(

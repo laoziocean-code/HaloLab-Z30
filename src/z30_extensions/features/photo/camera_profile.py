@@ -1,55 +1,61 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
-"""Virtual Film Camera Profile Manager runtime wiring.
+"""Dual Simulated Camera Manager v4 runtime wiring (16 Cloud + 16 Film).
 
 Mounts the position-independent C payload (modules/camera_profile/camera_profile.c)
-and binds it to whichever optional photo/sound modules are present in this build:
-Photo LUT, Halation, Soft Focus, Film Grain, Date Stamp, and Shutter Sound (+ volume).
+and binds it to all optional photo/sound modules, unified WCL1 color_mode,
+Z30/WL-CAMS.CFG persistence, and stock silent mode (0x57B) ownership tracking.
 """
 import struct
 from ...assembly import assemble, constant as c, invoke as n, jump
 from ...host import camera_profiles as host
-from . import date_stamp, pipeline
+from . import color_mode, date_stamp, pipeline
 from .camera_profile_payload import CODE, SHA256, SIZE
 
-TRAMP_BYTES = 576
+TRAMP_BYTES = 768
 PREVIEW_BYTES = 48
-WM_HOOK_BYTES = 288
+WM_HOOK_BYTES = 320
 WM_GATE_BYTES = 288
+
+SETTING_GET = 0x10465984
+SETTING_SET = 0x10465990
+
+OP_COUNT = 9  # APPLY, PAUSE, RESUME, SYNC_CURRENT, RESET_CURRENT, CYCLE_WM, PARSE_NAMES, LOAD_CFG, CHECK_MODIFIED
 
 
 def _wm_hook_asm(ensure, state_offset, atlas_addr, code_addr):
-    """wm_hook(r0=args, r1=ctx, r2=lr): fast-path skip + safe live EXIF gather for v2 watermark."""
+    """wm_hook(r0=args, r1=ctx, r2=lr): fast-path skip if wm_style==0 + live EXIF gather."""
     return (
-        'push {r4-r8,lr};sub sp,#64;mov r4,r0;mov r5,r1;mov r6,r2;'
+        'push {r4-r8,lr};sub sp,#72;mov r4,r0;mov r5,r1;mov r6,r2;'
         f'{n(ensure)}cmp r0,#0;beq out;'
         f'{c("r1", state_offset)}add r7,r0,r1;'
-        f'ldr r0,[r7,#24];cmp r0,#0;beq out;'
-        f'ldr r0,[r7,#0];and r0,r0,#0xFF;cmp r0,#{host.TOTAL_PROFILES - 1};bhi out;'
+        'ldr r8,[r7,#24];cmp r8,#0;beq out;'
+        'cmp r8,#10;bhi out;'
         'str r4,[sp];str r5,[sp,#4];str r6,[sp,#8];str r7,[sp,#12];'
         f'{c("r0", atlas_addr)}str r0,[sp,#16];'
         'movs r0,#0;str r0,[sp,#20];str r0,[sp,#24];str r0,[sp,#28];'
         'str r0,[sp,#32];str r0,[sp,#36];str r0,[sp,#40];str r0,[sp,#44];'
+        'str r8,[sp,#48];'  # wm_call.wm_style (1..10)
         'cmp r5,#0;beq call_wm;'
         f'ldr.w r8,[r5,#{date_stamp.INFO_FIELD}];cmp r8,#0;beq call_wm;'
         # Focal length: info + 0x2484 (num), + 0x2488 (den)
         f'{c("r0", 0x2484)}add r0,r8,r0;ldr r1,[r0];ldr r2,[r0,#4];'
         'str r1,[sp,#20];str r2,[sp,#24];'
         # FNumber: 0x102D4EF5(0, info, rat2, &cnt)
-        'movs r0,#0;str r0,[sp,#48];str r0,[sp,#52];str r0,[sp,#56];'
-        f'mov r1,r8;add r2,sp,#48;add r3,sp,#56;{n(0x102D4EF4)}'
-        'ldr r0,[sp,#56];cmp r0,#0;beq skip_f;'
-        'ldr r0,[sp,#48];str r0,[sp,#28];ldr r0,[sp,#52];str r0,[sp,#32];'
+        'movs r0,#0;str r0,[sp,#52];str r0,[sp,#56];str r0,[sp,#60];'
+        f'mov r1,r8;add r2,sp,#52;add r3,sp,#60;{n(0x102D4EF4)}'
+        'ldr r0,[sp,#60];cmp r0,#0;beq skip_f;'
+        'ldr r0,[sp,#52];str r0,[sp,#28];ldr r0,[sp,#56];str r0,[sp,#32];'
         # ExposureTime: 0x102D4E93(0, info, rat2, &cnt)
-        'skip_f:movs r0,#0;str r0,[sp,#48];str r0,[sp,#52];str r0,[sp,#56];'
-        f'mov r1,r8;add r2,sp,#48;add r3,sp,#56;{n(0x102D4E92)}'
-        'ldr r0,[sp,#56];cmp r0,#0;beq skip_e;'
-        'ldr r0,[sp,#48];str r0,[sp,#36];ldr r0,[sp,#52];str r0,[sp,#40];'
+        'skip_f:movs r0,#0;str r0,[sp,#52];str r0,[sp,#56];str r0,[sp,#60];'
+        f'mov r1,r8;add r2,sp,#52;add r3,sp,#60;{n(0x102D4E92)}'
+        'ldr r0,[sp,#60];cmp r0,#0;beq skip_e;'
+        'ldr r0,[sp,#52];str r0,[sp,#36];ldr r0,[sp,#56];str r0,[sp,#40];'
         # ISO: 0x101DC803(info + 0x13C)
         f'skip_e:{c("r0", 0x13C)}add r0,r8,r0;{n(0x101DC802)}str r0,[sp,#44];'
         f'call_wm:mov r0,sp;{c("r12", code_addr | 1)}blx r12;'
-        'out:add sp,#64;pop {r4-r8,pc};'
+        'out:add sp,#72;pop {r4-r8,pc};'
     )
 
 
@@ -63,7 +69,7 @@ def _wm_gate_asm(hooks):
 
 
 def install_watermark(plan, downstream=False):
-    """Attach the lower-left brand logo & model watermark hook to plan.jpeg_encode_post_hooks."""
+    """Attach the 10-brand logo & dual-line EXIF watermark hook to plan.jpeg_encode_post_hooks."""
     from .cam_watermark_atlas import DATA as ATLAS_DATA, SHA256 as ATLAS_SHA256, SIZE as ATLAS_SIZE
     from .cam_watermark_payload import CODE as WM_CODE, SHA256 as WM_SHA256, SIZE as WM_SIZE
 
@@ -88,7 +94,8 @@ def install_watermark(plan, downstream=False):
         atlas=hex(atlas_addr),
         atlas_bytes=ATLAS_SIZE,
         atlas_sha256=ATLAS_SHA256,
-        position='fixed bottom-left brand logo + bottom-right live EXIF',
+        badge_count=10,
+        position='bottom-left universal brand logo + bottom-right live EXIF',
         camera_verified=False,
     )
     from ..card.core_api import owns_gates
@@ -110,7 +117,6 @@ def install_watermark(plan, downstream=False):
 
 
 def _preview_stub(core_cell):
-    """plut_preview(r0=plut_state, r1=slot, r2=flags): safe no-op if photo_lut core isn't bound."""
     return (
         f'push {{r4,lr}};{c("r3", core_cell)}ldr r3,[r3];cmp r3,#0;beq out;'
         'adds r3,#17;blx r3;'
@@ -118,9 +124,9 @@ def _preview_stub(core_cell):
     )
 
 
-def _tramp_asm(op, get, code, presets_addr, preset_count, cfg_write_batch,
-               preview_addr, np3_preview_addr, sound_load, aspect_select, offsets, write_sound_cfg):
-    """Stack-allocated cp_env (108B) + cp_call (16B), then call camera_profile_entry(&call)."""
+def _tramp_asm(op, get, code, def_profiles_addr, def_wm_addr, profile_count, cfg_write_batch,
+               preview_addr, np3_preview_addr, sound_load, cams_cfg_save, aspect_select, offsets, write_sound_cfg):
+    """Stack-allocated cp_env (148B = 37 words) + cp_call (16B = 4 words), then call camera_profile_entry(&call)."""
     def put_state(env_off, state_off):
         if state_off is None:
             return f'movs r2,#0;str r2,[sp,#{env_off}];'
@@ -133,46 +139,55 @@ def _tramp_asm(op, get, code, presets_addr, preset_count, cfg_write_batch,
         return put_u32(env_off, (addr | 1) if addr else 0)
 
     head = (
-        'push {r4-r6,lr};sub sp,#128;mov r5,r0;mov r6,r1;'
+        'push {r4-r6,lr};sub sp,#176;mov r5,r0;mov r6,r1;'
         f'{n(get)}movs r4,r0;bne have_state;movs r0,#3;b done;'
         'have_state:'
     )
     env_init = (
-        put_u32(0, preset_count)
-        + put_u32(4, presets_addr)
-        + put_fn(8, cfg_write_batch)
-        + put_fn(12, preview_addr)
-        + put_fn(16, sound_load)
-        + put_state(20, offsets['cam'])
-        + put_state(24, offsets['plut'])
-        + put_u32(28, offsets['plut_str_word'])
-        + put_state(32, offsets['hal'])
-        + put_state(36, offsets['grain'])
-        + put_u32(40, offsets['grain_str_word'])
-        + put_u32(44, offsets['grain_nef_word'])
-        + put_state(48, offsets['stamp'])
-        + put_u32(52, offsets['stamp_style_word'])
-        + put_state(56, offsets['sound'])
-        + put_u32(60, offsets['sound_busy_word'])
-        + put_u32(64, offsets['sound_en_word'])
-        + put_u32(68, offsets['sound_sel_word'])
-        + put_u32(72, offsets['sound_vol_word'])
-        + put_u32(76, 1 if write_sound_cfg else 0)
-        + put_state(80, offsets['soft'])
-        + put_u32(84, offsets['soft_level_word'])
-        + put_state(88, offsets['np3'])
-        + put_fn(92, np3_preview_addr)
-        + put_state(96, offsets['skin'])
-        + put_state(100, offsets['aspect'])
-        + put_fn(104, aspect_select)
+        put_u32(0, profile_count)
+        + put_u32(4, def_profiles_addr)
+        + put_u32(8, def_wm_addr)
+        + put_fn(12, cfg_write_batch)
+        + put_fn(16, preview_addr)
+        + put_fn(20, sound_load)
+        + put_fn(24, cams_cfg_save)
+        + put_fn(28, SETTING_GET)
+        + put_fn(32, SETTING_SET)
+        + put_state(36, offsets['cam'])
+        + put_state(40, offsets['plut'])
+        + put_u32(44, offsets['plut_str_word'])
+        + put_u32(48, offsets['plut_last_word'])
+        + put_state(52, offsets['hal'])
+        + put_state(56, offsets['grain'])
+        + put_u32(60, offsets['grain_str_word'])
+        + put_u32(64, offsets['grain_nef_word'])
+        + put_state(68, offsets['stamp'])
+        + put_u32(72, offsets['stamp_style_word'])
+        + put_state(76, offsets['sound'])
+        + put_u32(80, offsets['sound_busy_word'])
+        + put_u32(84, offsets['sound_en_word'])
+        + put_u32(88, offsets['sound_sel_word'])
+        + put_u32(92, offsets['sound_vol_word'])
+        + put_u32(96, 1 if write_sound_cfg else 0)
+        + put_state(100, offsets['soft'])
+        + put_u32(104, offsets['soft_level_word'])
+        + put_state(108, offsets['np3'])
+        + put_fn(112, np3_preview_addr)
+        + put_u32(116, offsets['np3_last_word'])
+        + put_u32(120, offsets['np3_pc_word'])
+        + put_u32(124, offsets['np3_active_word'])
+        + put_u32(128, offsets['np3_prev_word'])
+        + put_state(132, offsets['skin'])
+        + put_state(136, offsets['aspect'])
+        + put_fn(140, aspect_select)
     )
     call_init = (
-        'mov r2,sp;str r2,[sp,#112];'
-        f'movs r2,#{op};str r2,[sp,#116];'
-        'str r5,[sp,#120];str r6,[sp,#124];'
-        f'add r0,sp,#112;{c("r12", code | 1)}blx r12;'
+        'mov r2,sp;str r2,[sp,#152];'
+        f'movs r2,#{op};str r2,[sp,#156];'
+        'str r5,[sp,#160];str r6,[sp,#164];'
+        f'add r0,sp,#152;{c("r12", code | 1)}blx r12;'
     )
-    return head + env_init + call_init + 'done:add sp,#128;pop {r4-r6,pc};'
+    return head + env_init + call_init + 'done:add sp,#176;pop {r4-r6,pc};'
 
 
 def add(plan):
@@ -182,6 +197,7 @@ def add(plan):
     fw = plan.features['menu_framework']
     get = int(fw['functions']['get'], 16)
     cfg_write_batch = int(fw['functions']['cfg_write_batch'], 16)
+    cams_cfg_save = int(ctrl['functions']['cam_save_cfg_file'], 16)
 
     plut_ctrl = plan.features.get('photo_lut_control')
     np3_ctrl = plan.features.get('cloud_np3_control')
@@ -193,7 +209,7 @@ def add(plan):
     stamp_ctrl = plan.features.get('date_stamp_control')
     sound_feat = plan.features.get('shutter_sound')
 
-    from .photo_lut_ui import STRENGTH as PLUT_STRENGTH
+    from .photo_lut_ui import LAST_LUT as PLUT_LAST_LUT, STRENGTH as PLUT_STRENGTH
     from .soft_focus_ui import LEVEL_FIELD as SOFT_LEVEL_FIELD
     from .film_grain_ui import NEF_FIELD as GRAIN_NEF_FIELD, STRENGTH_FIELD as GRAIN_STR_FIELD
     from .date_stamp import COLOR_FIELD as STAMP_COLOR_FIELD
@@ -209,7 +225,12 @@ def add(plan):
         cam=ctrl['state_offset'],
         plut=plut_ctrl['state_offset'] if plut_ctrl else None,
         plut_str_word=PLUT_STRENGTH // 4,
+        plut_last_word=PLUT_LAST_LUT // 4,
         np3=np3_ctrl['state_offset'] if np3_ctrl else None,
+        np3_last_word=color_mode.LAST_CLOUD // 4,
+        np3_pc_word=color_mode.PC // 4,
+        np3_active_word=color_mode.ACTIVE // 4,
+        np3_prev_word=color_mode.PREVIOUS // 4,
         skin=skin_ctrl['state_offset'] if skin_ctrl else None,
         aspect=aspect_feat['state_offset'] if aspect_feat else None,
         hal=hal_ctrl['state_offset'] if hal_ctrl else None,
@@ -227,11 +248,12 @@ def add(plan):
         sound_vol_word=SND_VOL // 4,
     )
 
-    preset_words = []
+    def_words = []
     for p in host.BUILTIN_PROFILES:
         w1, w2 = host.pack_profile_words(p)
-        preset_words.extend((w1, w2))
-    presets_addr = plan.alloc(struct.pack(f'<{len(preset_words)}I', *preset_words))
+        def_words.extend((w1, w2))
+    def_profiles_addr = plan.alloc(struct.pack(f'<{len(def_words)}I', *def_words))
+    def_wm_addr = plan.alloc(host.DEFAULT_WM_STYLES)
 
     code = plan.alloc(CODE)
     preview_addr = 0
@@ -253,38 +275,41 @@ def add(plan):
     sound_load = int(sound_feat['functions']['load'], 16) if sound_feat else 0
 
     tramps = []
-    for op in (0, 1, 2, 3):
+    for op in range(OP_COUNT):
         addr = plan.alloc(bytes(TRAMP_BYTES))
         plan.put(addr, assemble(
-            _tramp_asm(op, get, code, presets_addr, len(host.BUILTIN_PROFILES), cfg_write_batch,
-                       preview_addr, np3_preview_addr, sound_load, aspect_select, offsets, write_sound_cfg),
+            _tramp_asm(op, get, code, def_profiles_addr, def_wm_addr, len(host.BUILTIN_PROFILES), cfg_write_batch,
+                       preview_addr, np3_preview_addr, sound_load, cams_cfg_save, aspect_select, offsets, write_sound_cfg),
             addr, TRAMP_BYTES))
         tramps.append(addr)
 
     ops_cell = int(ctrl['ops_cell'], 16)
-    plan.put(ops_cell, struct.pack('<4I', *(a | 1 for a in tramps)))
+    plan.put(ops_cell, struct.pack(f'<{OP_COUNT}I', *(a | 1 for a in tramps)))
 
     report = dict(
         payload=hex(code | 1),
         payload_bytes=SIZE,
         payload_sha256=SHA256,
-        presets_table=hex(presets_addr),
-        custom_count=host.CUSTOM_COUNT,
+        def_profiles_table=hex(def_profiles_addr),
+        def_wm_table=hex(def_wm_addr),
         cloud_count=host.CLOUD_COUNT,
         film_count=host.FILM_COUNT,
-        preset_count=len(host.BUILTIN_PROFILES),
         total_profiles=host.TOTAL_PROFILES,
-        preset_names=[p.name for p in host.BUILTIN_PROFILES],
+        profile_names=[p.name for p in host.BUILTIN_PROFILES],
         apply=hex(tramps[0] | 1),
-        capture_custom=hex(tramps[1] | 1),
-        check_modified=hex(tramps[2] | 1),
-        parse_names=hex(tramps[3] | 1),
+        pause=hex(tramps[1] | 1),
+        resume=hex(tramps[2] | 1),
+        sync_current=hex(tramps[3] | 1),
+        reset_current=hex(tramps[4] | 1),
+        cycle_wm=hex(tramps[5] | 1),
+        parse_names=hex(tramps[6] | 1),
+        load_cfg=hex(tramps[7] | 1),
+        check_modified=hex(tramps[8] | 1),
         preview_stub=hex(preview_addr | 1) if preview_addr else None,
         np3_preview_stub=hex(np3_preview_addr | 1) if np3_preview_addr else None,
         bound_modules=[k for k in ('plut', 'np3', 'skin', 'aspect', 'hal', 'soft', 'grain', 'stamp', 'sound') if offsets[k] is not None],
         write_sound_cfg=write_sound_cfg,
-        soft_focus_wls1_conflict=soft_conflict,
-        settings_tag='WCP1..WCP3 (SCHEMA_VERSION=3)',
+        settings_file='Z30/WL-CAMS.CFG',
         names_file='Z30/CAM_NAMES.TXT',
         camera_verified=False,
     )

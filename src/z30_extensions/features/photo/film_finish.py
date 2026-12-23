@@ -3,21 +3,21 @@
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Film Finish (vignette, light leak, white frame) JPEG post-hook wiring."""
 from ...assembly import assemble, constant as c, invoke as n, jump
-from . import date_stamp, pipeline
+from . import date_stamp, parallel, pipeline
 from .film_finish_payload import CODE, SHA256, SIZE
 
-HOOK_BYTES = 160
+HOOK_BYTES = 192
 GATE_BYTES = 288
 
-# Word offsets inside camera_profile state block (must match camera_profile.c v3).
+# Word offsets inside camera_profile state block (must match camera_profile.c v4).
 CS_VIGNETTE_BYTE = 74 * 4  # +296
 CS_LEAK_BYTE = 75 * 4      # +300
 CS_FRAME_BYTE = 76 * 4     # +304
 
 
-def _hook_asm(ensure, state_offset, code_addr):
+def _hook_asm(ensure, state_offset, code_addr, par_for=0, alias_fn=0):
     return (
-        'push {r4-r7,lr};sub sp,#16;mov r4,r0;mov r5,r1;mov r6,r2;'
+        'push {r4-r7,lr};sub sp,#24;mov r4,r0;mov r5,r1;mov r6,r2;'
         f'{n(ensure)}cmp r0,#0;beq out;'
         f'{c("r1", state_offset)}add r7,r0,r1;'
         f'ldr r0,[r7,#{CS_VIGNETTE_BYTE}];'
@@ -25,8 +25,10 @@ def _hook_asm(ensure, state_offset, code_addr):
         f'ldr r1,[r7,#{CS_FRAME_BYTE}];orr r0,r0,r1;'
         'cmp r0,#0;beq out;'
         'str r4,[sp];str r5,[sp,#4];str r6,[sp,#8];str r7,[sp,#12];'
+        + c('r0', (par_for | 1) if par_for else 0) + 'str r0,[sp,#16];'
+        + c('r0', (alias_fn | 1) if alias_fn else 0) + 'str r0,[sp,#20];'
         f'mov r0,sp;{c("r12", code_addr | 1)}blx r12;'
-        'out:add sp,#16;pop {r4-r7,pc};'
+        'out:add sp,#24;pop {r4-r7,pc};'
     )
 
 
@@ -49,7 +51,9 @@ def install_film_finish(plan, downstream=False):
             raise ValueError(f'Unexpected stock encode call at {site:#x}')
     code_addr = plan.alloc(CODE)
     hook_addr = plan.alloc(bytes(HOOK_BYTES))
-    plan.put(hook_addr, assemble(_hook_asm(ensure, ctrl['state_offset'], code_addr),
+    par_for = parallel.ensure(plan)
+    alias_fn = pipeline.alias_fn(plan)
+    plan.put(hook_addr, assemble(_hook_asm(ensure, ctrl['state_offset'], code_addr, par_for, alias_fn),
                                  hook_addr, HOOK_BYTES))
     plan.jpeg_encode_post_hooks = list(getattr(plan, 'jpeg_encode_post_hooks', ())) + [hook_addr]
     info = dict(
