@@ -20,7 +20,7 @@ typedef unsigned char u8;
 #define CANVAS_H 480u
 #define COORD_MAX 1000
 #define TABLE_MAGIC 0x5047u
-#define POSE_MAX 6u
+#define POSE_MAX 30u
 
 #define ORIENT_AUTO       0u
 #define ORIENT_HORIZONTAL 1u
@@ -107,15 +107,30 @@ static void active_rect(u32 aspect_idx, u32 cw, u32 ch,
     *ry1 = y0 + (s32)rh;
 }
 
-static void fit_square(s32 rx0, s32 ry0, s32 rx1, s32 ry1,
-                       s32 *ox, s32 *oy, s32 *side)
+static void fit_pose_box(s32 rx0, s32 ry0, s32 rx1, s32 ry1, u32 render_ori,
+                         s32 *ox, s32 *oy, s32 *side)
 {
     s32 rw = rx1 - rx0;
     s32 rh = ry1 - ry0;
-    s32 s = (rw < rh) ? rw : rh;
-    s = (s * 96) / 100;
-    *ox = rx0 + (rw - s) / 2;
+    if (render_ori == RENDER_HORIZ) {
+        s32 s = (rw < rh) ? rw : rh;
+        s = (s * 96) / 100;
+        *ox = rx0 + (rw - s) / 2;
+        *oy = ry0 + (rh - s) / 2;
+        *side = s;
+        return;
+    }
+    /* Vertical CCW/CW: taller leg-lengthening framing with feet flush near bottom edge. */
+    s32 s_max_w = (rw * 92) / 100;
+    s32 s_max_h = (rh * 112) / 100;
+    s32 s = (s_max_w < s_max_h) ? s_max_w : s_max_h;
+    s32 pad_bot = (rw * 3) / 100;
     *oy = ry0 + (rh - s) / 2;
+    if (render_ori == RENDER_CCW) {
+        *ox = rx0 + pad_bot;
+    } else {
+        *ox = rx1 - s - pad_bot;
+    }
     *side = s;
 }
 
@@ -197,7 +212,7 @@ static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
 
     s32 rx0, ry0, rx1, ry1, ox, oy, side;
     active_rect(aspect_idx, (u32)w, (u32)h, &rx0, &ry0, &rx1, &ry1);
-    fit_square(rx0, ry0, rx1, ry1, &ox, &oy, &side);
+    fit_pose_box(rx0, ry0, rx1, ry1, render_ori, &ox, &oy, &side);
     if (side < 16) return;
 
     u32 dash = 0u;

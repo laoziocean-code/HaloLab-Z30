@@ -352,9 +352,10 @@ SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
              imenu_plut_title=96, imenu_plut_text=416,
              imenu_np3_title=96, imenu_np3_text=416,
              imenu_cam_title=128, imenu_cam_text=512,
-             imenu_strip_dispatch=3072, imenu_strip_move=384, imenu_strip_exit=640,
+             imenu_pose_title=160,
+             imenu_strip_dispatch=3584, imenu_strip_move=512, imenu_strip_exit=640,
              imenu_strip_dial_step=512,
-             imenu_strip_cb0=1792, imenu_strip_cb1=640, imenu_strip_cb3=256, imenu_strip_cb4=192)
+             imenu_strip_cb0=2048, imenu_strip_cb1=896, imenu_strip_cb3=256, imenu_strip_cb4=256)
 # The page badge (card builds with the overlay hook): "1/2" / "2/2" right of the i-menu title
 # (title clear 88..632 x 228..272), drawn after the stock images while the photo grid shows.
 BADGE_X, BADGE_Y, BADGE_W, BADGE_H = 644, 234, 64, 32
@@ -623,6 +624,16 @@ def add(plan):
             str_first = images.register(plan, [(icon_file(f'plut_str_{k}'), images.MASK) for k in range(4)])
             b['top_ids'] = plan.alloc(struct.pack('<4H', *(str_first + k for k in range(4))))
             b['bot_ids'] = b['strip_ids']  # OFF, 1..16
+        elif item['key'] == 'pose':
+            pose_top_first = images.register(plan, [(icon_file(f'pose_p{k:02d}'), images.MASK) for k in range(1, 31)])
+            groups = []
+            for cat in range(6):
+                base = pose_top_first + cat * 5
+                groups.append(plan.alloc(struct.pack('<5H', *(base + i for i in range(5)))))
+            b['pose_top_groups'] = groups
+            # Column 0 (OFF) shows category 0 icons (dimmed); columns 1..6 show their own 5 poses.
+            b['pose_top_ptrs'] = plan.alloc(struct.pack('<7I', groups[0], *groups))
+            b['bot_ids'] = b['strip_ids']  # OFF + 6 categories
         handler = f['imenu_strip_dial_step'] | 1
         need_gen = 0
         # The LUT cell's title (grid focus and the dial strip) is the dynamic LUT name slot, so
@@ -963,11 +974,15 @@ def add(plan):
     if 'pose' in by_key:
         get_cases += f'''movw r12,#{by_key['pose']['vkey']};cmp r0,r12;bne g_pose;
             {n(fns['pose']['pose_get'])}cmp r0,#0;beq g_pose_got;ldr r0,[r0];
-            cmp r0,#{by_key['pose']['count'] - 1};it hi;movhi r0,#0;
+            cmp r0,#30;it hi;movhi r0,#0;
+            cmp r0,#0;beq g_pose_got;
+            subs r0,r0,#1;movs r1,#5;udiv r0,r0,r1;adds r0,r0,#1;
             g_pose_got:pop {{r4,pc}};g_pose:'''
         set_cases += f'''movw r12,#{by_key['pose']['vkey']};cmp r2,r12;bne s_pose;
-            push {{r4-r5,lr}};mov r4,r1;cmp r4,#{by_key['pose']['count'] - 1};bhi s_pose_ok;
-            {n(ensure)}{n(fns['pose']['pose_get'])}cmp r0,#0;beq s_pose_ok;mov r5,r0;
+            push {{r4-r5,lr}};mov r4,r1;cmp r4,#6;bhi s_pose_ok;
+            cmp r4,#0;beq s_pose_val;
+            subs r4,r4,#1;movs r1,#5;mul r4,r4,r1;adds r4,r4,#1;
+            s_pose_val:{n(ensure)}{n(fns['pose']['pose_get'])}cmp r0,#0;beq s_pose_ok;mov r5,r0;
             str r4,[r5];movs r1,#0;str r1,[r5,#8];dmb ish;{n(fns['pose']['pose_save'])}
             s_pose_ok:movs r0,#1;pop {{r4-r5,pc}};s_pose:'''
     codes['imenu_setting_get'] = f'''mov r3,r0;mov r0,r4;{get_cases}cmp r3,#0;beq sg_zero;mov r0,r4;movw r2,#0x29a;
@@ -1245,6 +1260,19 @@ def add(plan):
         codes['imenu_cam_title'] = 'bx lr;'
         codes['imenu_cam_text'] = 'movs r0,#0;bx lr;'
 
+    if 'pose' in by_key:
+        pose_ptrs_tbl = int(providers['pose']['pose_ptrs'], 16)
+        pose_fallback_slot = by_key['pose']['slot']
+        codes['imenu_pose_title'] = f'''push {{r4,lr}};
+            cmp r0,#30;it hi;movhi r0,#0;
+            {c('r1', pose_ptrs_tbl)}ldr r0,[r1,r0,lsl #2];
+            cmp r0,#0;beq pgt_fb;
+            movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text)}
+            movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
+            pgt_fb:movw r0,#{pose_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
+    else:
+        codes['imenu_pose_title'] = 'bx lr;'
+
     # imenu_strip_dial_step(r0=kind, r1=action, r2=wrap_bot, r3=wrap_top, [sp]=steps_out) -> 1/0:
     # Called by stock 0x1042E234 via desc[5] during State-2 dial turns (0x45..0x48).
     # Only dial actions 0x45..0x48 are stepped; action=0 (initial open via OK) must return 0.
@@ -1260,7 +1288,9 @@ def add(plan):
     if 'film_cam' in by_key:
         ds_cases += f"cmp r5,#{by_key['film_cam']['code']};beq ds_ok;"
     if 'pose' in by_key:
-        ds_cases += f"cmp r5,#{by_key['pose']['code']};beq ds_ok;"
+        ds_cases += (f"cmp r5,#{by_key['pose']['code']};bne ds_npg;"
+                     f"cmp r4,#0x45;beq ds_ok;cmp r4,#0x46;beq ds_ok;"
+                     f"{n(fns['pose']['pose_get'])}cmp r0,#0;beq ds_no;ldr r0,[r0];cmp r0,#0;bne ds_ok;b ds_no;ds_npg:")
     if 'stamp' in by_key:
         ds_cases += (f"cmp r5,#{by_key['stamp']['code']};bne ds_nd;"
                      f"cmp r4,#0x45;beq ds_ok;cmp r4,#0x46;beq ds_ok;"
@@ -1372,15 +1402,23 @@ def add(plan):
                       f"cmp r4,#0;it ne;addne r0,r4,#16;cmp r4,#0;it eq;moveq r0,#0;"
                       f"{fn('imenu_cam_title')}b c0_out;c0_nfc:")
     if 'pose' in by_key:
+        # bot_idx 0=OFF, 1..6=category; top_idx r8=0..4=pose inside category.
         cb0_cases += (f"cmp r6,#{by_key['pose']['code']};bne c0_npg;"
-                      f"cmp r4,#{by_key['pose']['count'] - 1};bhi c0_out;"
-                      f"{n(fns['pose']['pose_get'])}cmp r0,#0;beq c0_out;ldr r1,[r0];cmp r1,r4;beq c0_out;"
-                      f"str r4,[r0];dmb ish;"
-                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#128;str r0,[r7,#{STRIP_DIRTY}];b c0_out;c0_npg:")
-    codes['imenu_strip_cb0'] = f'''push {{r4-r7,lr}};mov r4,r0;
+                      f"cmp r4,#6;bhi c0_out;"
+                      f"mov r2,r8;cmp r2,#4;it hi;movhi r2,#0;"
+                      f"cmp r4,#0;beq c0_pg_zero;"
+                      f"subs r1,r4,#1;movs r3,#5;mla r5,r1,r3,r2;adds r5,r5,#1;b c0_pg_go;"
+                      f"c0_pg_zero:movs r5,#0;"
+                      f"c0_pg_go:{n(fns['pose']['pose_get'])}cmp r0,#0;beq c0_out;"
+                      f"ldr r1,[r0];cmp r1,r5;beq c0_pg_t;"
+                      f"str r5,[r0];dmb ish;"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#128;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"{n(STRIP_REFRESH_DIM)}"
+                      f"c0_pg_t:mov r0,r5;{fn('imenu_pose_title')}b c0_out;c0_npg:")
+    codes['imenu_strip_cb0'] = f'''push {{r4-r8,lr}};mov r4,r0;mov r8,r1;
         {fn('imenu_state')}cmp r0,#0;beq c0_out;mov r7,r0;ldr r6,[r7,#{STRIP_EXT}];
         {cb0_cases}
-        c0_out:pop {{r4-r7,pc}};'''
+        c0_out:pop {{r4-r8,pc}};'''
 
     # imenu_strip_cb1(r0=bot_idx, r1=top_idx): front dial live update on double-row strips.
     # Deferred SD save: sets STRIP_DIRTY, flushed once on State-2 exit.
@@ -1422,10 +1460,23 @@ def add(plan):
                       f"ldr r1,[r5,#64];cmp r1,r4;beq c1_out;"
                       f"str r4,[r5,#64];dmb ish;{plut_prev_cb1}"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#1;str r0,[r7,#{STRIP_DIRTY}];b c1_out;c1_np:")
-    codes['imenu_strip_cb1'] = f'''push {{r4-r7,lr}};mov r4,r1;
+    if 'pose' in by_key:
+        # Top row: pose 0..4 inside active category (bot_idx r8 in 1..6).
+        cb1_cases += (f"cmp r6,#{by_key['pose']['code']};bne c1_npg;"
+                      f"cmp r4,#4;bhi c1_out;"
+                      f"{c('r1', STRIP_TOP)}movs r2,#7;"
+                      f"c1_pgl:str r4,[r1,#8];adds r1,#20;subs r2,#1;bne c1_pgl;"
+                      f"cmp r8,#0;beq c1_out;cmp r8,#6;bhi c1_out;"
+                      f"subs r1,r8,#1;movs r3,#5;mla r5,r1,r3,r4;adds r5,r5,#1;"
+                      f"{n(fns['pose']['pose_get'])}cmp r0,#0;beq c1_out;"
+                      f"ldr r1,[r0];cmp r1,r5;beq c1_pg_t;"
+                      f"str r5,[r0];dmb ish;"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#128;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"c1_pg_t:mov r0,r5;{fn('imenu_pose_title')}b c1_out;c1_npg:")
+    codes['imenu_strip_cb1'] = f'''push {{r4-r8,lr}};mov r4,r1;mov r8,r0;
         {fn('imenu_state')}cmp r0,#0;beq c1_out;mov r7,r0;ldr r6,[r7,#{STRIP_EXT}];
         {cb1_cases}
-        c1_out:pop {{r4-r7,pc}};'''
+        c1_out:pop {{r4-r8,pc}};'''
 
     # imenu_strip_cb3(r0=bot_idx) -> 1 when bottom row should be dimmed (grain/soft OFF), else 0.
     cb3_cases = ''
@@ -1448,6 +1499,9 @@ def add(plan):
     if 'stamp' in by_key:
         cb4_cases += (f"cmp r4,#{by_key['stamp']['code']};bne c4_nd;"
                       f"{n(fns['stamp']['stamp_get'])}cmp r0,#0;beq c4_dim;ldr r0,[r0];cmp r0,#0;beq c4_dim;b c4_ok;c4_nd:")
+    if 'pose' in by_key:
+        cb4_cases += (f"cmp r4,#{by_key['pose']['code']};bne c4_npg;"
+                      f"{n(fns['pose']['pose_get'])}cmp r0,#0;beq c4_dim;ldr r0,[r0];cmp r0,#0;beq c4_dim;b c4_ok;c4_npg:")
     codes['imenu_strip_cb4'] = f'''push {{r4,lr}};{fn('imenu_state')}cmp r0,#0;beq c4_ok;ldr r4,[r0,#{STRIP_EXT}];
         {cb4_cases}
         c4_ok:movs r0,#0;pop {{r4,pc}};
@@ -1588,13 +1642,20 @@ def add(plan):
             movw r7,#{b['slot']};b sd_finish;sd_nfc:'''
     if 'pose' in by_key:
         b = by_key['pose']
+        # Double-row strip: Bottom = OFF + 6 categories (wrap=1), Top = 5 poses per category (wrap=1).
         sd_branches += f'''cmp r6,#{b['code']};bne sd_npg;
-            movs r0,#0;{n(fns['pose']['pose_get'])}cmp r0,#0;it ne;ldrne r0,[r0];
-            cmp r0,#{b['count'] - 1};it hi;movhi r0,#0;
-            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r0,r2,[r1,#4];str r3,[r1,#12];
-            movs r0,#4;{n(STRIP_SET_TYPE)}
-            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
-            movs r0,#{b['count']};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movs r5,#0;movs r7,#0;movs r8,#0;{n(fns['pose']['pose_get'])}cmp r0,#0;beq sd_pg0;
+            ldr r5,[r0];cmp r5,#30;it hi;movhi r5,#0;
+            cmp r5,#0;beq sd_pg0;
+            subs r0,r5,#1;movs r1,#5;udiv r8,r0,r1;mls r7,r8,r1,r0;adds r8,r8,#1;
+            sd_pg0:str r5,[sp,#4];
+            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#1;strd r8,r2,[r1,#4];str r3,[r1,#12];
+            movs r0,#3;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb4'] | 1)}str r0,[sp];
+            {c('r0', f['imenu_strip_cb0'] | 1)}{c('r1', f['imenu_strip_cb1'] | 1)}{c('r2', STRIP_CB2_STOCK)}{c('r3', f['imenu_strip_cb3'] | 1)}{n(STRIP_SET_CBS)}
+            {c('r0', STRIP_TOP)}movs r1,#7;movs r2,#5;movs r3,#1;{c('r8', b['pose_top_ptrs'])}
+            sd_pgl:ldr r10,[r8],#4;str r2,[r0,#0];strb r3,[r0,#4];str r7,[r0,#8];str r3,[r0,#12];str r10,[r0,#16];adds r0,#20;subs r1,#1;bne sd_pgl;
+            movs r0,#0;str r0,[sp];movs r0,#7;movs r1,#1;{c('r2', b['bot_ids'])}{c('r3', STRIP_TOP)}{n(STRIP_SET_ITEMS_2ROW)}
             movw r7,#{b['slot']};b sd_finish;sd_npg:'''
     plut_finish_title = (
         (f"cmp r6,#{by_key['plut']['code']};bne sd_t_np3;ldr r0,[sp,#4];{fn('imenu_plut_title')}b sd_t_done;sd_t_np3:"
@@ -1603,8 +1664,10 @@ def add(plan):
            if 'np3' in by_key else 'sd_t_cam:')
         + (f"cmp r6,#{by_key['cloud_cam']['code']};bne sd_t_fcam;ldr r0,[sp,#4];{fn('imenu_cam_title')}b sd_t_done;sd_t_fcam:"
            if 'cloud_cam' in by_key else 'sd_t_fcam:')
-        + (f"cmp r6,#{by_key['film_cam']['code']};bne sd_t_std;ldr r0,[sp,#4];cmp r0,#0;it ne;addne r0,r0,#16;{fn('imenu_cam_title')}b sd_t_done;sd_t_std:"
-           if 'film_cam' in by_key else 'sd_t_std:')
+        + (f"cmp r6,#{by_key['film_cam']['code']};bne sd_t_pose;ldr r0,[sp,#4];cmp r0,#0;it ne;addne r0,r0,#16;{fn('imenu_cam_title')}b sd_t_done;sd_t_pose:"
+           if 'film_cam' in by_key else 'sd_t_pose:')
+        + (f"cmp r6,#{by_key['pose']['code']};bne sd_t_std;ldr r0,[sp,#4];{fn('imenu_pose_title')}b sd_t_done;sd_t_std:"
+           if 'pose' in by_key else 'sd_t_std:')
     )
     codes['imenu_strip_dispatch'] = f'''mov r4,r0;push {{r5-r10,lr}};sub sp,#8;
         {n(CURRENT)}cmp r0,#{SLOTS - 1};bhi sd_stock;
@@ -1629,7 +1692,7 @@ def add(plan):
     # index, r4 = stock item kind. For Photo LUT, map r7 through STRIP_VALS[] -> slot, update the
     # strip title immediately on every D-pad / touch / dial move (before OK is pressed), and jump
     # to STRIP_MOVE_DONE (0x103DF1F0) so stock does not overwrite our dynamic title.
-    if 'plut' in by_key or 'np3' in by_key or 'cloud_cam' in by_key or 'film_cam' in by_key:
+    if 'plut' in by_key or 'np3' in by_key or 'cloud_cam' in by_key or 'film_cam' in by_key or 'pose' in by_key:
         sm_plut = (
             f"cmp r1,#{by_key['plut']['code']};bne sm_chk_np3;"
             f"ldr r1,[r0,#{STRIP_CNT}];cmp r7,r1;bhs sm_p_zero;"
@@ -1655,10 +1718,18 @@ def add(plan):
              f"mov r0,r7;cmp r0,#16;it hi;movhi r0,#0;{fn('imenu_cam_title')}"
              f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}sm_chk_fcam:"
              if 'cloud_cam' in by_key else 'sm_chk_fcam:')
-            + (f"cmp r1,#{by_key['film_cam']['code']};bne sm_done;"
+            + (f"cmp r1,#{by_key['film_cam']['code']};bne sm_chk_pose;"
                f"mov r0,r7;cmp r0,#16;it hi;movhi r0,#0;cmp r0,#0;it ne;addne r0,r0,#16;{fn('imenu_cam_title')}"
+               f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}sm_chk_pose:"
+               if 'film_cam' in by_key else 'sm_chk_pose:')
+            + (f"cmp r1,#{by_key['pose']['code']};bne sm_done;"
+               f"mov r0,r7;cmp r0,#6;bhi sm_pg_zero;cmp r0,#0;beq sm_pg_zero;"
+               f"mov r1,r6;cmp r1,#4;it hi;movhi r1,#0;"
+               f"subs r0,r0,#1;movs r2,#5;mla r0,r0,r2,r1;adds r0,r0,#1;b sm_pg_go;"
+               f"sm_pg_zero:movs r0,#0;"
+               f"sm_pg_go:{fn('imenu_pose_title')}"
                f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}"
-               if 'film_cam' in by_key else '')
+               if 'pose' in by_key else '')
         )
         codes['imenu_strip_move'] = f'''push {{r0-r3,lr}};
             {fn('imenu_state')}cmp r0,#0;beq sm_done;

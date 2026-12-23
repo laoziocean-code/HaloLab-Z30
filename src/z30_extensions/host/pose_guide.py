@@ -3,16 +3,17 @@
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Host reference model and compact vector template pack for Pose Guide live-view overlay.
 
-Draws smooth, crisp 2px dashed human-pose outlines sourced from CC0 Openclipart
-vectors (host/pose_guide_data.py) directly onto the 720x480 RGBA live-view image
-surface (y-down in memory, matching aspect/mask.py's IMAGE_SLOT = 0xC18200C0).
-Supports Auto gravity-sensor orientation (POSE_BYTE = 0xC1D413A8) with CCW/CW
-rotation and aspect-profile letterboxing. Never modifies JPEG or NEF output files.
+Draws smooth, crisp 2px dashed human-pose outlines (30 Xiaohongshu-style female poses
+across 6 categories x 5 poses in host/pose_guide_data.py) directly onto the 720x480 RGBA
+live-view image surface (y-down in memory, matching aspect/mask.py's IMAGE_SLOT = 0xC18200C0).
+Supports Auto gravity-sensor orientation (POSE_BYTE = 0xC1D413A8) with CCW/CW rotation,
+vertical 2:3 feet-flush leg-lengthening framing, and aspect-profile letterboxing.
+Never modifies JPEG or NEF output files.
 
 Wire format (little-endian, read directly by modules/pose_guide/pose_guide.c):
   Header:
     u16 magic (0x5047 = 'GP')
-    u16 count (number of non-OFF poses: 6)
+    u16 count (number of non-OFF poses: 30)
     u16 offsets[count] (byte offset from start of table to each pose record)
   Pose record:
     u16 seg_count (number of line segments, each 4 x u16: x0, y0, x1, y1 in 0..1000)
@@ -31,34 +32,110 @@ COORD_MAX = 1000
 
 TABLE_MAGIC = 0x5047  # 'GP'
 
+POSE_CAT_COUNT = 6
+POSES_PER_CAT = 5
+POSE_ACTIVE_COUNT = POSE_CAT_COUNT * POSES_PER_CAT  # 30
+
 POSE_OFF = 0
+# Backward-compatible category anchor aliases
 POSE_HALF = 1
-POSE_FULL = 2
-POSE_SIDE = 3
-POSE_SEATED = 4
-POSE_COUPLE = 5
-POSE_FASHION = 6
-POSE_OVERHEAD = POSE_FASHION  # backward-compatible alias
+POSE_SIDE = 6
+POSE_FULL = 11
+POSE_SEATED = 16
+POSE_FASHION = 21
+POSE_COUPLE = 26
+POSE_OVERHEAD = POSE_FASHION
+
+POSE_CAT_NAMES = ('Cute', 'Mood', 'Stand', 'Cafe', 'Street', 'Beach')
+POSE_CAT_LABELS_ZH = (
+    ('怼脸甜妹', '近臉甜妹'),
+    ('氛围侧颜', '氛圍側顏'),
+    ('显腿站姿', '顯腿站姿'),
+    ('探店坐姿', '探店坐姿'),
+    ('街拍动态', '街拍動態'),
+    ('海边旅拍', '海邊旅拍'),
+)
+POSE_CAT_SHORT = ('CUTE', 'MOOD', 'TALL', 'CAFE', 'WALK', 'SEA')
 
 POSE_NAMES = (
     'OFF',
-    'Half Body',
-    'Full Body',
+    # 1. Cute (1..5)
+    'Chin Rest',
+    'Tilt Peace',
+    'Cup Cheeks',
+    'Cheek Heart',
+    'Shy Smile',
+    # 2. Mood (6..10)
     'Side Profile',
-    'Seated',
-    'Couple',
-    'Fashion',
+    'Shade Sun',
+    'Tuck Hair',
+    'Sunglasses',
+    'Hold Flowers',
+    # 3. Stand (11..15)
+    'S-Curve Hip',
+    'Cross Step',
+    'Lift Foot',
+    'Wall Lean',
+    'Lean Forward',
+    # 4. Cafe (16..20)
+    'Table Chin',
+    'Blow Coffee',
+    'Window Gaze',
+    'Chair Stretch',
+    'Step Sit',
+    # 5. Street (21..25)
+    'Crosswalk',
+    'Twirl Skirt',
+    'Walk Snap',
+    'Street Squat',
+    'Light Jump',
+    # 6. Beach (26..30)
+    'Hat Lookback',
+    'Wave Skirt',
+    'Back Arms',
+    'Beach Knees',
+    'Sun Stretch',
 )
 POSE_LABELS_ZH = (
     ('关闭', '關閉'),
-    ('半身人像', '半身人像'),
-    ('全身显高', '全身顯高'),
-    ('侧颜剪影', '側顏剪影'),
-    ('坐姿构图', '坐姿構圖'),
-    ('情侣双人', '情侶雙人'),
-    ('时尚街拍', '時尚街拍'),
+    # 1. Cute (1..5)
+    ('单手托腮', '單手托腮'),
+    ('歪头比耶', '歪頭比耶'),
+    ('双手捧脸', '雙手捧臉'),
+    ('脸颊比心', '臉頰比心'),
+    ('捂嘴偷笑', '掩嘴偷笑'),
+    # 2. Mood (6..10)
+    ('侧颜回眸', '側顏回眸'),
+    ('伸手遮阳', '伸手遮陽'),
+    ('耳后撩发', '耳後撩髮'),
+    ('墨镜拉低', '墨鏡拉低'),
+    ('捧花半身', '捧花半身'),
+    # 3. Stand (11..15)
+    ('叉腰S弯', '叉腰S彎'),
+    ('交叉步显高', '交叉步顯高'),
+    ('俏皮翘脚', '俏皮翹腳'),
+    ('靠墙单腿', '靠牆單腿'),
+    ('俏皮前倾', '俏皮前傾'),
+    # 4. Cafe (16..20)
+    ('趴桌托腮', '趴桌托腮'),
+    ('捧杯吹气', '捧杯吹氣'),
+    ('窗边侧望', '窗邊側望'),
+    ('椅子斜伸腿', '椅子斜伸腿'),
+    ('台阶托腮坐', '台階托腮坐'),
+    # 5. Street (21..25)
+    ('过街回眸', '過街回眸'),
+    ('提裙转圈', '提裙轉圈'),
+    ('漫步抓拍', '漫步抓拍'),
+    ('街头蹲拍', '街頭蹲拍'),
+    ('轻盈跳起', '輕盈跳起'),
+    # 6. Beach (26..30)
+    ('扶帽回眸', '扶帽回眸'),
+    ('提裙踩浪', '提裙踩浪'),
+    ('背影张臂', '背影張臂'),
+    ('沙滩抱膝', '沙灘抱膝'),
+    ('逆光伸懒腰', '逆光伸懶腰'),
 )
-POSE_COUNT = len(POSE_NAMES)  # 7 (0=OFF, 1..6 active poses)
+POSE_COUNT = len(POSE_NAMES)  # 31 (0=OFF, 1..30 active poses)
 
 ORIENT_AUTO = 0
 ORIENT_HORIZONTAL = 1
@@ -96,22 +173,27 @@ ASPECT_RATIOS = (
 __all__ = [
     'ASPECT_RATIOS', 'CANVAS_H', 'CANVAS_W', 'COLOR_SHADOW', 'COLOR_WHITE', 'COORD_MAX',
     'DASH_ON', 'DASH_PERIOD', 'ORIENT_AUTO', 'ORIENT_HORIZONTAL', 'ORIENT_LABELS_ZH',
-    'ORIENT_NAMES', 'ORIENT_VERTICAL', 'POSE_COUNT', 'POSE_COUPLE', 'POSE_FASHION',
-    'POSE_FULL', 'POSE_HALF', 'POSE_LABELS_ZH', 'POSE_NAMES', 'POSE_OFF', 'POSE_OVERHEAD',
-    'POSE_SEATED', 'POSE_SIDE', 'POSE_TEMPLATES', 'RENDER_CCW', 'RENDER_CW', 'RENDER_HORIZ',
-    'Seg', 'TABLE_MAGIC', 'active_viewport_rect', 'draw_pose', 'fit_square_box',
+    'ORIENT_NAMES', 'ORIENT_VERTICAL', 'POSE_ACTIVE_COUNT', 'POSE_CAT_COUNT',
+    'POSE_CAT_LABELS_ZH', 'POSE_CAT_NAMES', 'POSE_CAT_SHORT', 'POSE_COUNT', 'POSE_COUPLE',
+    'POSE_FASHION', 'POSE_FULL', 'POSE_HALF', 'POSE_LABELS_ZH', 'POSE_NAMES', 'POSE_OFF',
+    'POSE_OVERHEAD', 'POSE_SEATED', 'POSE_SIDE', 'POSE_TEMPLATES', 'POSES_PER_CAT',
+    'RENDER_CCW', 'RENDER_CW', 'RENDER_HORIZ', 'Seg', 'TABLE_MAGIC',
+    'active_viewport_rect', 'draw_pose', 'fit_pose_box', 'fit_square_box',
     'pack_templates', 'resolve_render_orient', 'verify_template_table',
 ]
 
 
 def pack_templates() -> bytes:
-    """Serialize all 6 active pose templates into the compact binary table."""
+    """Serialize all 30 active pose templates into the compact binary table."""
     count = len(POSE_TEMPLATES)
     header_size = (4 + count * 2 + 3) & ~3
     body = bytearray()
     offsets: list[int] = []
     for segs in POSE_TEMPLATES:
-        offsets.append(header_size + len(body))
+        off = header_size + len(body)
+        if off > 0xFFFF:
+            raise ValueError(f'Pose template offset exceeds u16 limit: {off}')
+        offsets.append(off)
         body += struct.pack('<HH', len(segs), 0)
         for x0, y0, x1, y1 in segs:
             body += struct.pack('<4H', x0, y0, x1, y1)
@@ -149,6 +231,30 @@ def fit_square_box(rect: tuple[int, int, int, int]) -> tuple[int, int, int]:
     side = (min(rw, rh) * 96) // 100
     ox = x0 + (rw - side) // 2
     oy = y0 + (rh - side) // 2
+    return ox, oy, side
+
+
+def fit_pose_box(rect: tuple[int, int, int, int], render_ori: int) -> tuple[int, int, int]:
+    """Orientation-aware pose framing box (ox, oy, side) matching modules/pose_guide/pose_guide.c.
+
+    - Horizontal: centered square (96% of min(rw, rh)).
+    - Vertical CCW/CW: taller leg-lengthening framing with feet flush near the bottom edge
+      (r0x=0 for CCW -> x0 + pad_bot; r0x=1000 for CW -> x1 - side - pad_bot).
+    """
+    if render_ori == RENDER_HORIZ:
+        return fit_square_box(rect)
+    x0, y0, x1, y1 = rect
+    rw = x1 - x0
+    rh = y1 - y0
+    s_max_w = (rw * 92) // 100
+    s_max_h = (rh * 112) // 100
+    side = s_max_w if s_max_w < s_max_h else s_max_h
+    oy = y0 + int((rh - side) / 2)  # match C truncate-toward-zero when side > rh
+    pad_bot = (rw * 3) // 100
+    if render_ori == RENDER_CCW:
+        ox = x0 + pad_bot
+    else:
+        ox = x1 - side - pad_bot
     return ox, oy, side
 
 
@@ -234,12 +340,12 @@ def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_AUTO,
               aspect_idx: int = 0, *, sensor_pose: int = 0,
               width: int = CANVAS_W, height: int = CANVAS_H,
               erase: bool = False) -> tuple[int, int, int, int] | None:
-    """Render (or erase) pose_id (1..6) onto a width*height*4 RGBA8888 bytearray."""
+    """Render (or erase) pose_id (1..30) onto a width*height*4 RGBA8888 bytearray."""
     if not (1 <= pose_id < POSE_COUNT):
         return None
     render_ori = resolve_render_orient(orient, sensor_pose)
     rect = active_viewport_rect(aspect_idx, width, height)
-    ox, oy, side = fit_square_box(rect)
+    ox, oy, side = fit_pose_box(rect, render_ori)
     if side < 16:
         return None
     segs = POSE_TEMPLATES[pose_id - 1]

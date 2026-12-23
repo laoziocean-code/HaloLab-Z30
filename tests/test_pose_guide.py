@@ -28,8 +28,8 @@ class HostPoseGuideTests(unittest.TestCase):
     def test_template_table_compact_and_valid(self):
         blob = host.pack_templates()
         info = host.verify_template_table(blob)
-        self.assertEqual(info['poses'], 6)
-        self.assertLess(info['bytes'], 8192)
+        self.assertEqual(info['poses'], 30)
+        self.assertLess(info['bytes'], 40000)
         self.assertTrue(all(c >= 12 for c in info['segment_counts']))
 
     def test_payload_hash_matches(self):
@@ -126,12 +126,14 @@ class NativePoseGuideParityTests(unittest.TestCase):
             return uc.reg_read(UC_ARM_REG_R0)
 
         cases = (
-            (1, host.ORIENT_HORIZONTAL, 0, 0),  # Half Body, Horizontal, 3:2
-            (2, host.ORIENT_HORIZONTAL, 1, 0),  # Full Body, Horizontal, 4:3
-            (3, host.ORIENT_VERTICAL,   0, 1),  # Side Profile, Vertical CCW, 3:2
-            (4, host.ORIENT_AUTO,       5, 2),  # Seated, Auto CW, 2.39:1
-            (5, host.ORIENT_AUTO,       6, 0),  # Couple, Auto Horiz, 65:24
-            (6, host.ORIENT_VERTICAL,   2, 2),  # Fashion, Vertical CW, 5:4
+            (1, host.ORIENT_HORIZONTAL, 0, 0),   # 1-1 Cute Chin Rest, Horizontal, 3:2
+            (1, host.ORIENT_VERTICAL,   0, 1),   # 1-1 Cute Chin Rest, Vertical CCW, 3:2
+            (12, host.ORIENT_VERTICAL,  0, 1),   # 3-2 Stand Cross Step, Vertical CCW (feet flush)
+            (12, host.ORIENT_VERTICAL,  0, 2),   # 3-2 Stand Cross Step, Vertical CW (feet flush)
+            (15, host.ORIENT_HORIZONTAL, 1, 0),  # 3-5 Stand Lean Forward, Horizontal, 4:3
+            (19, host.ORIENT_AUTO,      5, 2),   # 4-4 Cafe Chair Stretch, Auto CW, 2.39:1
+            (21, host.ORIENT_AUTO,      6, 0),   # 5-1 Street Crosswalk, Auto Horiz, 65:24
+            (30, host.ORIENT_VERTICAL,  2, 2),   # 6-5 Beach Sun Stretch, Vertical CW, 5:4
         )
         empty = bytes(surf_sz)
         for pose_id, orient, asp, spose in cases:
@@ -190,7 +192,11 @@ class PoseGuideBuildTests(unittest.TestCase):
         pg = report['features']['pose_guide']
         self.assertEqual(pg['payload_bytes'], payload.SIZE)
         self.assertEqual(pg['payload_sha256'], payload.SHA256)
-        self.assertLess(pg['template_bytes'], 8192)
+        self.assertLess(pg['template_bytes'], 40000)
+        pgc = report['features']['pose_guide_control']
+        self.assertEqual(len(pgc['categories']), 6)
+        self.assertEqual(len(pgc['poses']), 31)
+        self.assertIn('pose_ptrs', pgc)
         imenu = report['features']['imenu_page2']
         keys = [item['key'] for item in imenu['items']]
         self.assertIn('pose', keys)
