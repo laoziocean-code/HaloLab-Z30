@@ -4,21 +4,21 @@
 """Dual Simulated Camera v4 4-page menu (16 Cloud + 16 Film, WYSIWYG auto-save, master switch).
 
 Pages (zero extra dedicated slots beyond cam_root = fnkey4 [115]):
-  - ROOT     (994, 8 rows full screen):
+  - ROOT     (1001, 8 rows full screen):
       0: Simulated Camera (ON / OFF -> Pause/Resume + stock silent mode restore)
-      1: Cloud Camera     (-> 995, live name or '—')
-      2: Film Camera      (-> 998, live name or '—')
-      3: Camera Settings  (-> 996, 12-row scrolling hub)
+      1: Cloud Camera     (-> 1002, live name or '—')
+      2: Film Camera      (-> 1004, live name or '—')
+      3: Camera Settings  (-> 1003, 12-row scrolling hub)
       4: Vignette         (cycle OFF/Low/Mid/High, auto-save)
       5: Light Leak       (cycle OFF/Subtle/Warm/Random, auto-save)
       6: White Frame      (cycle OFF/Bar/Polaroid, auto-save)
       7: Brand Watermark  (Decision 3 cycle: OFF -> recommended -> other 9 -> OFF, auto-save)
-  - CLOUD    (995, 16 rows scrolling, 8/screen): Cloud 01..16 (Z30/NP3/B01..B16.YF4)
-  - SETTINGS (996, up to 12 rows scrolling, 8/screen):
+  - CLOUD    (1002, 16 rows scrolling, 8/screen): Cloud 01..16 (Z30/NP3/B01..B16.YF4)
+  - SETTINGS (1003, up to 12 rows scrolling, 8/screen):
       0..9: 10 native module pages (LUT/strength/NP3/skin/soft/halation/grain/aspect/stamp/sound)
         10: Shutter Vol (cycle 100/150/200/25/50/75%, auto-save)
         11: Reset Defaults (restore active camera to ROM factory defaults)
-  - FILM     (998, 16 rows scrolling, 8/screen): Film 01..16 (Z30/LUT/LUT01..16.YF4)
+  - FILM     (1004, 16 rows scrolling, 8/screen): Film 01..16 (Z30/LUT/LUT01..16.YF4)
 
 Global refresh (cam_labels) ONLY writes cam_root (115); subpage labels are no-ops.
 """
@@ -32,10 +32,10 @@ from ..menu.layout import EMPTY_SLOT, MAX_ROWS, RESULT, SOUND_GROUP_INDEX, SUCCE
 from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
-ROOT_PAGE_INDEX = 994
-CLOUD_PAGE_INDEX = 995
-SETTINGS_PAGE_INDEX = 996
-FILM_PAGE_INDEX = 998
+ROOT_PAGE_INDEX = 1001
+CLOUD_PAGE_INDEX = 1002
+SETTINGS_PAGE_INDEX = 1003
+FILM_PAGE_INDEX = 1004
 VISIBLE = MAX_ROWS
 
 ROOT_ROWS = 8
@@ -159,7 +159,7 @@ SETTINGS = _PageMeta(
 
 
 def prepare(plan, f, resources, allocation_size, available_settings):
-    """Prepare ROOT (994), CLOUD (995), SETTINGS (996), and FILM (998)."""
+    """Prepare ROOT (1001), CLOUD (1002), SETTINGS (1003), and FILM (1004)."""
     for name, size in SIZES.items():
         f[name] = plan.alloc(bytes(size))
 
@@ -347,7 +347,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         'done:movs r0,#0;pop {r4-r7,pc};'
     )
 
-    # ROOT page draw (994): 8 rows full screen.
+    # ROOT page draw (1001): 8 rows full screen.
     codes['cam_page_labels'] = (
         f'push {{r4-r8,lr}};sub sp,#32;{c("r0", title)}{c("r1", ROOT_TITLE_SLOT)}movs r2,#0;{call("text")}'
         f'movs r5,#0;{c("r8", root_slot_tbl)}'
@@ -471,7 +471,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     codes.update(_list_codes('camsel', CLOUD_PAGE_INDEX, cloud_page_off, host.CLOUD_START, CLOUD_ROWS, cloud_title, 'CAM_CLOUD_IDS'))
     codes.update(_list_codes('camfilm', FILM_PAGE_INDEX, film_page_off, host.FILM_START, FILM_ROWS, film_title, 'CAM_FILM_IDS'))
 
-    # SETTINGS hub (996): 0..mod_count-1 native modules, vol_row_idx Shutter Vol, reset_row_idx Reset Defaults.
+    # SETTINGS hub (1003): 0..mod_count-1 native modules, vol_row_idx Shutter Vol, reset_row_idx Reset Defaults.
     codes['camset_rows'] = (
         'push {r4-r11,lr};mov r5,r0;'
         f'{c("r0", set_title)}{c("r1", SETTINGS_TITLE_SLOT)}movs r2,#0;{call("text")}'

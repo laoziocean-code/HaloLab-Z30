@@ -21,7 +21,7 @@ from ...host import halation as host
 from ..menu.slots import BLOCKS, shared_choice_multi
 from ..menu.ui import list_top
 
-PAGE_INDEX = 993   # 992 = cloud_np3_ui
+PAGE_INDEX = 1000  # 992 = cloud_np3_ui, 993..996 = star/precap/live/og, 999 = pose
 ROWS = 1
 STRENGTH_ROW = 0
 TITLE_SLOT, LABEL_SLOT, MARK_SLOT = shared_choice_multi('halation')

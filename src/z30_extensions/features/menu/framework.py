@@ -224,7 +224,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     if cam:
-        # Three pages (root 994, scrolling selector 995, settings hub 996, film list 998).
+        # Four pages (root 1001, scrolling selector 1002, settings hub 1003, film list 1004).
         sizes.update(ensure=sizes['ensure'] + 384, getter=sizes['getter'] + 192,
                      route=sizes['route'] + 192, action=sizes['action'] + 384,
                      render=sizes['render'] + 192)
@@ -339,6 +339,8 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     child_templates = {i: plan.alloc(struct.pack('<11I', (i << 16) | 2, 0, 0, 0, tables[i],
                                                 0, 0, 0, 0, 0, metas[i])) for i in own_indexes[1:]}
     def declare(index):
+        if index in tables or index in metas:
+            raise ValueError(f'Duplicate menu page index {index}')
         tables[index], metas[index] = plan.alloc(bytes(32)), plan.alloc(bytes(28))
         child_templates[index] = plan.alloc(struct.pack('<11I',
             (index << 16) | 2, 0, 0, 0, tables[index], 0, 0, 0, 0, 0, metas[index]))
