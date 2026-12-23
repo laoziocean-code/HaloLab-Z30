@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Execute the dormant coprocessor mailbox hooks (dsp_hook) against the stock code."""
 import runpy
 import shutil
@@ -24,10 +27,10 @@ REGS = None if Uc is None else (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_
 
 
 def research_features():
-    from z30_extensions.build import resolve_presets
+    from z30_extensions.build import CARD_FEATURES, resolve_presets
     _, features = resolve_presets('full')
     # the extension root holds 8 rows: the module host is the 9th without nef-menu
-    return [f for f in features if f != 'nef-menu']
+    return [f for f in features if f != 'nef-menu' and f not in CARD_FEATURES]
 
 
 @unittest.skipUnless(FIRMWARE.exists() and Uc, 'needs Z_30_0120.bin and Unicorn')

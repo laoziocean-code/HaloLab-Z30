@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 import io
 import json
 import tempfile
@@ -14,7 +17,8 @@ from z30_extensions.cli import choose_presets, main
 FULL = ['custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot', 'bitrate-slowmo-uncap',
         'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut',
         'film-grain', 'date-stamp', 'portrait-ui', 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker',
-        'focus-lock', 'iso-double-click', 'focal-length', 'nef-menu']
+        'focus-lock', 'iso-double-click', 'focal-length', 'nef-menu', 'starlight', 'pre-capture',
+        'live-photo', 'open-gate']
 
 
 class PresetTests(unittest.TestCase):

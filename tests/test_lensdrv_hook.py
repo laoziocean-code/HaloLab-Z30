@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Unicorn: the research lens drive hook (features/research/lensdrv_hook.py) on the stock EG.
 
 With the cell zero the builder runs as stock; with a callback in the cell it is called
@@ -19,9 +22,10 @@ except ImportError:                                   # pragma: no cover
 class LensDriveHookTest(unittest.TestCase):
     def setUp(self):
         from z30_extensions.container import extract_eg
-        from z30_extensions.build import build, resolve_presets
+        from z30_extensions.build import CARD_FEATURES, build, resolve_presets
         from z30_extensions.platform.z30_120 import BASE
         _, feats = resolve_presets('full')
+        feats = [f for f in feats if f not in CARD_FEATURES]
         feats = [f for f in feats if f not in ('gyro-evr', 'af-tracker', 'focus-lock', 'level-type-a')]
         self.eg, report = build(extract_eg(SOURCE.read_bytes()), feats, module_host=True, imu_hook=True, lensdrv_hook=True)
         self.BASE = BASE

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Menu text slots are owned per page (menu/slots.py SHARED_POOLS, check_refresh).
 
 The global refresh (menu `labels`) runs on every extension page draw. Before O4 it also
@@ -70,7 +73,7 @@ class PageTextTests(unittest.TestCase):
         from z30_extensions.build import build
         from z30_extensions.container import extract_eg
         cls.stock = extract_eg(SOURCE.read_bytes())
-        cls.image, cls.report = build(cls.stock, ['full', 'imenu-page2', 'photo-lut'], menu_tab=True)
+        cls.image, cls.report = build(cls.stock, ['full', 'imenu-page2', 'photo-lut', 'starlight'], menu_tab=True)
         features = cls.report['features']
         menu = features['menu_framework']
         cls.fn = {k: int(v, 16) & ~1 for k, v in menu['functions'].items()}
@@ -148,14 +151,18 @@ class PageTextTests(unittest.TestCase):
             self.assertEqual(written & POOLED, expected, index)
 
     def test_each_page_keeps_its_text_after_the_others_and_a_refresh(self):
+        # Strength is only accessible while a Photo LUT is selected.
+        lut_slot = self.report['features']['photo_lut_control']['state_offset']
         fresh = {}
         for page, address in self.pages.items():
             fx = self.fixture()
+            fx.set(lut_slot, 1)
             written = self.run_logged(fx, address)
             fresh[page] = {slot: fx.slots[slot] for slot in written & POOLED}
             self.assertTrue(fresh[page], page)
-        self.assertEqual(set(fresh), {'aftrk', 'cdisp', 'rednight', 'isodbl', 'soft', 'flock', 'skin', 'status', 'plut', 'plutst', 'np3'})
+        self.assertEqual(set(fresh), {'aftrk', 'cdisp', 'rednight', 'star', 'isodbl', 'soft', 'flock', 'skin', 'status', 'plut', 'plutst', 'np3'})
         fx = self.fixture()
+        fx.set(lut_slot, 1)
         order = list(self.pages)
         for page in order + order[::-1]:
             fx.call(self.pages[page])

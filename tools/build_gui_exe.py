@@ -1,6 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Build the GUI program for this platform into dist/; firmware is never bundled.
 
-usage: python tools/build_gui_exe.py [--version TEXT]
+usage: python tools/build_gui_exe.py [--version TEXT] [--builder-version X.Y.Z]
 
 Windows, Linux and macOS each build their own program (PyInstaller cannot
 cross-build); the release workflow runs this once per platform:
@@ -15,9 +18,16 @@ program is Apple silicon native (arm64), using a libkeystone.dylib compiled from
 Keystone 0.9.2 source. dist/build.json names the program and the archive for the
 workflow.
 
---version is the builder's own version and that of the z30_extensions bundled
-with it (the release workflow passes the tag, e.g. v0.5.0). Without it the
-program gets the checkout's short commit ('+' when tracked files changed).
+Two versions are stamped in, and they are independent:
+
+--version is the version of the z30_extensions bundled with the program (the
+firmware code; shown on the card status page of a WL.PATCH it builds). The
+release workflow passes the firmware tag the code is at (e.g. v0.9.0), else the
+checkout's short commit ('+' when tracked files changed) is used.
+
+--builder-version is the builder program's own version, X.Y.Z, released as
+builder-vX.Y.Z; it defaults to wl_builder.VERSION, with '+<commit>' appended
+for a local build. The builder checks for updates against builder releases only.
 
 The window (src/wl_builder) normally builds with the newest release tag's
 code, downloaded at run time, in a worker process started from this same
@@ -46,7 +56,8 @@ NAME = 'WonderLanternZ30'
 DIST = ROOT / 'dist'
 sys.path.insert(0, str(ROOT / 'src'))
 from z30_extensions.card import VERSION_FILE, source_version  # noqa: E402
-from wl_builder.app import BUILDER_VERSION_FILE  # noqa: E402
+from wl_builder import VERSION as BUILDER_VERSION  # noqa: E402
+from wl_builder.app import BUILDER_VERSION_FILE, CODE_VERSION_FILE  # noqa: E402
 
 # Standard library modules a downloaded version of z30_extensions may import even
 # though the bundled one (whose imports PyInstaller follows) does not.
@@ -111,6 +122,8 @@ def package(folder, licences):
                          (ROOT / 'licenses' / 'OFL-Noto-CJK.txt', 'OFL-Noto-CJK.txt'),
                          (ROOT / 'licenses' / 'Z7II-Extensions-MIT.txt', 'Z7II-Extensions-MIT.txt'),
                          (ROOT / 'licenses' / 'Z30-Direct-ISP-Tool-MIT.txt', 'Z30-Direct-ISP-Tool-MIT.txt'),
+                         (ROOT / 'licenses' / 'Z30-Direct-ISP-Tool-Whitebox-MIT-NC.txt',
+                          'Z30-Direct-ISP-Tool-Whitebox-MIT-NC.txt'),
                          (ROOT / 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
                          (python_licence(), 'Python-LICENSE.txt'),
                          (dist_info_file(PyInstaller, 'pyinstaller-*.dist-info', 'COPYING.txt'),
@@ -137,16 +150,22 @@ def package(folder, licences):
     return archive
 
 
-def version_file(version):
-    """The stamped version, in the build folder; plain ASCII so the status page can draw it."""
-    if not re.fullmatch(r'[0-9A-Za-z.+_-]{1,16}', version):
-        raise SystemExit(f'--version must be 1-16 characters of 0-9 A-Z a-z . + _ -: {version!r}')
+def version_file(version, builder_version):
+    """The stamped versions, in the build folder; plain ASCII so the status page can draw them.
+
+    Returns (z30_extensions' build_version.txt, wl_builder's builder_version.txt,
+    wl_builder's code_version.txt)."""
+    for flag, value in (('--version', version), ('--builder-version', builder_version)):
+        if not re.fullmatch(r'[0-9A-Za-z.+_-]{1,16}', value):
+            raise SystemExit(f'{flag} must be 1-16 characters of 0-9 A-Z a-z . + _ -: {value!r}')
     path = ROOT / 'build' / 'pyinstaller' / VERSION_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(version + '\n', encoding='utf-8')
     builder = path.with_name(BUILDER_VERSION_FILE)
-    builder.write_text(version + '\n', encoding='utf-8')
-    return path, builder
+    builder.write_text(builder_version + '\n', encoding='utf-8')
+    code = path.with_name(CODE_VERSION_FILE)
+    code.write_text(version + '\n', encoding='utf-8')
+    return path, builder, code
 
 
 # NSS loads its crypto modules (libsoftokn3, libfreebl3) at run time from its own
@@ -174,43 +193,29 @@ def keystone_library():
     raise SystemExit(f'No Keystone library next to {keystone.__file__}')
 
 
-def hald_master_nef():
-    """build/cloud_np3/Z30_HaldMaster_v2.NEF, downloaded and checked against its pinned SHA-256 if missing."""
-    from z30_extensions.host.cloud_np3 import service
-    path = ROOT / 'build' / 'cloud_np3' / service.HALD_NEF_NAME
-    if path.is_file() and service.is_genuine_hald_nef(path):
-        return path
-    print(f'Downloading {service.HALD_NEF_NAME} from {service.HALD_NEF_URL}')
-    try:
-        return service.download_hald_nef(dest_path=path)
-    except Exception as error:
-        raise SystemExit(f'Cannot get {service.HALD_NEF_NAME}: {error}')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--version', help='Version shown on the card status page (default: the git commit)')
+    parser.add_argument('--version', help='Version of the bundled firmware code, shown on the card status page '
+                                          '(default: the git commit)')
+    parser.add_argument('--builder-version', help=f'The builder program\'s own X.Y.Z (default: {BUILDER_VERSION}'
+                                                  '+<commit>)')
     args = parser.parse_args()
     version = args.version or source_version() or 'app'
-    print(f'Program version: {version} ({SYSTEM}-{ARCH})')
+    builder_version = args.builder_version or (
+        f'{BUILDER_VERSION}+{source_version().rstrip("+")}' if source_version() else BUILDER_VERSION)
+    print(f'Builder version: {builder_version}, bundled code: {version} ({SYSTEM}-{ARCH})')
     # Every data file in platform/ that build.py reads at run time.
     platform_data = [arg for path in sorted((PACKAGE / 'platform').glob('*'))
                      if path.suffix in ('.json', '.png')
                      for arg in ('--add-data', f'{path}{os.pathsep}z30_extensions/platform')]
-    cloud_np3_assets_dir = PACKAGE / 'host' / 'cloud_np3' / 'assets'
-    cloud_np3_asset_names = ('z30_hald_v2_template.nksc', 'z30_std_v2_base.npz')
-    cloud_np3_data = []
-    for asset_name in cloud_np3_asset_names:
-        asset_path = cloud_np3_assets_dir / asset_name
-        if not asset_path.is_file():
-            raise SystemExit(f'Missing Cloud NP3 asset: {asset_path}')
-        cloud_np3_data.extend(('--add-data', f'{asset_path}{os.pathsep}z30_extensions/host/cloud_np3/assets'))
-    # The 38 MB master Hald NEF is not in git: fetch the pinned release asset once (SHA-256 checked)
-    # into build/ and carry it in the program, so Cloud Color's NX engine works without a download.
-    hald_nef = hald_master_nef()
-    cloud_np3_data.extend(('--add-data', f'{hald_nef}{os.pathsep}z30_extensions/host/cloud_np3/assets'))
+    whitebox_assets = PACKAGE / 'host' / 'cloud_np3' / 'assets' / 'kaiji_fc_assets.npz'
+    if not whitebox_assets.is_file():
+        raise SystemExit(f'Missing Cloud Color asset: {whitebox_assets}')
+    cloud_np3_data = ['--add-data', f'{whitebox_assets}{os.pathsep}z30_extensions/host/cloud_np3/assets',
+                      '--add-data', f'{PACKAGE / "host" / "cloud_np3" / "presets"}{os.pathsep}'
+                                    'z30_extensions/host/cloud_np3/presets']
     switches, licences = backend()
-    package_version, builder_version = version_file(version)
+    package_version, builder_stamp, code_stamp = version_file(version, builder_version)
     # PyInstaller writes the onedir program to dist/NAME (and dist/NAME.app on macOS);
     # the archive holds one folder, NAME, with the program and its licences.
     for old in (DIST / NAME, DIST / f'{NAME}.app', DIST / 'macos'):
@@ -234,7 +239,9 @@ def main():
         '--collect-submodules', 'wl_builder',
         *[arg for name in STDLIB_FOR_DOWNLOADS for arg in ('--hidden-import', name)],
         '--add-data', f'{ROOT / "src" / "wl_builder" / "page.html"}{os.pathsep}wl_builder',
-        '--add-data', f'{builder_version}{os.pathsep}wl_builder',
+        '--add-data', f'{ROOT / "src" / "wl_builder" / "samples"}{os.pathsep}wl_builder/samples',
+        '--add-data', f'{builder_stamp}{os.pathsep}wl_builder',
+        '--add-data', f'{code_stamp}{os.pathsep}wl_builder',
         '--add-data', f'{PACKAGE / "builtin_luts.zip"}{os.pathsep}z30_extensions',
         '--add-data', f'{package_version}{os.pathsep}z30_extensions',
         # pywebview picks its backend at run time.
@@ -291,7 +298,8 @@ def main():
         drop_system_nss(folder)
     archive = package(folder, licences)
     (DIST / 'build.json').write_text(json.dumps(dict(
-        system=SYSTEM, arch=ARCH, version=version, program=str(program.relative_to(ROOT)),
+        system=SYSTEM, arch=ARCH, version=version, builder_version=builder_version,
+        program=str(program.relative_to(ROOT)),
         archive=str(archive.relative_to(ROOT))), indent=2) + '\n', encoding='utf-8')
     print(archive)
 

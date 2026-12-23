@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """The extension menu framework: one entry row in the stock setup menu, a root
 page listing the feature pages, an error popup, native direct rows in the photo
@@ -24,9 +25,9 @@ from .slots import BLOCKS, check_refresh, shared
 # is left out; a root that would hold a single category lists its members instead.
 # A None title marks a member that is always a root row (the sound's own group page).
 CATEGORIES = (('camera', None, ('cam', 'pose')),
-              ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl')),
+              ('photo', 'Photo', ('aspect', 'zebra', 'nef', 'isodbl', 'precap', 'live')),
               ('effects', 'Image effects', ('plut', 'plutst', 'np3', 'soft', 'skin', 'halation', 'grain', 'stamp')),
-              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'portrait')),
+              ('focus', 'Focus & display', ('trk3d', 'afcol', 'aftrk', 'flock', 'level', 'cdisp', 'rednight', 'star', 'portrait')),
               ('video', 'Video', ('bitrate', 'gyro')),
               ('sound', None, ('sound',)),
               ('net', None, ('netpr',)),     # v96: network priority, always a root row
@@ -47,11 +48,13 @@ STATUS_INDEX = 974
 # The status page only shows information: no row opens a page or changes a setting
 # (2026-11-25; the feature values are on the category pages).
 STATUS_FEATURES = ()
+# Project, author and repository come first, so they are on the first screen.
 STATUS_ROWS = (
+    'project', 'copyright', 'github',
     'card', 'version', 'features', 'settings',
     'battery', 'focal', 'temp', 'uptime',
     'pool', 'ui_state', 'log_export', 'log_auto',
-    'host', 'copyright', 'project',
+    'host',
 )
 STATUS_SLOTS = tuple(base + i for name in ('status', 'status2', 'status3')
                      for base, size in [BLOCKS[name]] for i in range(size))
@@ -67,7 +70,7 @@ STATUS_LABEL_SLOTS = {row: STATUS_SCREEN_LABELS[i % MAX_ROWS] for i, row in enum
 STATUS_VALUE_SLOTS = {row: STATUS_SCREEN_VALUES[i % MAX_ROWS] for i, row in enumerate(STATUS_ROWS)}
 STATUS_TEXTS = dict(
     title='Status', card='Card file', host='Host', version='Version',
-    features='Features', settings='Settings', copyright='Copyright', project='Project',
+    features='Features', settings='Settings', copyright='Copyright', project='Project', github='GitHub',
     battery='Battery', focal='Focal length', temp='Temp LSB', uptime='Uptime',
     pool='Image pool', ui_state='UI / View', log_export='Export log', log_auto='Auto log',
     loaded='Loaded', check='Check', built_in='Built in',
@@ -143,10 +146,12 @@ def seed_record(plan, menu_object, callback, name):
         plan.edit(record, struct.pack('<I', callback | 1), name)
 
 
-def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, halation=False, cam=False, pose=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, lut_sd=False, lut_cube_text=None, lut_size=17,
-        build_tag='dev', resident_id=None, feature_count=None):
+def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=False, aspect=False, zebra=False, stamp=False, grain=False, plut=False, soft=False, skin=False, halation=False, cam=False, pose=False, portrait=False, nef=False, gyro=False, trk3d=False, afcol=False, aftrk=False, flock=False, netpr=False, level=False, cdisp=False, rednight=False, star=False, isodbl=False, fnkey=False, imenu=False, wireless=False, aspect_trace=False, aspect_border=False, aspect_border_diagnostic=False, aspect_border_lease=False, aspect_mask=False, aspect_mask_trial=False, aspect_native_lv=False, precapture_probe=False, precapture=False, cmos_dump=False, cmos_trace=False, cmos_spi=False, cmos_window=False, live_photo=False, lut_sd=False, lut_cube_text=None, lut_size=17,
+        build_tag='dev', resident_id=None, feature_count=None, native_og=False, open_gate=False):
     if cdisp and level:
         raise ValueError('Custom DISP replaces the standalone Level type page: choose one')
+    if halation and rednight:
+        raise ValueError('halation and red-night share text slots 280..281: choose one')
     if pose and netpr:
         raise ValueError('pose-guide and net-priority share text slots 278..279: choose one')
     if lut_sd and (wireless or bitrate or precapture_probe):
@@ -158,13 +163,17 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     cmos_dump = cmos_dump or cmos_trace or cmos_spi or cmos_window
     if cmos_dump and (wireless or bitrate or precapture_probe or lut_sd):
         raise ValueError('CMOS data dump needs the independent experimental page slot')
+    if (precapture or live_photo) and not getattr(plan, 'card', False):
+        raise ValueError('Pre-capture and Live Photo need a card build')
+    if open_gate and cmos_dump:
+        raise ValueError('Open gate and the CMOS research pages are the same code: choose one')
     if wireless and bitrate:
         raise ValueError('Wireless research menu and bitrate menu currently share one owned page slot')
     if mods and modules:
         raise ValueError('The card Mods page and the research SD module host share one text slot block')
     bitrate = bitrate or wireless or precapture_probe or lut_sd or cmos_dump
     # A menu tab is always grouped, so its root has the status page even without feature pages.
-    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or halation or cam or pose or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or isodbl)
+    grouped = bool(menu_tab or modules or mods or bitrate or aspect or zebra or fnkey or imenu or stamp or grain or plut or soft or skin or halation or cam or pose or portrait or nef or gyro or trk3d or afcol or aftrk or flock or netpr or level or cdisp or rednight or star or isodbl or precapture or live_photo or open_gate)
     if not (sound or grouped):
         raise ValueError('The extension menu needs the shutter sound or at least one feature page')
     if sound:
@@ -217,10 +226,14 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     if cam:
-        # Three pages (root 994, scrolling selector 995, settings hub 996).
+        # Three pages (root 994, scrolling selector 995, settings hub 996, film list 998).
         sizes.update(ensure=sizes['ensure'] + 384, getter=sizes['getter'] + 192,
                      route=sizes['route'] + 192, action=sizes['action'] + 384,
                      render=sizes['render'] + 192)
+    if star:
+        sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
+                     route=sizes['route'] + 64, action=sizes['action'] + 128,
+                     labels=sizes['labels'] + 64, render=sizes['render'] + 64)
     if rednight:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
@@ -229,6 +242,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     if fnkey:
+        sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
+                     route=sizes['route'] + 64, action=sizes['action'] + 128)
+    for _ in filter(None, (precapture, live_photo, open_gate)):
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128)
     if imenu:
@@ -242,14 +258,14 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         sizes.update(ensure=sizes['ensure'] + 256, getter=sizes['getter'] + 128,
                      route=sizes['route'] + 128, action=sizes['action'] + 256,
                      render=sizes['render'] + 64)
-    has_picker = bool(soft or halation or grain or stamp or gyro or cdisp or pose)
+    has_picker = bool(zebra or soft or halation or grain or stamp or gyro or cdisp or pose or cmos_window or precapture or live_photo)
     if has_picker:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     # Research builds keep their single-purpose page inside the custom menu only.
     present = {key for key, on in dict(modules=modules, mods=mods, bitrate=bitrate, aspect=aspect, zebra=zebra, fnkey=fnkey, stamp=stamp, grain=grain, plut=plut, plutst=plut, np3=plut, soft=soft, skin=skin, halation=halation, cam=cam, pose=pose,
-               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, isodbl=isodbl, sound=sound and grouped).items() if on}
+               portrait=portrait, nef=nef, gyro=gyro, trk3d=trk3d, afcol=afcol, aftrk=aftrk, flock=flock, netpr=netpr, level=level, cdisp=cdisp, rednight=rednight, star=star, isodbl=isodbl, precap=precapture, live=live_photo, og=open_gate, sound=sound and grouped).items() if on}
     root_keys, categories = root_layout(present) if grouped else ([], [])
     card = bool(getattr(plan, 'card', False))
     status = None
@@ -274,8 +290,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      labels=sizes['labels'] + 32 * n)
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
+    if native_menus or cmos_window or open_gate:
+        sizes.update(row=1024 if open_gate else 768)
     if native_menus:
-        sizes.update(row=1024)
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
             sizes[f'init_{name}'] = 128
@@ -306,8 +323,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         status['strings']['version_value'] = text_resources.alloc(build_tag)
         status['features'] = total = feature_count if feature_count is not None else len(present)
         status['strings']['features_value'] = text_resources.alloc(f'{total} features', (f'{total} 项', f'{total} 項'))
-        status['strings']['copyright_value'] = text_resources.alloc('(c) 2026 CaCl2')
+        status['strings']['copyright_value'] = text_resources.alloc('CaCl2 & contributors')
         status['strings']['project_value'] = text_resources.alloc('Wonder Lantern Z30')
+        status['strings']['github_value'] = text_resources.alloc('WonderLantern')
         status['string'] = status['strings']['title']
     if sound:
         parts = shutter_sound.prepare(plan, text_resources, strings, grouped)
@@ -385,8 +403,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         else:
             from ..video import bitrate_ui as bu
         video = register('bitrate', bu, getattr(bu, 'ROWS', 4 if wireless or lut_sd else 3), restore=('bitrate_restore',),
-                         refresh_blocks=('video',),
-                         **(dict(cube_text=lut_cube_text, size=lut_size) if lut_sd else {}))
+                         refresh_blocks=('video',) + getattr(bu, 'REFRESH_BLOCKS', ()),
+                         **(dict(cube_text=lut_cube_text, size=lut_size) if lut_sd else {}),
+                         **(dict(native_og=True) if native_og and cmos_window else {}))
         video['default'] = video.get('default', 2)
     if grain and aspect:
         # Both write into the NEF crd XMP block at its closing 0x101B86B4: the aspect gate
@@ -398,15 +417,16 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         register('aspect', au, 7, restore=('aspect_restore', 'aspect_sync'), refresh_blocks=('aspect',), trace=aspect_trace,
                  border=aspect_border, border_diagnostic=aspect_border_diagnostic, border_lease=aspect_border_lease,
                  mask=aspect_mask, mask_trial=aspect_mask_trial, native_lv=aspect_native_lv)
-    if zebra:
-        from ..photo import zebra_ui as zu
-        register('zebra', zu, 2, restore=('zebra_restore',), refresh_blocks=('zebra',))
     if fnkey:
         # Experimental: which Fn button carries "Highlight display" (photo/fn_zebra.py). The
         # choice lives in the stock f2 lists; this page only holds the state and WL-FNKEY.CFG,
         # so it is in no category and no menu row opens it.
         from ..photo import fn_zebra as fk
-        register('fnkey', fk, fk.ROWS, restore=('fnkey_restore',), refresh_blocks=('fnkey', 'fnkey2', 'fnkey3'))
+        register('fnkey', fk, fk.ROWS, restore=('fnkey_restore',), star=star, hidden=precapture or live_photo,
+                 refresh_blocks=() if star or precapture or live_photo else ('fnkey', 'fnkey2', 'fnkey3'))
+    if star:
+        from ..liveview import starlight
+        register('star', starlight, starlight.ROWS)['draw'] = 'star_page_labels'
     if portrait:
         from ..portrait import menu as pm
         register('portrait', pm, pm.ROWS, restore=('portrait_restore',), refresh_blocks=('portrait',))
@@ -414,6 +434,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         from . import picker as pk
         register('picker', pk, pk.ROWS,
                  prepare=lambda: pk.prepare(plan, f, text_resources, allocation_size, metas[pk.PAGE_INDEX]))['draw'] = 'picker_page_labels'
+    if zebra:
+        from ..photo import zebra_ui as zu
+        register('zebra', zu, zu.ROWS, restore=('zebra_restore',), refresh_blocks=('zebra',))
     if stamp:
         from ..photo import date_stamp_ui as su
         register('stamp', su, su.ROWS, restore=('stamp_restore',), refresh_blocks=('stamp',))
@@ -428,7 +451,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         from ..photo import photo_lut_strength_ui as pst
         register('plutst', pst, pst.ROWS)
         from ..photo import cloud_np3_ui as np3u
-        register('np3', np3u, np3u.ROWS, restore=('np3_restore',))['draw'] = 'np3_rows'
+        register('np3', np3u, np3u.ROWS, restore=('np3_restore', 'color_restore'))['draw'] = 'np3_rows'
     if soft:
         from ..photo import soft_focus_ui as sf
         register('soft', sf, sf.ROWS, restore=('soft_restore',))['draw'] = 'soft_page_labels'
@@ -503,6 +526,19 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # ISO double press -> Auto ISO (v100): Enable / Disable, a row of the photo category.
         from ..photo import iso_double_click_ui as idu
         register('isodbl', idu, idu.ROWS, restore=('isodbl_restore',))
+    if precapture:
+        # Pre-capture (docs/jpeg-precapture-queue.md): OFF / 3 / 5 frames, a row of the photo category.
+        from ..research import precapture_ui as pcu
+        register('precap', pcu, pcu.ROWS, restore=('precap_restore',))
+    if live_photo:
+        # Live Photo (docs/live-photo.md): OFF / ON, a row of the photo category.
+        from ..research import live_photo_ui as lpu
+        register('live', lpu, lpu.ROWS, restore=('live_restore',))
+    if open_gate:
+        # Open gate (docs/open-gate-32-readout.md): state only, its rows are in the stock frame size list.
+        from ..research import open_gate as og
+        register('og', og, og.ROWS, refresh_blocks=('open_gate',),
+                 prepare=lambda: og.prepare(plan, f, text_resources, allocation_size))
     if netpr:
         # Network priority (v96): always a root row; the IMU tick applies it.
         from ..connect import net_priority_ui as npu
@@ -534,6 +570,12 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
             by_key[key]['direct'] = True
         native.append(dict(name=name, object=page_object, first_row=stock_rows, keys=present,
                            select=f'select_{name}', ids=tuple(itertools.islice(native_ids, len(present)))))
+    if cmos_window or open_gate:
+        # Open gate rows in the stock Frame size/frame rate list (research/cmos_window.py).
+        from ..research import cmos_window as cw
+        native.append(dict(name='framesize', object=cw.FRAME_PAGE, first_row=cw.FRAME_ROWS, keys=(),
+                           select='select_framesize', custom=True,
+                           ids=tuple(itertools.islice(native_ids, len(cw.OG_LABELS)))))
     group = None
     if grouped:
         order = list(root_keys)
@@ -642,6 +684,8 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     owned_pages += [cat['index'] for cat in categories] + ([STATUS_INDEX] if status else [])
     codes['row'] = ui_text.row_code(f, SETUP_OBJECT, ENTRY_ID, owned_pages, native)
     for menu in native:
+        if menu.get('custom'):
+            continue
         # Stock menu leaves parent to the tab container, whose current child is the
         # menu the row was opened from, so back and a confirmed choice both return there.
         for key in menu['keys']:
@@ -716,6 +760,12 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         plan.edit(SETUP_META_SOURCE + 20, struct.pack('<I', (setup_header[5] & 0xFFFF0000) | 39), 'Settings row count with the extension entry')
         seed_record(plan, SETUP_OBJECT, f['setup_init'], 'Seed the extension entry before settings rows')
     for menu in native:
+        if menu.get('custom'):
+            if open_gate:
+                by_key['og']['frame_rows'] = og.install_frame_rows(plan, f, by_key['og'], menu)
+            else:
+                by_key['bitrate']['frame_rows'] = cw.install_frame_rows(plan, f, by_key['bitrate'], menu)
+            continue
         source = im.rom(im.words(menu['object'] + 40, 1)[0])
         header = im.words(source, 7)
         count = header[5] & 65535
@@ -1000,7 +1050,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                                                       label_slot=by_key[key]['root_slot'], page_index=by_key[key]['index'],
                                                       direct=hex(f[f'direct_{key}'] | 1))
                                                  for i, key in enumerate(menu['keys'])])
-                        for menu in native},
+                        for menu in native if not menu.get('custom')},
         'control_identifiers': {str(index): list(identifiers) for index, _, _, _, _, identifiers in page_specs},
         'setup_entry_id': hex(ENTRY_ID), 'settings_count': 39,
         'setup_entry_controls': {'ascii': hex(controls_address), 'utf16': hex(unicode_controls)},

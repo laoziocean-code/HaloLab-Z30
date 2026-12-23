@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Card-side Core API v5 glue for WL.PATCH.
 
@@ -245,10 +246,23 @@ def finish(plan):
         flags |= FLAG_MENU
 
     builtins = []
-    for key, priority in JPEG_BUILTINS:
-        report = plan.features.get(key)
-        if report and 'hook' in report and 'gate_entry' not in report:
-            builtins.append((priority, int(report['hook'], 16) | 1, key))
+    from ..photo import pipeline as photo_pipeline
+    pre_hooks = list(getattr(plan, 'jpeg_encode_hooks', ()))
+    pipe_active = 'photo_pipeline' in plan.features and photo_pipeline.CHAIN_ENABLED
+    if pipe_active and pre_hooks:
+        chained = photo_pipeline.gate_hooks(plan, pre_hooks)
+        builtins.append((20, chained[0] | 1, 'photo_pipeline'))
+        for key, priority in JPEG_BUILTINS:
+            if key in ('skin_soften', 'soft_focus', 'photo_lut', 'film_grain'):
+                continue
+            report = plan.features.get(key)
+            if report and 'hook' in report and 'gate_entry' not in report:
+                builtins.append((priority, int(report['hook'], 16) | 1, key))
+    else:
+        for key, priority in JPEG_BUILTINS:
+            report = plan.features.get(key)
+            if report and 'hook' in report and 'gate_entry' not in report:
+                builtins.append((priority, int(report['hook'], 16) | 1, key))
     if len(builtins) > MAX_JPEG_CBS:
         raise ValueError('Too many pre-JPEG clients')
     plan.put(state['jpeg_stage'], struct.pack('<I', len(builtins)) + b''.join(

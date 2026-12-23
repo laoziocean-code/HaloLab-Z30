@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Native text slots owned by the extension pages, one reserved block per page.
 
@@ -19,7 +20,9 @@ BLOCKS = dict(sound_group=(117, 1), zebra=(118, 7), stamp=(126, 19), sound=(145,
               # LUT strength page (photo/photo_lut_strength_ui.py): its root label and current value.
               plut_st=(14, 2),
               # Experimental Fn zebra key page (fn_zebra): no free run of 9 is left, so its
-              # labels, marks, title/root and current value take four small free runs.
+              # labels, marks, title/root and current value take four small free runs. The page is
+              # never shown. In builds with starlight, pre-capture or Live Photo it writes nothing
+              # and lends fnkey (starlight), fnkey2 and fnkey3's first slot (pre-capture, Live Photo).
               fnkey=(16, 3), fnkey2=(27, 3), fnkey3=(75, 2), fnkey4=(115, 1),
               # i-menu page 2 extension items (photo/imenu_page2.py): one label each.
               imenu=(19, 1), imenu2=(25, 1), imenu3=(39, 1), imenu4=(69, 1),
@@ -62,10 +65,8 @@ HIGH_BLOCKS = dict(
     rednight_root=(280, 1), rednight_value=(281, 1),
     # Cloud Color / NP3 Direct-ISP (photo/cloud_np3_ui.py): root + value, shares plut_rows + choice6 on open.
     np3_root=(282, 1), np3_value=(283, 1),
-    # Halation highlight soft-glow (photo/halation_ui.py): root + value, shares choice6 on open.
-    hal_root=(284, 1), hal_value=(285, 1),
-    # Virtual Film Camera (photo/camera_profile_ui.py): root label only, shares choice6 on open.
-    cam_root=(286, 1),
+    # Open gate rows appended to the stock Frame size/frame rate list (research/cmos_window.py).
+    open_gate=(284, 3),
     # The i menu's LUT strip title: "LUT: OFF" / "NN <name>" (photo/imenu_page2.py)
     plut_name=(287, 1),
     # f2 Fn1/Fn2 Photo LUT ASCII label (photo/fn_zebra.py), loaded with movw
@@ -101,12 +102,14 @@ SHARED_POOLS = dict(
     # Three- to six-row pages: Focus limit's title, six labels and six marks (its root label
     # 264 and current value 265 stay its own); the Status page's three info rows take labels.
     # The Photo LUT list takes two marks (276, 277) and the LUT strength page the skin shape.
-    choice6=dict(slots=(263, *range(266, 278)), pages=('flock', 'skin', 'status', 'plut', 'plutst', 'picker', 'netpr', 'rednight', 'np3', 'halation', 'cam', 'camsel', 'camset', 'camsave', 'camwmpos', 'pose')),
+    choice6=dict(slots=(263, *range(266, 278)), pages=('flock', 'skin', 'status', 'plut', 'plutst', 'picker', 'netpr', 'rednight', 'star', 'np3', 'halation', 'cam', 'camsel', 'camset', 'camsave', 'camwmpos', 'camfilm', 'pose')),
     # Photo LUT scrolling list rows (289..299): written only on open / draw / scroll, never in
     # global refresh. Shared with Custom DISP root + detail subpage so Custom DISP (981), its
     # detail subpage (989), and the shared choice picker (990, on choice6) are all mutually
-    # disjoint while stacked in the widget tree.
-    plut_rows=dict(slots=tuple(range(289, 300)), pages=('plut', 'cdisp', 'np3', 'camsel', 'camwmpos')),
+    # disjoint while stacked in the widget tree. The picker takes the last four for its 7th and
+    # 8th choice, which it writes only for a list that long (photo zebra threshold); Custom DISP
+    # opens it with at most six.
+    plut_rows=dict(slots=tuple(range(289, 300)), pages=('plut', 'cdisp', 'np3', 'picker', 'camsel', 'camwmpos', 'camfilm')),
 )
 _pooled = [slot for pool in SHARED_POOLS.values() for slot in pool['slots']]
 if len(set(_pooled)) != len(_pooled) or not set(_pooled) <= set(_high):

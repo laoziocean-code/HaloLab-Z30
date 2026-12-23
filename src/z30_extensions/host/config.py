@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Host reader/writer for the unified camera settings file (Z30/WL.CFG).
 
@@ -50,12 +51,15 @@ KNOWN_TAGS = {
     0x314D4957: 'imenu-page2 (page 1)',
     0x314C5057: 'photo-lut (v1)',
     0x324C5057: 'photo-lut',
-    0x31504E57: 'cloud-np3',
+    0x31504E57: 'cloud-color',
+    0x314C4357: 'color-mode',
     0x315A4C57: 'photo-zebra',
     0x31564C57: 'portrait-ui',
     0x31544C57: '3d-tracking',
     0x31424C57: 'bitrate-slowmo-uncap',
     0x31574C57: 'wireless-research',
+    0x31435057: 'pre-capture',
+    0x31504C57: 'live-photo',
 }
 
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Host reference and offline .cube -> .YF4 pre-expander for in-camera Photo LUT.
 
 Ports the 64 MiB full-domain YUV pre-expanded 3D LUT format from WonderLantern
@@ -1204,21 +1205,13 @@ def build_rgb65_isp_yf4_from_cube_text(cube_text, out_path, title=None, source='
 def build_yf4_from_np3(np3_path, out_path, title=None):
     """Convert a Nikon .NP3 recipe into a 1 KiB Direct-ISP RGB65 .YF4 (MP01 + HS01 + RG01).
 
-    0310 Flexible Color (0x0020) recipes use the 60-control NX Studio-calibrated EXPEED 6
-    basis directly (fast, zero-dependency, calibrated against Nikon NX Studio). Legacy 0300
-    and non-Flexible bases fall back to the 65^3 sRGB evaluator + RGB65 LM compiler.
+    Only 0310 Flexible Color recipes: same white-box engine as Cloud Color (cloud_np3/service.py).
     """
-    from . import np3, np3_basis
-    recipe = np3.read_np3(np3_path)
+    from .cloud_np3 import service
+    recipe, tables = service.compile_np3(np3_path)
     final_title = title or recipe['name'] or Path(np3_path).stem
-    if np3_basis.can_compile_flexible_basis(recipe):
-        mipu, hs01, rg01 = np3_basis.compile_np3_flexible_to_isp(recipe)
-        res = build_rgb65_isp_yf4_from_tables(mipu, hs01, rg01, out_path, title=final_title, source=str(np3_path))
-        res['compiler'] = 'flexible_basis'
-    else:
-        grid65 = np3.evaluate_np3_grid65(recipe)
-        res = build_rgb65_isp_yf4_from_grid65(grid65, out_path, title=final_title, source=str(np3_path))
-        res['compiler'] = 'grid65_lm'
+    res = build_rgb65_isp_yf4_from_tables(*tables, out_path, title=final_title, source=str(np3_path))
+    res['compiler'] = 'whitebox'
     res['source_size'] = 65
     res['isp_only'] = True
     res['payload_sha256'] = res['header_sha256']
@@ -1806,9 +1799,18 @@ def compile_grid65_to_rgb65_isp(
     tgt_diag65 = trilinear_cube_numpy(cube65_f, np.stack((s65, s65, s65), axis=-1))
     yt65 = 0.299 * tgt_diag65[:, 0] + 0.587 * tgt_diag65[:, 1] + 0.114 * tgt_diag65[:, 2]
     y_pre65 = np.interp(np.clip(yt65, 0.0, 1.0), b16_y[:idx_max], b16_x[:idx_max]) * y_scale
-    for k in range(RGB65_POINTS):
-        if u65[k] > 0.875 * y_scale_in:
-            y_pre65[k] = max(y_pre65[k], u65[k] * (y_scale / y_scale_in))
+    # Above the stock highlight shoulder the target says almost nothing (every input brighter than
+    # stock white is one sample), so the curve gets a floor there. The floor continues the curve's
+    # own slope from just below 0.875, never above the identity. A hard identity floor put a cliff
+    # into RG01 at 0.875 for looks whose highlights stop short of white (a faded top), which shows
+    # as a band in bright areas on the camera; looks that reach white keep a slope near 1.
+    k0 = int(np.searchsorted(u65, 0.875 * y_scale_in, side='right')) - 1
+    k1 = max(0, k0 - 4)
+    slope = (y_pre65[k0] - y_pre65[k1]) / max(u65[k0] - u65[k1], 1e-9)
+    slope = min(max(slope, 0.0), y_scale / y_scale_in)
+    for k in range(k0 + 1, RGB65_POINTS):
+        follow = y_pre65[k0] + slope * (u65[k] - u65[k0])
+        y_pre65[k] = max(y_pre65[k], min(follow, u65[k] * (y_scale / y_scale_in)))
     if is_bw:
         c65_bw = np.maximum.accumulate(np.clip(y_pre65, 0.0, 1.0))
         q65 = [max(0, min(4095, int(round(float(v) * 4095.0)))) for v in c65_bw]

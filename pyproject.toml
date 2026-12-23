@@ -21,7 +21,7 @@ gui = ["keystone-engine==0.9.2", "numpy", "pywebview>=6", "PySide6>=6.5; sys_pla
 gui-exe = ["keystone-engine==0.9.2", "numpy", "pywebview>=6", "PySide6>=6.5; sys_platform == 'linux'", "QtPy; sys_platform == 'linux'", "pyinstaller>=6"]  # Keystone and NumPy ship inside the program.
 sound = ["keystone-engine==0.9.2"]
 video = ["keystone-engine==0.9.2"]
-verify = ["unicorn==2.1.4"]
+verify = ["unicorn==2.1.4", "capstone>=5", "pillow"]
 timing = ["comtypes>=1.4; sys_platform == 'win32'"]
 
 [tool.setuptools.packages.find]
@@ -29,6 +29,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "z30_extensions" = ["builtin_luts.zip"]
-"wl_builder" = ["page.html"]
-"z30_extensions.host.cloud_np3" = ["assets/*.nksc", "assets/*.npz"]
+"wl_builder" = ["page.html", "samples/*.jpg"]
+"z30_extensions.host.cloud_np3" = ["assets/*.nksc", "assets/*.npz", "presets/*.np3"]
 "z30_extensions.platform" = ["z30_120_zero_samples.json", "z30_120_fonts.json", "z30_120_extra_glyphs.json", "menu_tab_icon_*.png", "menu_tab_strip.png", "imenu_icon_*.png", "dial_icon_*.png"]

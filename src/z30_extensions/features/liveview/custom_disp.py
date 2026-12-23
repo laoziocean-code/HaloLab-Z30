@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Custom DISP runtime hooks (Z5-style per-DISP customization on Nikon Z30).
 
@@ -223,9 +224,13 @@ def add(plan):
         plan.alloc(bytes((-plan.address) % 8))
         wf_payload = plan.alloc(waveform_blob.PAYLOAD)
         plan.wf_payload = wf_payload
-        wf_hook = plan.alloc(bytes(80))
+        from .starlight import suppress_graph
+        guard = suppress_graph(getattr(plan, 'star_active', None))
+        hook_size = 112 if guard else 80
+        wf_hook = plan.alloc(bytes(hook_size))
         plan.put(wf_hook, assemble(f'''
             push {{r0-r3, r12, lr}};
+            {guard}
             {n(graph_mode)}
             cmp r0, #0;
             beq fallback;
@@ -248,7 +253,7 @@ def add(plan):
             .balign 4;
             ldr.w pc, [pc, #0];
             .word {HIST_DRAW_CONTINUE | 1};
-        ''', wf_hook, 80))
+        ''', wf_hook, hook_size))
         plan.edit(HIST_DRAW_SITE, jump(HIST_DRAW_SITE, wf_hook, len(HIST_DRAW_EXPECTED)),
                   'Custom DISP: exposure graph painter (Luma Wave / RGB Parade / RGB Hist)',
                   HIST_DRAW_EXPECTED)

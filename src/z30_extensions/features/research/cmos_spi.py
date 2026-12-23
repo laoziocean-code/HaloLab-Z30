@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """CMOS research page with a full SPI write log, on top of cmos_trace.
 
@@ -49,9 +50,10 @@ SIZES = dict(ct.SIZES, bitrate_labels=448, bitrate_action=256, spi_hook=640, spi
 assert LOG_BYTES % cd.CHUNK == 0 and SPI_HEADER <= cd.CHUNK and CAPACITY & (CAPACITY - 1) == 0
 
 
-def prepare(plan, f, resources, allocation_size, window=None, sizes=SIZES):
-    """window: optional dict(preset_offset, buffer_offset, table) for cmos_window's 4K rewrite."""
-    page = ct.prepare(plan, f, resources, allocation_size)
+def prepare(plan, f, resources, allocation_size, window=None, sizes=SIZES, observe=True):
+    """window: optional dict(preset_offset, buffer_offset, table) for cmos_window's 4K rewrite.
+    observe=False: only that rewrite, without the packet log and the drive-mode log."""
+    page = ct.prepare(plan, f, resources, allocation_size, observe=observe)
     # ct.prepare allocated with its own sizes and state; re-allocate ours on top.
     for name in ('bitrate_labels', 'bitrate_action', 'spi_hook', 'spi_arm', 'spi_export'):
         f[name] = plan.alloc(bytes(sizes[name]))
@@ -167,24 +169,66 @@ def prepare(plan, f, resources, allocation_size, window=None, sizes=SIZES):
     close_failed:movs r0,#6;
     status:str r0,[r4,#{cd.STATUS_OFF}];pop {{r4-r8,pc}};'''
     rewrite = ''
+    pd = window.get('pdaf') if window else None
+    if pd:
+        # A main drive-mode packet (81 00 00, 24 bytes) ends the previous sequence. The window
+        # rewrite below sets the flag to the new focus-pixel start row when it rewrites the 4K
+        # packet; the 0x0800 (10 bytes) and 0x081D (6 bytes) packets of that sequence then get it
+        # in place of the stock value at registers 0x0802 / 0x081E.
+        rewrite += f'''ldr r1,[sp,#20];cmp r1,#24;bne pdkeep;ldr r2,[sp,#16];
+        ldrb r3,[r2];cmp r3,#0x81;bne pdkeep;ldrb r3,[r2,#1];cmp r3,#0;bne pdkeep;ldrb r3,[r2,#2];cmp r3,#0;bne pdkeep;
+        {c('r1',pd['flag'])}movs r3,#0;str r3,[r4,r1];
+    pdkeep:'''
     if window:
         stock = window['stock']
         checks = ''.join(f'ldrb r3,[r2,#{i}];cmp r3,#{v};bne nowin;' for i, v in enumerate(window['signature']))
         checks += ''.join(f'ldrb r3,[r2,#{13 + i}];cmp r3,#{v};bne nowin;' for i, v in enumerate(stock))
-        rewrite = f'''{c('r1',window['preset_offset'])}ldr r0,[r4,r1];cmp r0,#0;beq nowin;cmp r0,#{window['presets']};bhi nowin;
+        rewrite += f'''{c('r1',window['preset_offset'])}ldr r0,[r4,r1];cmp r0,#0;beq nowin;cmp r0,#{window['presets']};bhi nowin;
         ldr r1,[sp,#20];cmp r1,#24;bne nowin;ldr r2,[sp,#16];{checks}
         {c('r1',window['buffer_offset'])}add r1,r4,r1;movs r3,#0;
     wcopy:ldrb r12,[r2,r3];strb r12,[r1,r3];adds r3,#1;cmp r3,#24;blo wcopy;
         {c('r2',window['table'])}subs r0,#1;ldr r3,[r2,r0,lsl #2];
         strb r3,[r1,#13];lsrs r3,r3,#8;strb r3,[r1,#14];lsrs r3,r3,#8;strb r3,[r1,#15];lsrs r3,r3,#8;strb r3,[r1,#16];
         str r1,[sp,#16];
+        REWRITE_COUNT
+        PDAF_SET
     nowin:'''
+        counter = window.get('rewrite_counter')
+        rewrite = rewrite.replace('REWRITE_COUNT', '' if counter is None else
+            f"{c('r2',counter)}ldr r3,[r4,r2];adds r3,#1;str r3,[r4,r2];")
+    if pd:
+        rewrite = rewrite.replace('PDAF_SET', f'''ldrb r3,[r1,#13];ldrb r12,[r1,#14];orr r3,r3,r12,lsl #8;
+        movw r12,#{pd['stock_first'] + window_stock_start(window)};subs r3,r12,r3;{c('r1',pd['flag'])}str r3,[r4,r1];''')
+        def packet(label, length, reg_lo, offset, buf, counter):
+            return f'''ldr r1,[sp,#20];cmp r1,#{length};bne {label}_no;ldr r2,[sp,#16];
+        ldrb r3,[r2];cmp r3,#0x81;bne {label}_no;ldrb r3,[r2,#1];cmp r3,#0x08;bne {label}_no;
+        ldrb r3,[r2,#2];cmp r3,#{reg_lo};bne {label}_no;
+        ldrb r3,[r2,#{offset}];cmp r3,#{pd['stock_first'] & 0xFF};bne {label}_no;
+        ldrb r3,[r2,#{offset + 1}];cmp r3,#{pd['stock_first'] >> 8};bne {label}_no;
+        {c('r1',buf)}add r1,r4,r1;movs r3,#0;
+    {label}_copy:ldrb r12,[r2,r3];strb r12,[r1,r3];adds r3,#1;cmp r3,#{length};blo {label}_copy;
+        {c('r3',pd['flag'])}ldr r3,[r4,r3];strb r3,[r1,#{offset}];lsrs r3,r3,#8;strb r3,[r1,#{offset + 1}];
+        str r1,[sp,#16];{c('r1',pd['stats'] + counter)}ldr r3,[r4,r1];adds r3,#1;str r3,[r4,r1];
+    {label}_no:'''
+        rewrite += f'''{c('r1',pd['flag'])}ldr r3,[r4,r1];cmp r3,#0;beq pddone;
+        {packet('pda', 10, 0x00, 5, pd['buffer'], 0)}
+        {packet('pdb', 6, 0x1D, 4, pd['buffer'] + 16, 4)}
+    pddone:'''
+    else:
+        rewrite = rewrite.replace('PDAF_SET', '')
+    if not observe:
+        head, log = codes['spi_hook'].split('WINDOW_REWRITE')
+        codes['spi_hook'] = head + 'WINDOW_REWRITE' + log[log.index('resume:'):]
     codes['spi_hook'] = codes['spi_hook'].replace('WINDOW_REWRITE', rewrite)
     actual = plan.image.read(WRITER, 8)
     if actual != WRITER_PROLOGUE:
         raise ValueError(f'Unexpected CMOS serial writer prologue: {actual.hex()}')
     plan.edit(WRITER, jump(WRITER, f['spi_hook']), 'Observe CMOS serial writes', WRITER_PROLOGUE)
     return page
+
+
+def window_stock_start(window):
+    return struct.unpack('<H', window['stock'][:2])[0]
 
 
 def finish(plan, f, extension, identifiers, sizes=SIZES):

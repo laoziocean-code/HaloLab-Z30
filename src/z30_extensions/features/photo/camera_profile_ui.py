@@ -58,7 +58,7 @@ SETTINGS_CANDIDATES = (
 
 _CHOICE = shared('choice6', 'cam')
 _ROWS_BASE = BLOCKS['plut_rows'][0]
-ROOT_SLOT = BLOCKS['cam_root'][0]
+ROOT_SLOT = BLOCKS['fnkey4'][0]
 CURRENT_SLOT = EMPTY_SLOT
 
 SELECT_TITLE_SLOT = _CHOICE[0]

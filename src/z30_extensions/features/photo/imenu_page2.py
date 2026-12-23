@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
+# https://github.com/WonderLantern/wonder-lantern-z30
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Experimental: a second page of 12 cells for the photo i menu.
 
@@ -98,7 +99,7 @@ EXTENSIONS = (
     dict(key='np3', code=0x56, label='Cloud Color', translations=('云创色彩', '雲創色彩'),
          slot=BLOCKS['np3_root'][0], placeholder=0x0F),
     dict(key='cam', code=0x57, label='Film Camera', translations=('虚拟胶片相机', '虛擬膠片相機'),
-         slot=BLOCKS['cam_root'][0], placeholder=0x16),
+         slot=BLOCKS['fnkey4'][0], placeholder=0x16),
     dict(key='pose', code=0x58, label='Pose guide', translations=('人像姿势框', '人像姿勢框'),
          slot=BLOCKS['netpr_root'][0], placeholder=0x1B),
 )
@@ -273,8 +274,6 @@ def built_items(**present):
 
 
 def icon_file(key):
-    if key == 'np3':
-        key = 'plut'
     return files('z30_extensions.platform').joinpath(f'imenu_icon_{key}.png').read_bytes()
 
 
@@ -586,8 +585,7 @@ def add(plan):
                  refs=cr['refs'], ref_count=cr['ref_count'])
         values = LUT_SLOTS if item['key'] in ('plut', 'np3') else len(b['images'])
         b['option_table'] = plan.alloc(b''.join(struct.pack('<2I', k, k) for k in range(values)))
-        icon_prefix = 'plut' if item['key'] == 'np3' else item['key']
-        names = [f"{icon_prefix}_{suffix}" for suffix in b['images']]
+        names = [f"{item['key']}_{suffix}" for suffix in b['images']]
         b['images'] = images.register(plan, [(icon_file(name), images.MASK) for name in names])
         b['cell_images'] = plan.alloc(b''.join(struct.pack('<5I', k, 0, b['images'] + min(k, len(names) - 1), 0, 0)
                                                for k in range(values)))
@@ -1303,6 +1301,7 @@ def add(plan):
     if 'plut' in by_key:
         # bot_idx maps through STRIP_VALS[0..STRIP_CNT-1] -> slot (0=OFF or installed 1..16).
         # Instant RAM MIPU preview (flags=1, zero SD I/O); WL.CFG save deferred to imenu_strip_exit.
+        # WCL1 includes both engines. Only mark the edited strip dirty on success.
         plut_prev_cb0 = (
             f"{c('r3', plut_core_cell)}ldr r3,[r3];cmp r3,#0;beq c0_p_ok;"
             f"adds r3,#{ENTRY_PREVIEW + 1};mov r0,r5;mov r1,r4;movs r2,#1;blx r3;c0_p_ok:"
@@ -1313,7 +1312,8 @@ def add(plan):
                       f"add r1,r7,#{STRIP_VALS};ldrb r4,[r1,r4];"
                       f"{n(fns['plut']['plut_get'])}cmp r0,#0;beq c0_out;mov r5,r0;"
                       f"ldr r1,[r5];cmp r1,r4;beq c0_p_title;"
-                      f"str r4,[r5];dmb ish;{plut_prev_cb0}"
+                      f"push {{r1,r2}};str r4,[r5];dmb ish;{plut_prev_cb0}pop {{r1,r2}};"
+                      f"cmp r0,#1;beq c0_p_accepted;str r1,[r5];dmb ish;mov r4,r1;b c0_p_title;c0_p_accepted:"
                       f"cmp r4,#0;bne c0_p_dirty;movs r0,#0;str r0,[r5,#24];"
                       f"c0_p_dirty:ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#1;str r0,[r7,#{STRIP_DIRTY}];"
                       f"{n(STRIP_REFRESH_DIM)}"
@@ -1329,7 +1329,8 @@ def add(plan):
                       f"add r1,r7,#{STRIP_VALS};ldrb r4,[r1,r4];"
                       f"{n(fns['np3']['np3_get'])}cmp r0,#0;beq c0_out;mov r5,r0;"
                       f"ldr r1,[r5];cmp r1,r4;beq c0_n_title;"
-                      f"str r4,[r5];dmb ish;{np3_prev_cb0}"
+                      f"push {{r1,r2}};str r4,[r5];dmb ish;{np3_prev_cb0}pop {{r1,r2}};"
+                      f"cmp r0,#1;beq c0_n_accepted;str r1,[r5];dmb ish;mov r4,r1;b c0_n_title;c0_n_accepted:"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#32;str r0,[r7,#{STRIP_DIRTY}];"
                       f"c0_n_title:mov r0,r4;{fn('imenu_np3_title')}b c0_out;c0_nn:")
     if 'cam' in by_key:

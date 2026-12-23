@@ -1,3 +1,8 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Mikuder
+# Copyright (c) 2026 Wonder Lantern Z30 contributors
+# From Miku-Z/z30-direct-isp-tool (see licenses/Z30-Direct-ISP-Tool-MIT.txt).
+# https://github.com/WonderLantern/wonder-lantern-z30
 """Standalone EXPEED 6 Direct-ISP RGB65 compiler for Nikon Z30 (C 1.20).
 
 Compiles any 3D .cube LUT (16/17/33/65) into a 1,024-byte hardware Direct-ISP .YF4
@@ -357,9 +362,18 @@ def compile_grid65_to_rgb65_isp(grid65_u16: np.ndarray, y_scale: float = Z30_STD
     tgt_diag65 = trilinear_cube_numpy(cube65_f, np.stack((s65, s65, s65), axis=-1))
     yt65 = 0.299 * tgt_diag65[:, 0] + 0.587 * tgt_diag65[:, 1] + 0.114 * tgt_diag65[:, 2]
     y_pre65 = np.interp(np.clip(yt65, 0.0, 1.0), b16_y[:idx_max], b16_x[:idx_max]) * y_scale
-    for k in range(RGB65_POINTS):
-        if u65[k] > 0.875 * y_scale_in:
-            y_pre65[k] = max(y_pre65[k], u65[k] * (y_scale / y_scale_in))
+    # Above the stock highlight shoulder the target says almost nothing (every input brighter than
+    # stock white is one sample), so the curve gets a floor there. The floor continues the curve's
+    # own slope from just below 0.875, never above the identity. A hard identity floor put a cliff
+    # into RG01 at 0.875 for looks whose highlights stop short of white (a faded top), which shows
+    # as a band in bright areas on the camera; looks that reach white keep a slope near 1.
+    k0 = int(np.searchsorted(u65, 0.875 * y_scale_in, side='right')) - 1
+    k1 = max(0, k0 - 4)
+    slope = (y_pre65[k0] - y_pre65[k1]) / max(u65[k0] - u65[k1], 1e-9)
+    slope = min(max(slope, 0.0), y_scale / y_scale_in)
+    for k in range(k0 + 1, RGB65_POINTS):
+        follow = y_pre65[k0] + slope * (u65[k] - u65[k0])
+        y_pre65[k] = max(y_pre65[k], min(follow, u65[k] * (y_scale / y_scale_in)))
     if is_bw:
         c65_bw = np.maximum.accumulate(np.clip(y_pre65, 0.0, 1.0))
         q65 = [max(0, min(4095, int(round(float(v) * 4095.0)))) for v in c65_bw]
