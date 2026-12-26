@@ -61,6 +61,7 @@ env:
 
 jobs:
   tested:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'builder-v')
     runs-on: ubuntu-latest
     outputs:
       skip: ${{ steps.look.outputs.skip }}
@@ -82,7 +83,7 @@ jobs:
 
   tests:
     needs: tested
-    if: needs.tested.outputs.skip != 'true'
+    if: (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'builder-v')) && needs.tested.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -144,6 +145,7 @@ jobs:
         run: python tools/run_tests.py --shard ${{ matrix.part }}/3
 
   build:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'builder-v')
     strategy:
       fail-fast: false
       matrix:
