@@ -39,6 +39,9 @@
 !/docs/images/sound-tutorial/*.png
 # Screenshots for the photo LUT tutorial (docs/lut-tutorial.md).
 !/docs/images/lut-tutorial/*.png
+# Voluntary sponsor QR codes in README.
+!/docs/images/sponsor/*.png
+!/docs/images/sponsor/*.jpg
 *.mp4
 
 # Inputs, build products, research dumps and vendor caches.

@@ -12,7 +12,19 @@
   <img src="https://img.shields.io/badge/QQ%E7%BE%A4-1134317265-12b7f5?style=flat-square" alt="QQ群 1134317265">
 </p>
 
-# Wonder Lantern Z30
+# HaloLab Z30（基于 Wonder Lantern Z30 的衍生扩展版）
+
+> [!NOTE]
+> **HaloLab Z30 v5.0** 是基于上游开源项目 **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** 深度扩展的衍生分支，面向 **Nikon Z30（原厂固件 C 1.20）** 新增：
+> - **32 款双引擎模拟相机**（16 云创 0ms Direct-ISP + 16 真 3D LUT `DLTP v5`）与 **11 大品牌 EXIF 水印**（含斜体哈苏 H 与 Kodak 红标）
+> - **光晕（Halation）· 双边琥珀漏光 · 4 种胶片颗粒（Fuji 400 / HP5 / Tri-X 400 / Cine 500）· 拍立得/胶片齿孔相框**
+> - **150 套矢量人像姿势库接口**（机内预装 30 套，支持 `i` 键双行波轮与竖拍脚底贴边）
+> - **PTP/IP 无线双向扩展协议（`0x9F80..0x9F87`）**：配合开源跨平台客户端 **[halolab-z30-studio](https://github.com/laoziocean-code/halolab-z30-studio)**（Windows 桌面暗房 + Android 手机伴侣），支持手机无线实时监看、实况照片直存、AI 识图调色与参数秒推。
+> - **📦 小白傻瓜包直接下载**：前往 **[Releases · v5.0-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v5.0-halolab)** 获取开箱即用全套压缩包（`HaloLab-Z30-v5.0-AllInOne.zip`）。
+
+---
+
+# Wonder Lantern Z30（上游原版完整说明）
 
 **简体中文** · [English](README.en.md)
 
@@ -291,11 +303,31 @@ SD 卡根目录/
 
 ## 鸣谢
 
-感谢所有[贡献代码](https://github.com/WonderLantern/wonder-lantern-z30/graphs/contributors)、[提交问题与建议](https://github.com/WonderLantern/wonder-lantern-z30/issues?q=is%3Aissue)以及参与实机测试的朋友。
+首先衷心感谢所有核心上游开源项目与创作者（没有上游扎实精妙的底层逆向与固件架构，就没有 HaloLab Z30 衍生版）：
+
+- **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)**：本项目核心上游底座（提供 SD 卡加载框架、Core API 总线、64 MiB / DLTP v5 3D LUT 引擎、云创 Direct-ISP、电影宽幅、Gyroflow、实况照片、预拍摄、Open Gate、对焦增强与全部 CJK 字库等基础设施）。
+- **[vic2349/Wonder-Lantern](https://github.com/vic2349/Wonder-Lantern)**：最初开辟 Nikon Z 系列自定义电子快门音与 SD 卡补丁思路的先驱项目。
+- **[WonderLantern/wonder-lantern-z5](https://github.com/WonderLantern/wonder-lantern-z5)**：提供胶片颗粒（`film-grain`）、柔焦（`soft-focus`）、磨皮（`skin-soften`）与 NEF XMP 写入等核心算法设计。
+- **[Miku-Z/z30-direct-isp-tool](https://github.com/Miku-Z/z30-direct-isp-tool)**：EXPEED 6 Direct-ISP 1 KB 硬件直出编译算法参考。
+- **[andreavolpato/spektrafilm](https://github.com/andreavolpato/spektrafilm)**：提供高质量物理胶片模拟 LUT 开源资产（CC BY-SA 4.0）。
+
+同时感谢上游所有[贡献代码](https://github.com/WonderLantern/wonder-lantern-z30/graphs/contributors)、[提交问题与建议](https://github.com/WonderLantern/wonder-lantern-z30/issues?q=is%3Aissue)以及参与实机测试的朋友！
 
 <a href="https://github.com/WonderLantern/wonder-lantern-z30/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=WonderLantern/wonder-lantern-z30&max=100" alt="代码贡献者头像">
 </a>
+
+## 开源声明与自愿赞赏
+
+本项目衍生代码与配套全能傻瓜安装包**永久完全免费开源**，无任何付费墙或功能限制，亦严格遵守 `Wonder Lantern Community License`（禁止任何形式的收费分发与商业倒卖）。
+
+如果这套工具帮你的 Z30 拍出了满意的照片，欢迎自愿请作者喝一杯蜜雪冰城 🧋（纯粹自愿支持，不影响任何免费使用）：
+
+<p align="center">
+  <img src="docs/images/sponsor/wechat_pay.png" alt="微信赞赏码" width="240" />
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="docs/images/sponsor/alipay.jpg" alt="支付宝赞赏码" width="240" />
+</p>
 
 ## 许可
 
