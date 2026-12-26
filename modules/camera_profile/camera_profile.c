@@ -42,7 +42,7 @@ typedef unsigned char u8;
 #define FILM_START           16u
 #define TOTAL_PROFILES       32u
 #define PROFILE_NONE         0xFFu
-#define WM_STYLE_COUNT       10u
+#define WM_STYLE_COUNT       11u
 #define SILENT_SETTING_KEY   0x57Bu
 
 #define FLAG_MODIFIED        (1u << 8)
@@ -213,7 +213,7 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     f->lut_slot            = w1 & 0x1Fu;
     f->lut_strength        = (w1 >> 5) & 0x3u;
     f->halation            = (w1 >> 7) & 0x3u;
-    f->grain_style         = (w1 >> 9) & 0x3u;
+    f->grain_style         = ((w1 >> 9) & 0x3u) | (((w2 >> 21) & 0x1u) << 2);
     f->grain_strength_code = (w1 >> 11) & 0x7u;
     f->grain_nef           = (w1 >> 14) & 0x1u;
     f->soft_style          = (w1 >> 15) & 0x3u;
@@ -229,8 +229,15 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     f->shutter_idx         = (w2 >> 7) & 0x7u;
     f->shutter_volume      = (w2 >> 10) & 0x7u;
     f->leak_mode           = (w2 >> 13) & 0x3u;
-    f->frame_mode          = (w2 >> 15) & 0x3u;
-    f->wm_style            = (w2 >> 17) & 0xFu;
+    f->frame_mode          = ((w2 >> 15) & 0x3u) | (((w2 >> 25) & 0x1u) << 2);
+    {
+        u32 badge = (w2 >> 17) & 0xFu;
+        u32 exif_on = (w2 >> 22) & 0x1u;
+        u32 date_on = (w2 >> 23) & 0x1u;
+        u32 split = (w2 >> 24) & 0x1u;
+        if (badge > WM_STYLE_COUNT) badge = 0u;
+        f->wm_style = badge | (split << 4) | (exif_on << 5) | (date_on << 6);
+    }
 
     if (f->lut_slot > 16u) f->lut_slot = 0u;
     if (f->np3_slot > 16u) f->np3_slot = 0u;
@@ -239,14 +246,13 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     if (f->halation > 3u) f->halation = 0u;
     if (f->soft_style > 2u) f->soft_style = 0u;
     if (f->soft_level > 2u) f->soft_level = 0u;
-    if (f->grain_style > 2u) f->grain_style = 0u;
+    if (f->grain_style > 4u) f->grain_style = 0u;
     if (f->grain_strength_code > 5u) f->grain_strength_code = 0u;
     if (f->stamp_mode > 5u) f->stamp_mode = 0u;
     if (f->stamp_style > 7u) f->stamp_style = 0u;
     if (f->shutter_idx > 4u) f->shutter_idx = 0u;
     if (f->shutter_volume > 5u) f->shutter_volume = 0u;
-    if (f->frame_mode > 2u) f->frame_mode = 0u;
-    if (f->wm_style > WM_STYLE_COUNT) f->wm_style = 0u;
+    if (f->frame_mode > 4u) f->frame_mode = 0u;
 }
 
 static u32 save_cams_cfg(const struct cp_env *e)
@@ -337,9 +343,12 @@ static void restore_snapshot(const struct cp_env *e, const struct cp_snapshot *s
         e->soft_state[e->soft_level_word] = s->soft_level;
     }
     if (e->skin_state) e->skin_state[0] = s->skin_level;
-    if (e->aspect_state && e->aspect_state[0] != s->aspect_idx) {
-        if (e->aspect_select) (void)e->aspect_select(s->aspect_idx);
-        else e->aspect_state[0] = s->aspect_idx;
+    if (e->aspect_state) {
+        if (s->aspect_idx == 0u) e->aspect_state[2] = 0u;
+        if (e->aspect_state[0] != s->aspect_idx || s->aspect_idx == 0u) {
+            if (e->aspect_select) (void)e->aspect_select(s->aspect_idx);
+            else e->aspect_state[0] = s->aspect_idx;
+        }
     }
     if (e->grain_state) {
         e->grain_state[0] = s->grain_style;
@@ -392,9 +401,10 @@ static void capture_live_words(const struct cp_env *e, u32 *out_w1, u32 *out_w2,
         u32 gs = e->grain_state[0];
         u32 gk = e->grain_state[e->grain_str_word];
         u32 gn = e->grain_state[e->grain_nef_word] ? 1u : 0u;
-        if (gs > 2u) gs = 0u;
+        if (gs > 4u) gs = 0u;
         if (gk > 5u) gk = 0u;
-        w1 |= (gs << 9) | (gk << 11) | (gn << 14);
+        w1 |= ((gs & 0x3u) << 9) | (gk << 11) | (gn << 14);
+        w2 |= (((gs >> 2) & 0x1u) << 21);
     }
     if (e->soft_state) {
         u32 ss = e->soft_state[0];
@@ -434,11 +444,15 @@ static void capture_live_words(const struct cp_env *e, u32 *out_w1, u32 *out_w2,
     }
     u32 lk = e->cam_state[CS_LEAK];
     u32 fr = e->cam_state[CS_FRAME];
-    u32 wm = e->cam_state[CS_WM_STYLE];
+    u32 wm_raw = e->cam_state[CS_WM_STYLE];
+    u32 badge = wm_raw & 0xFu;
+    u32 split = (wm_raw >> 4) & 0x1u;
+    u32 exif_on = (wm_raw >> 5) & 0x1u;
+    u32 date_on = (wm_raw >> 6) & 0x1u;
     if (lk > 3u) lk = 0u;
-    if (fr > 2u) fr = 0u;
-    if (wm > WM_STYLE_COUNT) wm = 0u;
-    w2 |= (lk << 13) | (fr << 15) | (wm << 17);
+    if (fr > 4u) fr = 0u;
+    if (badge > WM_STYLE_COUNT) badge = 0u;
+    w2 |= (lk << 13) | ((fr & 0x3u) << 15) | (badge << 17) | (exif_on << 22) | (date_on << 23) | (split << 24) | (((fr >> 2) & 0x1u) << 25);
 
     *out_w1 = w1;
     *out_w2 = w2;
@@ -486,22 +500,6 @@ static u32 do_sync_current(const struct cp_env *e, u32 save_now)
         if (save_now) (void)save_cams_cfg(e);
     }
     return 1u;
-}
-
-static void apply_silent_for_shutter(const struct cp_env *e, u32 shutter_en, u32 *ctrl_io)
-{
-    if (!shutter_en || !e->setting_get || !e->setting_set)
-        return;
-    u32 cur = e->setting_get(SILENT_SETTING_KEY);
-    if (!(*ctrl_io & FLAG_SILENT_TRACKED)) {
-        *ctrl_io |= FLAG_SILENT_TRACKED;
-        if (cur) *ctrl_io |= FLAG_SILENT_PREV;
-        else *ctrl_io &= ~FLAG_SILENT_PREV;
-    }
-    if (cur == 0u) {
-        e->setting_set(SILENT_SETTING_KEY, 1u);
-        *ctrl_io |= FLAG_SILENT_OWNED;
-    }
 }
 
 static void restore_silent_if_owned(const struct cp_env *e, u32 *ctrl_io)
@@ -619,9 +617,13 @@ static u32 write_profile_to_hw(const struct cp_env *e, u32 id, u32 w1, u32 w2, u
         e->sound_state[e->sound_sel_word] = sound_sel;
         e->sound_state[e->sound_vol_word] = sound_vol;
     }
-    if (e->aspect_state && e->aspect_state[0] != f.aspect_idx) {
-        if (e->aspect_select) (void)e->aspect_select(f.aspect_idx);
-        else e->aspect_state[0] = f.aspect_idx;
+    if (e->aspect_state) {
+        /* Clear remembered stock area when returning to 3:2 so a prior 16:9 crop never leaks across presets. */
+        if (f.aspect_idx == 0u) e->aspect_state[2] = 0u;
+        if (e->aspect_state[0] != f.aspect_idx || f.aspect_idx == 0u) {
+            if (e->aspect_select) (void)e->aspect_select(f.aspect_idx);
+            else e->aspect_state[0] = f.aspect_idx;
+        }
     }
     dmb_ish();
 
@@ -644,11 +646,11 @@ static u32 write_profile_to_hw(const struct cp_env *e, u32 id, u32 w1, u32 w2, u
         return CP_ERR_SAVE;
     }
 
-    if (is_pause) {
-        restore_silent_if_owned(e, &ctrl_word);
-    } else if (sound_en) {
-        apply_silent_for_shutter(e, sound_en, &ctrl_word);
-    }
+    /* Never force silent mode (0x57B) on so hotshoe flash stays usable;
+     * also restore stock 0x57B if an older build had temporarily turned it on. */
+    (void)sound_en;
+    (void)is_pause;
+    restore_silent_if_owned(e, &ctrl_word);
     e->cam_state[CS_ACTIVE_ID] = ctrl_word;
     dmb_ish();
     (void)save_cams_cfg(e);
@@ -760,7 +762,9 @@ static u32 do_cycle_wm(const struct cp_env *e)
         u8 d = e->def_wm_styles[id];
         if (d >= 1u && d <= WM_STYLE_COUNT) def_s = d;
     }
-    u32 cur = e->cam_state[CS_WM_STYLE];
+    u32 cur_raw = e->cam_state[CS_WM_STYLE];
+    u32 cur = cur_raw & 0xFu;
+    u32 flags = cur_raw & 0x70u;
     u32 nxt;
     if (cur == 0u) {
         nxt = def_s;
@@ -768,7 +772,7 @@ static u32 do_cycle_wm(const struct cp_env *e)
         nxt = (cur % WM_STYLE_COUNT) + 1u;
         if (nxt == def_s) nxt = 0u;
     }
-    e->cam_state[CS_WM_STYLE] = nxt;
+    e->cam_state[CS_WM_STYLE] = nxt | flags;
     dmb_ish();
     if (!(ctrl & FLAG_PAUSED) && id < TOTAL_PROFILES) {
         u32 w2 = e->cam_state[CS_PROFILES + id * 2u + 1u];
@@ -822,6 +826,40 @@ static u32 do_load_cfg(const struct cp_env *e, u32 buf_addr, u32 len)
     for (u32 i = 0u; i < 4u; ++i) e->cam_state[CS_PAUSE_SNAP + i] = w[4u + i];
     for (u32 i = 0u; i < TOTAL_PROFILES * 2u; ++i) e->cam_state[CS_PROFILES + i] = w[8u + i];
 
+    /* Auto-migrate legacy WL-CAMS.CFG entries where split_set (w2[24]) == 0:
+     *   - Cloud (0..15): keep watermark/EXIF/date OFF by default (0 ms Direct-ISP).
+     *   - Film  (16..31): enable recommended brand badge + EXIF + date + varied frame preset. */
+    u32 migrated = 0u;
+    for (u32 i = 0u; i < TOTAL_PROFILES; ++i) {
+        u32 pw1 = e->cam_state[CS_PROFILES + i * 2u];
+        u32 pw2 = e->cam_state[CS_PROFILES + i * 2u + 1u];
+        if (((pw2 >> 24) & 1u) == 0u) {
+            if (i < CLOUD_COUNT) {
+                pw2 &= ~((0x3u << 15) | (0xFu << 17) | (1u << 22) | (1u << 23) | (1u << 25));
+                pw2 |= (1u << 24);
+            } else {
+                u32 badge = (pw2 >> 17) & 0xFu;
+                if (badge == 0u && e->def_wm_styles) {
+                    u32 d = e->def_wm_styles[i];
+                    if (d >= 1u && d <= WM_STYLE_COUNT) badge = d;
+                }
+                if (e->def_profiles) {
+                    u32 dw2 = e->def_profiles[i].w2;
+                    u32 d_fr = ((dw2 >> 15) & 0x3u) | (((dw2 >> 25) & 0x1u) << 2);
+                    u32 d_badge = (dw2 >> 17) & 0xFu;
+                    if (d_badge >= 1u && d_badge <= WM_STYLE_COUNT) badge = d_badge;
+                    pw2 &= ~((0x3u << 15) | (1u << 25));
+                    pw2 |= ((d_fr & 0x3u) << 15) | (((d_fr >> 2) & 0x1u) << 25);
+                    (void)pw1;
+                }
+                pw2 &= ~(0xFu << 17);
+                pw2 |= (badge << 17) | (1u << 22) | (1u << 23) | (1u << 24);
+            }
+            e->cam_state[CS_PROFILES + i * 2u + 1u] = pw2;
+            migrated = 1u;
+        }
+    }
+
     /* Sync live film_finish & watermark words from active profile (or 0 when paused/none). */
     if (!(ctrl & FLAG_PAUSED) && id < TOTAL_PROFILES) {
         struct cp_fields f;
@@ -837,6 +875,7 @@ static u32 do_load_cfg(const struct cp_env *e, u32 buf_addr, u32 len)
         e->cam_state[CS_FRAME] = 0u;
     }
     dmb_ish();
+    if (migrated) (void)save_cams_cfg(e);
     return 1u;
 }
 

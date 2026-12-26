@@ -51,7 +51,11 @@ class HostReferenceTest(unittest.TestCase):
     def test_strength_order_starts_at_the_default(self):
         self.assertEqual(host.STRENGTH_ORDER, (3, 4, 5, 6, 1, 2))
         self.assertEqual(len(host.data_blob()), host.DATA_BYTES)
-        self.assertEqual(host.lut_offset(host.STYLE_HP5, 6, True) + host.LUT_BYTES, host.DATA_BYTES)
+        self.assertEqual(host.lut_offset(host.STYLE_CINE500, 6, True) + host.LUT_BYTES, host.DATA_BYTES)
+        # Verify the 4 grain styles have clearly separated mid-tone RMS texture.
+        rms_vals = {s: host.rms(s, 3, 128) for s in (host.STYLE_FUJI400, host.STYLE_HP5, host.STYLE_TRIX400, host.STYLE_CINE500)}
+        self.assertLess(rms_vals[host.STYLE_CINE500], rms_vals[host.STYLE_FUJI400])
+        self.assertGreater(rms_vals[host.STYLE_TRIX400], rms_vals[host.STYLE_HP5])
 
 
 class PayloadTest(unittest.TestCase):

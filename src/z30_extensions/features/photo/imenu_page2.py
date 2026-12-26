@@ -104,6 +104,8 @@ EXTENSIONS = (
          slot=BLOCKS['netpr_root'][0], placeholder=0x1B),
     dict(key='film_cam', code=0x59, label='Film Cam', translations=('胶片相机', '膠片相機'),
          slot=BLOCKS['fnkey3'][0] + 1, placeholder=0x0E),
+    dict(key='live_photo', code=0x5A, label='Live Photo', translations=('实况照片', '實況照片'),
+         slot=BLOCKS['fnkey2'][0] + 2, placeholder=0x0E),
 )
 FIRST_EXTENSION = 0x50
 NO_ROW = 0x2548                         # lookup "no list row" (movie half)
@@ -174,7 +176,7 @@ BORROWS = dict(
     aspect=dict(carrier=0x0C, kind=0x34, setting=0x1125, index=0x22, vkey=0xFE02,
                 images=tuple(str(k) for k in range(7))),
     grain=dict(carrier=0x21, kind=0x2E, setting=0x57B, index=0x1D, vkey=0xFE03,
-               images=('0', '1', '2')),
+               images=('0', '1', '2', '3', '4')),
     plut=dict(carrier=0x09, kind=0x35, setting=0x1126, index=0x23, vkey=0xFE04,
               images=tuple(str(k) for k in range(17))),
     soft=dict(carrier=0x06, kind=0x16, setting=0x527, index=0x0B, vkey=0xFE05,
@@ -189,6 +191,8 @@ BORROWS = dict(
               images=tuple(str(k) for k in range(7))),
     film_cam=dict(carrier=0x1B, kind=0x1B, setting=0x052F, index=0x0F, vkey=0xFE0A,
                   images=tuple(str(k) for k in range(17))),
+    live_photo=dict(carrier=0x0E, kind=0x1F, setting=0x0566, index=0x12, vkey=0xFE0B,
+                    images=('0', '1')),
 )
 # Native State-2 horizontal dial-strip dispatcher (single hook at 0x103DFD66, right after bl 0x1042b65e).
 STRIP_DISPATCH = (0x103DFD66, bytes.fromhex('044641f68c0085f00afe'))  # mov r4,r0; movw r0,#0x188c; bl GET
@@ -221,10 +225,10 @@ STRIP_LCD_ACTIVE = 0x103DEDDA                 # () -> non-zero when LCD strip sh
 STRIP_CONT_REPAINT = 0x10454218               # (cont, 0x10453AFD) repaint strip container
 STRIP_REPAINT_CB = 0x10453AFD
 STRIP_CONSUME = 0x103DFF9E                    # (action: 0 = show, 0x45..0x48 = dial step)
-STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cloud_cam', 'pose', 'film_cam')
+STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cloud_cam', 'pose', 'film_cam', 'live_photo')
 CAM_PROFILES = 17                             # 0=OFF + 1..16 (Cloud or Film)
 STEPPED = ()                                  # all 6 items use native State-2 dial strips (single or double row)
-GRAIN_STYLES = 3                              # host/film_grain.py STYLES: OFF, FUJI400, HP5
+GRAIN_STYLES = 5                              # host/film_grain.py STYLES: OFF, FUJI400, HP5, TRIX400, CINE500
 SOFT_MODES = 7                                # 0 OFF, 1..3 White L/M/S, 4..6 Black L/M/S
 SKIN_LEVELS = 4                               # 0 OFF, 1 Low, 2 Mid, 3 Strong
 STAMP_FORMATS = 6                             # date_stamp_ui FORMAT_LABELS: 0 OFF, 1..5 formats
@@ -352,7 +356,7 @@ SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
              imenu_plut_title=96, imenu_plut_text=416,
              imenu_np3_title=96, imenu_np3_text=416,
              imenu_cam_title=128, imenu_cam_text=512,
-             imenu_pose_title=160,
+             imenu_pose_title=256,
              imenu_strip_dispatch=3584, imenu_strip_move=512, imenu_strip_exit=640,
              imenu_strip_dial_step=512,
              imenu_strip_cb0=2048, imenu_strip_cb1=896, imenu_strip_cb3=256, imenu_strip_cb4=256)
@@ -548,7 +552,8 @@ def add(plan):
                      np3=plan.features.get('cloud_np3_control'),
                      cloud_cam=plan.features.get('camera_profile_control'),
                      film_cam=plan.features.get('camera_profile_control'),
-                     pose=plan.features.get('pose_guide_control'))
+                     pose=plan.features.get('pose_guide_control'),
+                     live_photo=plan.features.get('live_photo_control'))
     scatter = im.read(SCATTER_RAM, SCATTER_BYTES)
     carriers = []
     for c_code, c_idx, c_kind, c_set in CARRIER_POOL:
@@ -610,7 +615,7 @@ def add(plan):
         if item['key'] == 'grain':
             lv_first = images.register(plan, [(icon_file(f'grain_lv_{k}'), images.MASK) for k in range(6)])
             b['bot_ids'] = plan.alloc(struct.pack('<6H', *(lv_first + k for k in range(6))))
-            b['top_ids'] = b['strip_ids']  # OFF / FUJI / HP5
+            b['top_ids'] = b['strip_ids']  # OFF / FUJI / HP5 / TRIX / CINE
         elif item['key'] == 'stamp':
             st_first = images.register(plan, [(icon_file(f'stamp_st_{k}'), images.MASK) for k in range(STAMP_STYLES)])
             b['top_ids'] = plan.alloc(struct.pack(f'<{STAMP_STYLES}H', *(st_first + k for k in range(STAMP_STYLES))))
@@ -905,7 +910,7 @@ def add(plan):
         set_cases += f'''movw r12,#{by_key['aspect']['vkey']};cmp r2,r12;bne s_aspect;
             push {{r4,lr}};mov r4,r1;{n(ensure)}mov r0,r4;{n(fns['aspect']['aspect_select'])}movs r0,#1;pop {{r4,pc}};s_aspect:'''
     if 'grain' in by_key:
-        # The style (0 OFF, 1 FUJI400, 2 HP5); writing one sets it and saves, as the page does.
+        # The style (0 OFF, 1 FUJI400, 2 HP5, 3 TRIX400, 4 CINE500); writing one sets it and saves, as the page does.
         get_cases += f'''movw r12,#{by_key['grain']['vkey']};cmp r0,r12;bne g_grain;
             {n(fns['grain']['grain_get'])}cmp r0,#0;beq g_grain_got;ldr r0,[r0];
             g_grain_got:pop {{r4,pc}};g_grain:'''
@@ -945,6 +950,16 @@ def add(plan):
             push {{r4-r6,lr}};mov r6,r1;cmp r6,#{SKIN_LEVELS - 1};bhi s_skin_done;{n(ensure)}{n(fns['skin']['skin_get'])}
             cmp r0,#0;beq s_skin_done;str r6,[r0];dmb ish;{n(fns['skin']['skin_save'])}
             s_skin_done:movs r0,#1;pop {{r4-r6,pc}};s_skin:'''
+    if 'live_photo' in by_key:
+        # Live Photo toggle (0 OFF, 1 ON) sharing live_photo_ui state (WLP1).
+        get_cases += f'''movw r12,#{by_key['live_photo']['vkey']};cmp r0,r12;bne g_live;
+            {n(fns['live_photo']['live_get'])}cmp r0,#0;beq g_live_got;ldr r0,[r0];cmp r0,#1;it hi;movhi r0,#0;
+            g_live_got:pop {{r4,pc}};g_live:'''
+        set_cases += f'''movw r12,#{by_key['live_photo']['vkey']};cmp r2,r12;bne s_live;
+            push {{r4-r6,lr}};mov r6,r1;cmp r6,#1;bhi s_live_done;{n(ensure)}{n(fns['live_photo']['live_get'])}
+            cmp r0,#0;beq s_live_done;str r6,[r0];movs r1,#0;str r1,[r0,#12];dmb ish;
+            {n(fns['live_photo']['live_apply'])}{n(fns['live_photo']['live_save'])}
+            s_live_done:movs r0,#1;pop {{r4-r6,pc}};s_live:'''
     if 'np3' in by_key:
         get_cases += f'''movw r12,#{by_key['np3']['vkey']};cmp r0,r12;bne g_np3;
             {n(fns['np3']['np3_get'])}cmp r0,#0;beq g_np3_got;ldr r0,[r0];
@@ -1263,13 +1278,28 @@ def add(plan):
     if 'pose' in by_key:
         pose_ptrs_tbl = int(providers['pose']['pose_ptrs'], 16)
         pose_fallback_slot = by_key['pose']['slot']
-        codes['imenu_pose_title'] = f'''push {{r4,lr}};
-            cmp r0,#30;it hi;movhi r0,#0;
-            {c('r1', pose_ptrs_tbl)}ldr r0,[r1,r0,lsl #2];
-            cmp r0,#0;beq pgt_fb;
-            movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text)}
-            movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
-            pgt_fb:movw r0,#{pose_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
+        pose_names_cell_addr = int(providers['pose']['pose_names_cell'], 16) if providers['pose'].get('pose_names_cell') else 0
+        if pose_names_cell_addr:
+            codes['imenu_pose_title'] = f'''push {{r4,lr}};
+                cmp r0,#30;it hi;movhi r0,#0;
+                cmp r0,#0;beq pgt_def;
+                {c('r1', pose_names_cell_addr)}ldr r1,[r1];cmp r1,#0;beq pgt_def;
+                adds r2,r0,#5;movs r3,#48;mla r2,r2,r3,r1;ldrb r3,[r2];cmp r3,#0;beq pgt_def;
+                mov r0,r2;movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text_ascii)}
+                movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
+                pgt_def:{c('r1', pose_ptrs_tbl)}ldr r0,[r1,r0,lsl #2];
+                cmp r0,#0;beq pgt_fb;
+                movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text)}
+                movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
+                pgt_fb:movw r0,#{pose_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
+        else:
+            codes['imenu_pose_title'] = f'''push {{r4,lr}};
+                cmp r0,#30;it hi;movhi r0,#0;
+                {c('r1', pose_ptrs_tbl)}ldr r0,[r1,r0,lsl #2];
+                cmp r0,#0;beq pgt_fb;
+                movw r1,#{PLUT_TITLE_SLOT};movs r2,#{OUTLINE_STYLE};{n(text)}
+                movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
+                pgt_fb:movw r0,#{pose_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
     else:
         codes['imenu_pose_title'] = 'bx lr;'
 
@@ -1287,6 +1317,8 @@ def add(plan):
         ds_cases += f"cmp r5,#{by_key['cloud_cam']['code']};beq ds_ok;"
     if 'film_cam' in by_key:
         ds_cases += f"cmp r5,#{by_key['film_cam']['code']};beq ds_ok;"
+    if 'live_photo' in by_key:
+        ds_cases += f"cmp r5,#{by_key['live_photo']['code']};beq ds_ok;"
     if 'pose' in by_key:
         ds_cases += (f"cmp r5,#{by_key['pose']['code']};bne ds_npg;"
                      f"cmp r4,#0x45;beq ds_ok;cmp r4,#0x46;beq ds_ok;"
@@ -1330,6 +1362,13 @@ def add(plan):
                       f"{n(fns['skin']['skin_get'])}cmp r0,#0;beq c0_out;ldr r1,[r0];cmp r1,r4;beq c0_out;"
                       f"str r4,[r0];dmb ish;"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#8;str r0,[r7,#{STRIP_DIRTY}];b c0_out;c0_nk:")
+    if 'live_photo' in by_key:
+        cb0_cases += (f"cmp r6,#{by_key['live_photo']['code']};bne c0_nl;"
+                      f"cmp r4,#1;bhi c0_out;"
+                      f"{n(fns['live_photo']['live_get'])}cmp r0,#0;beq c0_out;ldr r1,[r0];cmp r1,r4;beq c0_out;"
+                      f"str r4,[r0];movs r1,#0;str r1,[r0,#12];dmb ish;"
+                      f"{n(fns['live_photo']['live_apply'])}"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#512;str r0,[r7,#{STRIP_DIRTY}];b c0_out;c0_nl:")
     if 'stamp' in by_key:
         # The format (0 OFF, 1..5) applies at once (the next shot); saved on State-2 exit.
         cb0_cases += (f"cmp r6,#{by_key['stamp']['code']};bne c0_nd;"
@@ -1425,7 +1464,7 @@ def add(plan):
     cb1_cases = ''
     if 'grain' in by_key:
         cb1_cases += (f"cmp r6,#{by_key['grain']['code']};bne c1_ng;"
-                      f"cmp r4,#2;bhi c1_out;{n(fns['grain']['grain_get'])}cmp r0,#0;beq c1_out;mov r5,r0;"
+                      f"cmp r4,#{GRAIN_STYLES - 1};bhi c1_out;{n(fns['grain']['grain_get'])}cmp r0,#0;beq c1_out;mov r5,r0;"
                       f"{c('r1', STRIP_TOP)}movs r2,#6;"
                       f"c1_gl:str r4,[r1,#8];adds r1,#20;subs r2,#1;bne c1_gl;"
                       f"ldr r1,[r5];cmp r1,r4;beq c1_out;str r4,[r5];dmb ish;"
@@ -1529,6 +1568,15 @@ def add(plan):
             {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
             movs r0,#{b['count']};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
             movs r7,#{b['slot']};b sd_finish;sd_nk:'''
+    if 'live_photo' in by_key:
+        b = by_key['live_photo']
+        sd_branches += f'''cmp r6,#{b['code']};bne sd_nl;
+            movs r0,#0;{n(fns['live_photo']['live_get'])}cmp r0,#0;it ne;ldrne r0,[r0];cmp r0,#1;it hi;movhi r0,#0;
+            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r0,r2,[r1,#4];str r3,[r1,#12];
+            movs r0,#4;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
+            movs r0,#{b['count']};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movw r7,#{b['slot']};b sd_finish;sd_nl:'''
     if 'stamp' in by_key:
         b = by_key['stamp']
         # Top: style (4 colors, then with glow; wrap=1); Bottom: format OFF + 5 (wrap=1).
@@ -1546,16 +1594,16 @@ def add(plan):
             movs r7,#{b['slot']};b sd_finish;sd_nd:'''
     if 'grain' in by_key:
         b = by_key['grain']
-        # Top: style (OFF/FUJI/HP5, wrap=1); Bottom: strength 1..6 (clamp=0), bot = (sc + 2) % 6.
+        # Top: style (OFF/FUJI/HP5/TRIX/CINE, wrap=1); Bottom: strength 1..6 (clamp=0), bot = (sc + 2) % 6.
         sd_branches += f'''cmp r6,#{b['code']};bne sd_ng;
             movs r7,#0;movs r8,#2;{n(fns['grain']['grain_get'])}cmp r0,#0;beq sd_g0;
-            ldr r7,[r0];cmp r7,#2;it hi;movhi r7,#0;
+            ldr r7,[r0];cmp r7,#{GRAIN_STYLES - 1};it hi;movhi r7,#0;
             ldr r8,[r0,#8];cmp r8,#5;it hi;movhi r8,#0;adds r8,#2;cmp r8,#6;it hs;subhs r8,r8,#6;
             sd_g0:{c('r1', IMENU + 0x80)}movs r2,#0;movs r3,#1;strd r8,r2,[r1,#4];str r3,[r1,#12];
             movs r0,#3;{n(STRIP_SET_TYPE)}
             {c('r0', f['imenu_strip_cb4'] | 1)}str r0,[sp];
             {c('r0', f['imenu_strip_cb0'] | 1)}{c('r1', f['imenu_strip_cb1'] | 1)}{c('r2', STRIP_CB2_STOCK)}{c('r3', f['imenu_strip_cb3'] | 1)}{n(STRIP_SET_CBS)}
-            {c('r0', STRIP_TOP)}movs r1,#6;movs r2,#3;movs r3,#1;{c('r8', b['top_ids'])}
+            {c('r0', STRIP_TOP)}movs r1,#6;movs r2,#{GRAIN_STYLES};movs r3,#1;{c('r8', b['top_ids'])}
             sd_gl:str r2,[r0,#0];strb r3,[r0,#4];str r7,[r0,#8];str r3,[r0,#12];str r8,[r0,#16];adds r0,#20;subs r1,#1;bne sd_gl;
             movs r0,#0;str r0,[sp];movs r0,#6;movs r1,#1;{c('r2', b['bot_ids'])}{c('r3', STRIP_TOP)}{n(STRIP_SET_ITEMS_2ROW)}
             movs r7,#{b['slot']};b sd_finish;sd_ng:'''
@@ -1778,6 +1826,8 @@ def add(plan):
         )
     if 'pose' in by_key:
         flush_cases += f"tst r5,#128;beq se_npg;{n(fns['pose']['pose_save'])}se_npg:"
+    if 'live_photo' in by_key:
+        flush_cases += f"tst r5,#512;beq se_nl;{n(fns['live_photo']['live_save'])}se_nl:"
     codes['imenu_strip_exit'] = f'''push {{r0-r5,lr}};
         {fn('imenu_state')}cmp r0,#0;beq se_done;mov r4,r0;
         movs r1,#0;str r1,[r4,#{STRIP_EXT}];str r1,[r4,#{STRIP_TW}];

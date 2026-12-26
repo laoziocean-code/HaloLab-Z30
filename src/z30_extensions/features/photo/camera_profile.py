@@ -15,7 +15,7 @@ from .camera_profile_payload import CODE, SHA256, SIZE
 
 TRAMP_BYTES = 768
 PREVIEW_BYTES = 48
-WM_HOOK_BYTES = 320
+WM_HOOK_BYTES = 384
 WM_GATE_BYTES = 288
 
 SETTING_GET = 0x10465984
@@ -25,37 +25,40 @@ OP_COUNT = 9  # APPLY, PAUSE, RESUME, SYNC_CURRENT, RESET_CURRENT, CYCLE_WM, PAR
 
 
 def _wm_hook_asm(ensure, state_offset, atlas_addr, code_addr):
-    """wm_hook(r0=args, r1=ctx, r2=lr): fast-path skip if wm_style==0 + live EXIF gather."""
+    """wm_hook(r0=args, r1=ctx, r2=lr): fast-path skip if wm_style==0 + live EXIF + model name."""
     return (
-        'push {r4-r8,lr};sub sp,#72;mov r4,r0;mov r5,r1;mov r6,r2;'
+        'push {r4-r8,lr};sub sp,#80;mov r4,r0;mov r5,r1;mov r6,r2;'
         f'{n(ensure)}cmp r0,#0;beq out;'
         f'{c("r1", state_offset)}add r7,r0,r1;'
         'ldr r8,[r7,#24];cmp r8,#0;beq out;'
-        'cmp r8,#10;bhi out;'
         'str r4,[sp];str r5,[sp,#4];str r6,[sp,#8];str r7,[sp,#12];'
         f'{c("r0", atlas_addr)}str r0,[sp,#16];'
         'movs r0,#0;str r0,[sp,#20];str r0,[sp,#24];str r0,[sp,#28];'
         'str r0,[sp,#32];str r0,[sp,#36];str r0,[sp,#40];str r0,[sp,#44];'
-        'str r8,[sp,#48];'  # wm_call.wm_style (1..10)
-        'cmp r5,#0;beq call_wm;'
+        'str r8,[sp,#48];str r0,[sp,#52];'  # wm_style + model_name (NULL default)
+        # Resolve active simulated camera ASCII name from cam_state[CS_NAMES_BUF (324) + id * 20]
+        'ldr r0,[r7,#0];tst r0,#512;bne no_model;'
+        'and r0,r0,#0xFF;cmp r0,#32;bhs no_model;'
+        'movs r1,#20;mla r0,r0,r1,r7;addw r0,r0,#324;str r0,[sp,#52];'
+        'no_model:cmp r5,#0;beq call_wm;'
         f'ldr.w r8,[r5,#{date_stamp.INFO_FIELD}];cmp r8,#0;beq call_wm;'
         # Focal length: info + 0x2484 (num), + 0x2488 (den)
         f'{c("r0", 0x2484)}add r0,r8,r0;ldr r1,[r0];ldr r2,[r0,#4];'
         'str r1,[sp,#20];str r2,[sp,#24];'
         # FNumber: 0x102D4EF5(0, info, rat2, &cnt)
-        'movs r0,#0;str r0,[sp,#52];str r0,[sp,#56];str r0,[sp,#60];'
-        f'mov r1,r8;add r2,sp,#52;add r3,sp,#60;{n(0x102D4EF4)}'
-        'ldr r0,[sp,#60];cmp r0,#0;beq skip_f;'
-        'ldr r0,[sp,#52];str r0,[sp,#28];ldr r0,[sp,#56];str r0,[sp,#32];'
+        'movs r0,#0;str r0,[sp,#56];str r0,[sp,#60];str r0,[sp,#64];'
+        f'mov r1,r8;add r2,sp,#56;add r3,sp,#64;{n(0x102D4EF4)}'
+        'ldr r0,[sp,#64];cmp r0,#0;beq skip_f;'
+        'ldr r0,[sp,#56];str r0,[sp,#28];ldr r0,[sp,#60];str r0,[sp,#32];'
         # ExposureTime: 0x102D4E93(0, info, rat2, &cnt)
-        'skip_f:movs r0,#0;str r0,[sp,#52];str r0,[sp,#56];str r0,[sp,#60];'
-        f'mov r1,r8;add r2,sp,#52;add r3,sp,#60;{n(0x102D4E92)}'
-        'ldr r0,[sp,#60];cmp r0,#0;beq skip_e;'
-        'ldr r0,[sp,#52];str r0,[sp,#36];ldr r0,[sp,#56];str r0,[sp,#40];'
+        'skip_f:movs r0,#0;str r0,[sp,#56];str r0,[sp,#60];str r0,[sp,#64];'
+        f'mov r1,r8;add r2,sp,#56;add r3,sp,#64;{n(0x102D4E92)}'
+        'ldr r0,[sp,#64];cmp r0,#0;beq skip_e;'
+        'ldr r0,[sp,#56];str r0,[sp,#36];ldr r0,[sp,#60];str r0,[sp,#40];'
         # ISO: 0x101DC803(info + 0x13C)
         f'skip_e:{c("r0", 0x13C)}add r0,r8,r0;{n(0x101DC802)}str r0,[sp,#44];'
         f'call_wm:mov r0,sp;{c("r12", code_addr | 1)}blx r12;'
-        'out:add sp,#72;pop {r4-r8,pc};'
+        'out:add sp,#80;pop {r4-r8,pc};'
     )
 
 
@@ -94,8 +97,8 @@ def install_watermark(plan, downstream=False):
         atlas=hex(atlas_addr),
         atlas_bytes=ATLAS_SIZE,
         atlas_sha256=ATLAS_SHA256,
-        badge_count=10,
-        position='bottom-left universal brand logo + bottom-right live EXIF',
+        badge_count=11,
+        position='bottom-left official brand logo + model name + bottom-right live EXIF/date',
         camera_verified=False,
     )
     from ..card.core_api import owns_gates

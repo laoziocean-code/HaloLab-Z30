@@ -25,7 +25,7 @@ ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3')
 # Photo aspect, one per profile (aspect/ui.py NAMES): the frame in that ratio and its label.
 # Film grain: its styles (host/film_grain.py STYLES; the strength is not shown). Photo LUT:
 # OFF and its slots; Cloud Color (np3) has the same values with its own symbol.
-GRAINS = ('OFF', 'FUJI', 'HP5')
+GRAINS = ('OFF', 'FUJI', 'HP5', 'TRIX', 'CINE')
 LUTS = ('OFF', *(str(k) for k in range(1, 17)))
 SOFTS = ('OFF', 'W1', 'W2', 'W3', 'B1', 'B2', 'B3')
 SKINS = ('OFF', 'L', 'M', 'H')

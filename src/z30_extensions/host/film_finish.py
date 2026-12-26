@@ -19,8 +19,8 @@ VIGNETTE_ZH = ('关闭', '轻度', '中度', '浓郁')
 LEAK_NAMES = ('OFF', 'Subtle', 'Warm', 'Random')
 LEAK_ZH = ('关闭', '轻柔双角', '暖橙双边', '随机自然')
 
-FRAME_NAMES = ('OFF', 'Bar', 'Polaroid')
-FRAME_ZH = ('关闭', '白底栏', '拍立得')
+FRAME_NAMES = ('OFF', 'WhiteBar', 'BlackBar', 'Polaroid', 'FilmFrame')
+FRAME_ZH = ('关闭', '白底栏', '黑底栏', '拍立得', '模拟胶片框')
 
 VIGNETTE_K = (0, 44, 92, 148)
 VIGNETTE_START = 128
@@ -62,13 +62,24 @@ def frame_margins(width: int, height: int, frame: int, orientation: int) -> tupl
     if frame == 0:
         return 0, 0, 0, 0
     short = min(width, height)
-    if frame == 1:
-        bot = (short // 11) & ~1
+    if frame in (1, 2):
+        bot = (short // 13) & ~1
         side = 0
-    else:
-        bot = (short // 9) & ~1
+        top = bottom = left = right = side
+    elif frame == 3:
+        bot = (short // 10) & ~1
         side = (short // 30) & ~1
-    top = bottom = left = right = side
+        top = bottom = left = right = side
+    else:
+        sp_h = (short // 24) & ~1
+        wm_h = (short // 12) & ~1
+        bot = sp_h + wm_h
+        if orientation in (ORIENT_CCW, ORIENT_CW):
+            top = bottom = 0
+            left = right = sp_h
+        else:
+            top = bottom = sp_h
+            left = right = 0
     # Verified against physical Z30 EXIF ori=8 (CCW -> raw left) & ori=6 (CW -> raw right).
     if orientation == ORIENT_CCW:
         left = bot

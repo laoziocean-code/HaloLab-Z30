@@ -78,9 +78,7 @@ def fragments(f, strings, fixed, file_names, file_ids, switch_ids, child_templat
             ldr r0,[r4,#{LENGTH}];cmp r0,#0;bne enabled;
             ldr r0,[r4,#{SELECTED}];{call('load')}cmp r0,#1;bne redraw;
             enabled:movs r0,#1;str r0,[r4,#{ENABLED}];
-            {c('r0',0x57b)}{native(0x10465984)}cmp r0,#1;beq snd_sil_ok;
-            {c('r0',0x57b)}movs r1,#1;{native(0x10465990)}
-            snd_sil_ok:b switched;
+            b switched;
             disable:movs r0,#0;str r0,[r4,#{ENABLED}];str r0,[r4,#{PENDING}];
             switched:movs r0,#0;str r0,[r4,#{RESULT}];{call('save_settings')}
             return_root:movs r0,#2;{c('r1',sound_page)}{native(0x1045f732)}

@@ -61,8 +61,8 @@ STATE_BYTES = 72
 SIZES = dict(
     picker_get=64,
     picker_labels=16,
-    picker_page_labels=320,
-    picker_show=320,
+    picker_page_labels=384,
+    picker_show=352,
     picker_action=160,
 )
 
@@ -84,24 +84,30 @@ def prepare(plan, f, resources, allocation_size, meta_address):
     codes['picker_labels'] = 'movs r0,#0;bx lr;'
 
     # Draw hook & open helper: populate title, count labels, and '*' mark on current.
-    codes['picker_page_labels'] = f'''push {{r4-r8,lr}};
+    # Bit 7 (0x80) of count marks UTF-8 runtime strings rendered via text_ascii.
+    codes['picker_page_labels'] = f'''push {{r4-r9,lr}};
         {call('picker_get')}cmp r0,#0;beq done;mov r4,r0;
-        ldr r5,[r4];cmp r5,#1;blo done;cmp r5,#{MAX_CHOICES};it hi;movhi r5,#{MAX_CHOICES};
-        ldr r0,[r4,#4];{c('r1', TITLE_SLOT)}movs r2,#0;{call('text')}
-        ldr r6,[r4,#8];ldr r7,[r4,#12];movs r8,#0;
-        loop:ldr r0,[r6,r8,lsl #2];{c('r1', slot_table)}ldrh r1,[r1,r8,lsl #1];movs r2,#0;{call('text')}
-        {c('r0', s_empty)}cmp r8,r7;bne put_mark;{c('r0', s_mark)}
+        ldr r5,[r4];lsr r9,r5,#7;and r9,r9,#1;and r5,r5,#0x7F;
+        cmp r5,#1;blo done;cmp r5,#{MAX_CHOICES};it hi;movhi r5,#{MAX_CHOICES};
+        ldr r0,[r4,#4];{c('r1', TITLE_SLOT)}movs r2,#0;
+        cmp r9,#0;bne t_utf8;{call('text')}b t_done;
+        t_utf8:{call('text_ascii')}
+        t_done:ldr r6,[r4,#8];ldr r7,[r4,#12];movs r8,#0;
+        loop:ldr r0,[r6,r8,lsl #2];{c('r1', slot_table)}ldrh r1,[r1,r8,lsl #1];movs r2,#0;
+        cmp r9,#0;bne opt_utf8;{call('text')}b opt_done;
+        opt_utf8:{call('text_ascii')}
+        opt_done:{c('r0', s_empty)}cmp r8,r7;bne put_mark;{c('r0', s_mark)}
         put_mark:{c('r1', slot_table + 2 * MAX_CHOICES)}ldrh r1,[r1,r8,lsl #1];movs r2,#0;{call('text')}
         adds r8,#1;cmp r8,r5;blo loop;
-        done:movs r0,#0;pop {{r4-r8,pc}};'''
+        done:movs r0,#0;pop {{r4-r9,pc}};'''
 
     # picker_show(r0=desc_ptr, r1=current, r2=parent_page)
-    codes['picker_show'] = f'''push {{r4-r8,lr}};mov r5,r0;mov r6,r1;mov r7,r2;
+    codes['picker_show'] = f'''push {{r4-r9,lr}};mov r5,r0;mov r6,r1;mov r7,r2;
         {call('get')}cmp r0,#0;beq done;
         {c('r1', page_offset)}add r8,r0,r1;
         {c('r1', state_offset)}add r4,r0,r1;
-        ldr r0,[r5,#0];cmp r0,#1;blo done;cmp r0,#{MAX_CHOICES};it hi;movhi r0,#{MAX_CHOICES};
-        str r0,[r4,#0];
+        ldr r9,[r5,#0];and r0,r9,#0x7F;cmp r0,#1;blo done;cmp r0,#{MAX_CHOICES};it hi;movhi r0,#{MAX_CHOICES};
+        and r9,r9,#0x80;orr r9,r9,r0;str r9,[r4,#0];
         ldr r1,[r5,#4];str r1,[r4,#4];
         ldr r1,[r5,#8];str r1,[r4,#8];
         cmp r6,r0;it hs;movhs r6,#0;
@@ -120,7 +126,7 @@ def prepare(plan, f, resources, allocation_size, meta_address):
         {call('picker_page_labels')}
         movs r0,#2;{c('r1', PAGE_INDEX)}{n(0x1045f732)}
         mov r0,r8;PICKER_IDS;ldr r1,[r1,r6,lsl #2];{n(0x1045d54c)}
-        done:movs r0,#0;pop {{r4-r8,pc}};'''
+        done:movs r0,#0;pop {{r4-r9,pc}};'''
 
     # picker_action(r0=picker_page): invoke callback(row, picker_page); return to parent if nonzero.
     codes['picker_action'] = f'''push {{r4-r6,lr}};mov r4,r0;

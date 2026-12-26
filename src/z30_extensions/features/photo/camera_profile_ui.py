@@ -36,11 +36,13 @@ ROOT_PAGE_INDEX = 1001
 CLOUD_PAGE_INDEX = 1002
 SETTINGS_PAGE_INDEX = 1003
 FILM_PAGE_INDEX = 1004
+WM_PAGE_INDEX = 1005
 VISIBLE = MAX_ROWS
 
 ROOT_ROWS = 8
 CLOUD_ROWS = host.CLOUD_COUNT  # 16
 FILM_ROWS = host.FILM_COUNT    # 16
+WM_ROWS = 3
 
 SETTINGS_CANDIDATES = (
     ('plut', 'Photo LUT', ('照片 LUT', '照片 LUT'), 'plut_open'),
@@ -52,6 +54,7 @@ SETTINGS_CANDIDATES = (
     ('grain', 'Film grain', ('胶片颗粒', '膠片顆粒'), 'grain_open'),
     ('aspect', 'Aspect ratio', ('画幅比例', '畫幅比例'), 'aspect_open'),
     ('stamp', 'Date stamp', ('日期水印', '日期水印'), 'stamp_open'),
+    ('live', 'Live Photo', ('实况照片', '實況照片'), 'live_open'),
     ('sound', 'Shutter sound', ('快门声音', '快門聲音'), None),
 )
 
@@ -119,6 +122,10 @@ SIZES = dict(
     camset_rows=512,
     camset_open=192,
     camset_action=384,
+    camwm_labels=16,
+    camwm_rows=448,
+    camwm_open=192,
+    camwm_action=384,
 )
 
 
@@ -156,10 +163,14 @@ SETTINGS = _PageMeta(
     SETTINGS_PAGE_INDEX, len(SETTINGS_CANDIDATES) + 2, SETTINGS_TITLE_SLOT,
     SETTINGS_LABEL_SLOTS[0], EMPTY_SLOT, EMPTY_SLOT, EMPTY_SLOT, wide_values=True,
 )
+WM = _PageMeta(
+    WM_PAGE_INDEX, WM_ROWS, SELECT_TITLE_SLOT,
+    SELECT_SCREEN_LABELS[0], SELECT_SCREEN_MARKS[0], EMPTY_SLOT, EMPTY_SLOT, wide_values=True,
+)
 
 
 def prepare(plan, f, resources, allocation_size, available_settings):
-    """Prepare ROOT (1001), CLOUD (1002), SETTINGS (1003), and FILM (1004)."""
+    """Prepare ROOT (1001), CLOUD (1002), SETTINGS (1003), FILM (1004), and WM (1005)."""
     for name, size in SIZES.items():
         f[name] = plan.alloc(bytes(size))
 
@@ -168,7 +179,8 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     cloud_page_off = state_off + STATE_BYTES
     set_page_off = cloud_page_off + 48
     film_page_off = set_page_off + 48
-    end_off = film_page_off + 48
+    wm_page_off = film_page_off + 48
+    end_off = wm_page_off + 48
 
     ops_cell = plan.alloc(bytes(9 * 4))
     f['cam_ops_cell'] = ops_cell
@@ -193,8 +205,15 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         resources.alloc('Vignette', ('光学暗角', '光學暗角')),
         resources.alloc('Light Leak', ('胶片烧边', '膠片燒邊')),
         resources.alloc('White Frame', ('白边相框', '白邊相框')),
-        resources.alloc('Brand Logo', ('品牌水印', '品牌水印')),
+        resources.alloc('Watermark', ('水印设置', '水印設定')),
     ]
+    wm_title = resources.alloc('Watermark', ('水印设置', '水印設定'))
+    wm_row_labels = plan.alloc(struct.pack(
+        f'<{WM_ROWS}I',
+        resources.alloc('Brand Badge', ('品牌徽标', '品牌徽標')),
+        resources.alloc('EXIF Info', ('EXIF 参数', 'EXIF 參數')),
+        resources.alloc('Date Text', ('时间水印', '時間水印')),
+    ))
     root_labels = plan.alloc(struct.pack(f'<{ROOT_ROWS}I', *root_label_ptrs))
     root_slot_tbl = plan.alloc(struct.pack(f'<{2 * ROOT_ROWS}H', *ROOT_LABEL_SLOTS, *ROOT_MARK_SLOTS))
 
@@ -205,7 +224,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     ))
     vig_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.VIGNETTE_NAMES, ff_host.VIGNETTE_ZH))))
     leak_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.LEAK_NAMES, ff_host.LEAK_ZH))))
-    frame_labels = plan.alloc(struct.pack('<3I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.FRAME_NAMES, ff_host.FRAME_ZH))))
+    frame_labels = plan.alloc(struct.pack(f'<{len(ff_host.FRAME_NAMES)}I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.FRAME_NAMES, ff_host.FRAME_ZH))))
     wm_labels = plan.alloc(struct.pack(f'<{len(wm_host.WM_STYLE_NAMES)}I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(wm_host.WM_STYLE_NAMES, wm_host.WM_STYLE_ZH))))
 
     def_names = bytearray()
@@ -252,6 +271,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     codes['camsel_labels'] = 'movs r0,#0;bx lr;'
     codes['camfilm_labels'] = 'movs r0,#0;bx lr;'
     codes['camset_labels'] = 'movs r0,#0;bx lr;'
+    codes['camwm_labels'] = 'movs r0,#0;bx lr;'
 
     codes['cam_name_ptr'] = (
         f'push {{r4,lr}};mov r4,r0;cmp r4,#{host.TOTAL_PROFILES};bhs fallback;'
@@ -380,8 +400,8 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         # Row 6: White Frame
         f'ldr r1,[r7,#{CS_FRAME_BYTE}];cmp r1,#2;it hi;movhi r1,#0;{c("r0", frame_labels)}ldr r0,[r0,r1,lsl #2];'
         f'ldrh r1,[r8,#{(ROOT_ROWS + 6) * 2}];movs r2,#0;{call("text")}'
-        # Row 7: Brand Watermark (0..10)
-        f'ldr r1,[r7,#{CS_WM_STYLE_BYTE}];cmp r1,#{wm_host.WM_STYLE_COUNT};it hi;movhi r1,#0;'
+        # Row 7: Brand Watermark badge (mask low nibble so independent split/exif/date bits never hide badge!)
+        f'ldr r1,[r7,#{CS_WM_STYLE_BYTE}];and r1,r1,#0xF;cmp r1,#{wm_host.WM_STYLE_COUNT};it hi;movhi r1,#0;'
         f'{c("r0", wm_labels)}ldr r0,[r0,r1,lsl #2];'
         f'ldrh r1,[r8,#{(ROOT_ROWS + 7) * 2}];movs r2,#0;{call("text")}'
         'done:movs r0,#0;add sp,#32;pop {r4-r8,pc};'
@@ -400,7 +420,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         'push {r4-r6,lr};mov r4,r0;'
         f'ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;cmp r5,#{ROOT_ROWS};bhs done;'
         'cmp r5,#0;beq toggle_master;cmp r5,#1;beq open_cloud;cmp r5,#2;beq open_film;cmp r5,#3;beq open_set;'
-        'cmp r5,#4;beq cyc_vig;cmp r5,#5;beq cyc_leak;cmp r5,#6;beq cyc_frame;b cyc_wm;'
+        'cmp r5,#4;beq cyc_vig;cmp r5,#5;beq cyc_leak;cmp r5,#6;beq cyc_frame;b open_wm;'
         f'toggle_master:{call("cam_get")}cmp r0,#0;beq done;ldr r1,[r0];'
         f'tst r1,#{host.FLAG_PAUSED};bne do_res;and r1,r1,#0xFF;cmp r1,#{host.TOTAL_PROFILES};bhs do_res;'
         f'movs r0,#0;movs r1,#0;{call("cam_pause")}b chk_rc;'
@@ -422,6 +442,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         f'open_cloud:{call("camsel_open")}b done;'
         f'open_film:{call("camfilm_open")}b done;'
         f'open_set:{call("camset_open")}b done;'
+        f'open_wm:{call("camwm_open")}b done;'
         'done:movs r0,#0;pop {r4-r6,pc};'
     )
 
@@ -539,20 +560,73 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         'done:movs r0,#0;pop {r4-r7,pc};'
     )
 
+    # WM subpage (1005): 3 independent toggles (0: Brand Badge, 1: EXIF Info, 2: Date Text).
+    codes['camwm_rows'] = (
+        'push {r4-r8,lr};mov r5,r0;'
+        f'{c("r0", wm_title)}{c("r1", SELECT_TITLE_SLOT)}movs r2,#0;{call("text")}'
+        f'{c("r8", sel_slots_tbl)}movs r4,#0;'
+        f'{call("cam_get")}cmp r0,#0;beq wm_rdy;ldr r4,[r0,#{CS_WM_STYLE_BYTE}];'
+        'wm_rdy:movs r7,#0;'
+        f'wm_lp:{c("r0", wm_row_labels)}ldr r0,[r0,r7,lsl #2];'
+        f'ldrh r1,[r8,r7,lsl #1];movs r2,#0;{call("text")}'
+        'cmp r7,#0;bne wm_sw;'
+        f'and r1,r4,#0xF;cmp r1,#{wm_host.WM_STYLE_COUNT};it hi;movhi r1,#0;'
+        f'{c("r0", wm_labels)}ldr r0,[r0,r1,lsl #2];b wm_val;'
+        f'wm_sw:cmp r7,#1;bne wm_dt;'
+        f'tst r4,#32;bne wm_on;b wm_off;'
+        f'wm_dt:tst r4,#64;bne wm_on;'
+        f'wm_off:{c("r0", s_off)}b wm_val;'
+        f'wm_on:{c("r0", s_on)}'
+        f'wm_val:adds r1,r7,#{VISIBLE};ldrh r1,[r8,r1,lsl #1];movs r2,#0;{call("text")}'
+        f'adds r7,#1;cmp r7,#{WM_ROWS};blo wm_lp;'
+        f'wm_clr:{c("r0", s_empty)}ldrh r1,[r8,r7,lsl #1];movs r2,#0;{call("text")}'
+        f'{c("r0", s_empty)}adds r1,r7,#{VISIBLE};ldrh r1,[r8,r1,lsl #1];movs r2,#0;{call("text")}'
+        f'adds r7,#1;cmp r7,#{VISIBLE};blo wm_clr;'
+        'movs r0,#0;pop {r4-r8,pc};'
+    )
+
+    codes['camwm_open'] = (
+        f'push {{r4-r5,lr}};{call("ensure")}cmp r0,#0;beq done;'
+        f'{c("r5", wm_page_off)}add r5,r0,r5;'
+        'movs r0,#0;strh r0,[r5,#22];strh r0,[r5,#24];'
+        f'mov r0,r5;{call("camwm_rows")}'
+        f'movs r0,#2;{c("r1", WM_PAGE_INDEX)}{n(0x1045f732)}'
+        f'mov r0,r5;CAM_WM_IDS;ldr r1,[r1];{n(0x1045d54c)}'
+        'done:movs r0,#0;pop {r4-r5,pc};'
+    )
+
+    codes['camwm_action'] = (
+        'push {r4-r6,lr};mov r4,r0;'
+        f'ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;cmp r5,#{WM_ROWS};bhs done;'
+        'cmp r5,#0;beq wm_badge;'
+        f'{call("cam_get")}cmp r0,#0;beq done;mov r6,r0;ldr r1,[r6,#{CS_WM_STYLE_BYTE}];'
+        'orr r1,r1,#16;'  # split_set = 1 so independent flags persist in WL-CAMS.CFG and App
+        'cmp r5,#1;bne wm_tgl_date;'
+        'eor r1,r1,#32;b wm_store;'
+        'wm_tgl_date:eor r1,r1,#64;'
+        f'wm_store:str r1,[r6,#{CS_WM_STYLE_BYTE}];dmb ish;'
+        f'{call("cam_sync_current")}b wm_ref;'
+        f'wm_badge:movs r0,#0;movs r1,#0;{call("cam_cycle_wm")}'
+        f'wm_ref:mov r0,r4;{call("camwm_rows")}movs r0,#2;{c("r1", WM_PAGE_INDEX)}{n(0x1045f732)}'
+        'done:movs r0,#0;pop {r4-r6,pc};'
+    )
+
     root_ext = dict(
         page_offset=root_page_off, state_offset=state_off, fd_offset=FD_FIELD,
         allocation_size=end_off, codes=codes,
-        cloud_page_offset=cloud_page_off, set_page_offset=set_page_off, film_page_offset=film_page_off,
+        cloud_page_offset=cloud_page_off, set_page_offset=set_page_off,
+        film_page_offset=film_page_off, wm_page_offset=wm_page_off,
         active_settings=active_settings, set_targets_addr=set_targets_addr,
     )
     cloud_ext = dict(page_offset=cloud_page_off, state_offset=state_off, fd_offset=FD_FIELD, allocation_size=end_off)
     set_ext = dict(page_offset=set_page_off, state_offset=state_off, fd_offset=FD_FIELD, allocation_size=end_off,
                    rows=set_count)
     film_ext = dict(page_offset=film_page_off, state_offset=state_off, fd_offset=FD_FIELD, allocation_size=end_off)
-    return root_ext, cloud_ext, set_ext, film_ext
+    wm_ext = dict(page_offset=wm_page_off, state_offset=state_off, fd_offset=FD_FIELD, allocation_size=end_off)
+    return root_ext, cloud_ext, set_ext, film_ext, wm_ext
 
 
-def finish(plan, f, root_ext, root_ids, cloud_ids, set_ids, film_ids, by_key, group):
+def finish(plan, f, root_ext, root_ids, cloud_ids, set_ids, film_ids, wm_ids, by_key, group):
     root_ext['codes']['cam_open'] = root_ext['codes']['cam_open'].replace(
         'CAM_ROOT_IDS;', c('r1', plan.alloc(struct.pack(f'<{ROOT_ROWS}I', *root_ids))))
     root_ext['codes']['camsel_open'] = root_ext['codes']['camsel_open'].replace(
@@ -562,6 +636,8 @@ def finish(plan, f, root_ext, root_ids, cloud_ids, set_ids, film_ids, by_key, gr
         'CAM_SET_IDS;', c('r1', plan.alloc(struct.pack(f'<{set_count}I', *set_ids))))
     root_ext['codes']['camfilm_open'] = root_ext['codes']['camfilm_open'].replace(
         'CAM_FILM_IDS;', c('r1', plan.alloc(struct.pack(f'<{FILM_ROWS}I', *film_ids))))
+    root_ext['codes']['camwm_open'] = root_ext['codes']['camwm_open'].replace(
+        'CAM_WM_IDS;', c('r1', plan.alloc(struct.pack(f'<{WM_ROWS}I', *wm_ids))))
 
     if root_ext['set_targets_addr']:
         target_words = []
@@ -582,10 +658,12 @@ def finish(plan, f, root_ext, root_ids, cloud_ids, set_ids, film_ids, by_key, gr
         cloud_page_index=CLOUD_PAGE_INDEX,
         settings_page_index=SETTINGS_PAGE_INDEX,
         film_page_index=FILM_PAGE_INDEX,
+        wm_page_index=WM_PAGE_INDEX,
         page_offset=root_ext['page_offset'],
         cloud_page_offset=root_ext['cloud_page_offset'],
         settings_page_offset=root_ext['set_page_offset'],
         film_page_offset=root_ext['film_page_offset'],
+        wm_page_offset=root_ext['wm_page_offset'],
         state_offset=root_ext['state_offset'],
         profiles_offset=root_ext['state_offset'] + CS_PROFILES_BYTE,
         custom_names_offset=root_ext['state_offset'] + CS_NAMES_BUF_BYTE,

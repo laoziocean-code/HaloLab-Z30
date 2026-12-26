@@ -58,15 +58,23 @@ CRD_ELEMENT = 0x101B86DE
 CRD_ROOM = 160                                       # the three elements take 113 bytes
 CRD_HOOK_BYTES = 256
 CRD_GATE_BYTES = 48
-GRAIN_SIZE = (40, 33)                                # FUJI400, HP5
+GRAIN_SIZE = (40, 33, 58, 22)                       # FUJI400, HP5, TRIX400, CINE500
 GRAIN_FREQUENCY = 65
 
 
 def lightroom_grain(style, strength):
-    """(GrainAmount, GrainSize, GrainFrequency) for a style and strength 1..6 (Z5 A49)."""
-    if style not in (host.STYLE_FUJI400, host.STYLE_HP5) or not 1 <= strength <= host.STRENGTHS:
+    """(GrainAmount, GrainSize, GrainFrequency) for a style and strength 1..6 (Z5 A49 + HaloLab styles)."""
+    valid = (host.STYLE_FUJI400, host.STYLE_HP5, host.STYLE_TRIX400, host.STYLE_CINE500)
+    if style not in valid or not 1 <= strength <= host.STRENGTHS:
         raise ValueError('No Lightroom grain for this setting')
-    amount = 8 * (strength + 1) if style == host.STYLE_FUJI400 else (28 * (strength + 1) + 1) // 3
+    if style == host.STYLE_FUJI400:
+        amount = 8 * (strength + 1)
+    elif style == host.STYLE_HP5:
+        amount = (28 * (strength + 1) + 1) // 3
+    elif style == host.STYLE_TRIX400:
+        amount = 11 * (strength + 1)
+    else:  # CINE500
+        amount = 5 * (strength + 1)
     return amount, GRAIN_SIZE[style - 1], GRAIN_FREQUENCY
 
 
@@ -103,20 +111,20 @@ def _gate(hooks, lut=None):
             f'.balign 4;ldr.w pc,[pc,#0];.word {date_stamp.RESUME | 1};')
 
 
-def _crd_hook(get, state_offset, amounts, names, fmt):
+def _crd_hook(get, state_offset, amounts, sizes, names, fmt):
     """r7 = the crd writer at entry; keeps r4-r11. r4 = style - 1, r5 = writer, r6 = state."""
     def put(name, value):
         return f'mov r0,r5;{c("r1", names[name])}{c("r2", fmt)}{value}{n(CRD_ELEMENT)}'
     return (f'push {{r3-r7,lr}};mov r5,r7;'
             f'{n(get)}cmp r0,#0;beq out;' + c('r1', state_offset) + 'add r6,r0,r1;'
-            'ldr r4,[r6];subs r4,#1;cmp r4,#1;bhi out;'
+            f'ldr r4,[r6];subs r4,#1;cmp r4,#{host.STYLE_COUNT - 1};bhi out;'
             f'ldr r0,[r6,#{NEF_FIELD}];cmp r0,#0;beq out;'
             f'ldr r2,[r6,#{STRENGTH_FIELD}];cmp r2,#{host.STRENGTHS - 1};bhi out;'
             f'movs r3,#{host.STRENGTHS};mla r2,r4,r3,r2;' + c('r3', amounts) + 'ldrb r7,[r3,r2];'
             'ldr r0,[r5,#8];cmp r0,#0;bne skipped;'
             f'ldr r0,[r5,#4];str r0,[r6,#{CRD_LEFT}];cmp r0,#{CRD_ROOM};blo skipped;'
             + put('amount', 'mov r3,r7;')
-            + put('size', f'movs r3,#{GRAIN_SIZE[0]};cmp r4,#0;it ne;movne r3,#{GRAIN_SIZE[1]};')
+            + put('size', f'{c("r3", sizes)}ldrb r3,[r3,r4];')
             + put('frequency', f'movs r3,#{GRAIN_FREQUENCY};')
             + f'ldr r0,[r6,#{CRD_WRITTEN}];adds r0,#1;str r0,[r6,#{CRD_WRITTEN}];b out;'
             f'skipped:ldr r0,[r6,#{CRD_SKIPPED}];adds r0,#1;str r0,[r6,#{CRD_SKIPPED}];'
@@ -139,9 +147,11 @@ def add_crd(plan, control, get):
     if (image.read(CRD_ELEMENT, 4) != bytes.fromhex('0fb40a46')
             or image.read(CRD_APPEND, 4) != bytes.fromhex('0fb410b5')):
         raise ValueError('Unexpected crd writer functions')
+    all_styles = (host.STYLE_FUJI400, host.STYLE_HP5, host.STYLE_TRIX400, host.STYLE_CINE500)
     amounts = plan.alloc(bytes(lightroom_grain(style, strength)[0]
-                               for style in (host.STYLE_FUJI400, host.STYLE_HP5)
+                               for style in all_styles
                                for strength in host.STRENGTH_ORDER))
+    sizes = plan.alloc(bytes(GRAIN_SIZE))
     names = {key: plan.alloc(text.encode('ascii') + b'\0') for key, text in
              (('amount', 'GrainAmount'), ('size', 'GrainSize'), ('frequency', 'GrainFrequency'))}
     fmt = plan.alloc(b'%u\0')
@@ -149,7 +159,7 @@ def add_crd(plan, control, get):
     core = owns_gates(plan)
     shared = None if core else plan.features['menu_framework']['functions'].get('grain_crd')
     hook = int(shared, 16) & ~1 if shared else plan.alloc(bytes(CRD_HOOK_BYTES))
-    plan.put(hook, assemble(_crd_hook(get, control['state_offset'], amounts, names, fmt), hook, CRD_HOOK_BYTES))
+    plan.put(hook, assemble(_crd_hook(get, control['state_offset'], amounts, sizes, names, fmt), hook, CRD_HOOK_BYTES))
     if core:
         # Core API v7: a before-client of the shared hook at the closer (aspect crop runs after).
         shared_hook(plan, CRD_SITE, CRD_EXPECTED, hook, 40, 'film grain NEF')
@@ -167,7 +177,10 @@ def add_crd(plan, control, get):
                 gate=gate, hook=hex(hook | 1), element_writer=hex(CRD_ELEMENT | 1),
                 append=hex(CRD_APPEND | 1), room=CRD_ROOM, amounts=hex(amounts),
                 lightroom={name: {str(level): lightroom_grain(style, level) for level in range(1, host.STRENGTHS + 1)}
-                           for style, name in ((host.STYLE_FUJI400, 'FUJI400'), (host.STYLE_HP5, 'HP5'))},
+                           for style, name in ((host.STYLE_FUJI400, 'FUJI400'),
+                                               (host.STYLE_HP5, 'HP5'),
+                                               (host.STYLE_TRIX400, 'TRIX400'),
+                                               (host.STYLE_CINE500, 'CINE500'))},
                 record=dict(written=control['crd_record_offset'], skipped=control['crd_record_offset'] + 4,
                             bytes_left=control['crd_record_offset'] + 8),
                 source='Wonder Lantern Z5 A48/A49 (MIT)', camera_verified=True,

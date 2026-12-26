@@ -28,9 +28,11 @@ State after the 44-byte page object (56 bytes, 14 words, matching modules/pose_g
 import struct
 from ...assembly import assemble, constant as c, invoke as n
 from ...host import pose_guide as host
+from ..menu.picker import PAGE_INDEX as PICKER_PAGE_INDEX
 from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
+ACTIVE_PAGE = 0x1046109A
 PAGE_INDEX = 999
 ROWS = host.POSE_CAT_COUNT  # 6 categories
 _POOL = shared('choice6', 'pose')
@@ -49,12 +51,14 @@ STATE_BYTES = 56
 
 TITLE = 'Pose guide'
 TITLE_ZH = ('人像姿势框', '人像姿勢框')
+POSE_NAMES_STRIDE = 48
+
 SIZES = dict(
     pose_get=96,
-    pose_labels=320,
-    pose_page_labels=640,
+    pose_labels=448,
+    pose_page_labels=864,
     pose_open=160,
-    pose_action=320,
+    pose_action=544,
     pose_pick_id=320,
     pose_pick_c0=32,
     pose_pick_c1=32,
@@ -79,15 +83,31 @@ def prepare(plan, f, resources, allocation_size):
     pose_ptrs = [resources.alloc(en, zh) for en, zh in zip(host.POSE_NAMES, host.POSE_LABELS_ZH)]
     poses = plan.alloc(struct.pack(f'<{len(pose_ptrs)}I', *pose_ptrs))
 
+    # Optional dynamic UTF-8 POSE_NAMES.TXT override table cell populated by ptp_ext at load time.
+    plan.alloc(bytes(-plan.address % 4))
+    pose_names_cell = plan.alloc(bytes(4))
+    plan.pose_names_cell = pose_names_cell
+    off_utf8 = plan.alloc('关闭\0'.encode('utf-8'))
+    cat_utf8_ptrs = [plan.alloc((zh[0] + '\0').encode('utf-8')) for zh in host.POSE_CAT_LABELS_ZH]
+    cats_utf8_tbl = plan.alloc(struct.pack(f'<{ROWS}I', *cat_utf8_ptrs))
+    pose_utf8_ptrs = [plan.alloc((zh[0] + '\0').encode('utf-8')) for zh in host.POSE_LABELS_ZH]
+    poses_utf8_tbl = plan.alloc(struct.pack(f'<{len(pose_utf8_ptrs)}I', *pose_utf8_ptrs))
+    dyn_opts_tbl = plan.alloc(bytes((host.POSES_PER_CAT + 1) * 4))
+    dyn_desc = plan.alloc(bytes(16))
+
     # Build 6 per-category picker descriptors: [OFF, p1, p2, p3, p4, p5]
     cat_descs = []
+    cb_addrs = []
     for cat in range(ROWS):
         base = cat * host.POSES_PER_CAT + 1
         opts = [pose_ptrs[0]] + pose_ptrs[base:base + host.POSES_PER_CAT]
         opts_tbl = plan.alloc(struct.pack(f'<{len(opts)}I', *opts))
-        desc = plan.alloc(struct.pack('<4I', len(opts), cat_ptrs[cat], opts_tbl, f[f'pose_pick_c{cat}'] | 1))
+        cb = f[f'pose_pick_c{cat}'] | 1
+        cb_addrs.append(cb)
+        desc = plan.alloc(struct.pack('<4I', len(opts), cat_ptrs[cat], opts_tbl, cb))
         cat_descs.append(desc)
     cat_descs_tbl = plan.alloc(struct.pack(f'<{ROWS}I', *cat_descs))
+    cb_tbl = plan.alloc(struct.pack(f'<{ROWS}I', *cb_addrs))
 
     label_slots_tbl = plan.alloc(struct.pack(f'<{ROWS}H', *LABEL_SLOTS))
     mark_slots_tbl = plan.alloc(struct.pack(f'<{ROWS}H', *MARK_SLOTS))
@@ -106,47 +126,81 @@ def prepare(plan, f, resources, allocation_size):
         ('settings_close', 'pose_close'))}
     codes['pose_get'] = f'''push {{r4,lr}};{call('get')}cmp r0,#0;beq done;
         {c('r1', state_offset)}add r0,r0,r1;done:pop {{r4,pc}};'''
-    codes['pose_labels'] = f'''push {{r4-r5,lr}};
+    codes['pose_labels'] = f'''push {{r4-r6,lr}};
         {c('r0', title)}{c('r1', ROOT_SLOT)};movs r2,#0;{call('text')}
         {call('pose_get')}movs r4,#0;cmp r0,#0;beq ready;
         ldr r4,[r0,#{POSE_FIELD}];cmp r4,#{host.POSE_COUNT - 1};it hi;movhi r4,#0;
-        ready:{c('r0', poses)}ldr r0,[r0,r4,lsl #2];{c('r1', CURRENT_SLOT)};movs r2,#0;{call('text')}
-        movs r0,#0;pop {{r4-r5,pc}};'''
-    codes['pose_page_labels'] = f'''push {{r4-r8,lr}};
-        {c('r0', title)}{c('r1', TITLE_SLOT)};movs r2,#0;{call('text')}
+        ready:{c('r6', pose_names_cell)}ldr r6,[r6];cmp r6,#0;beq pl_def;
+        cmp r4,#0;beq pl_def;
+        adds r0,r4,#5;movs r1,#{POSE_NAMES_STRIDE};mla r0,r0,r1,r6;ldrb r1,[r0];cmp r1,#0;beq pl_def;
+        {c('r1', CURRENT_SLOT)};movs r2,#0;{call('text_ascii')}b pl_done;
+        pl_def:{c('r0', poses)}ldr r0,[r0,r4,lsl #2];{c('r1', CURRENT_SLOT)};movs r2,#0;{call('text')}
+        pl_done:movs r0,#0;pop {{r4-r6,pc}};'''
+    codes['pose_page_labels'] = f'''push {{r4-r9,lr}};
         {c('r0', title)}{c('r1', ROOT_SLOT)};movs r2,#0;{call('text')}
         {call('pose_get')}movs r4,#0;cmp r0,#0;beq ready;
         ldr r4,[r0,#{POSE_FIELD}];cmp r4,#{host.POSE_COUNT - 1};it hi;movhi r4,#0;
-        ready:{c('r0', poses)}ldr r0,[r0,r4,lsl #2];{c('r1', CURRENT_SLOT)};movs r2,#0;{call('text')}
+        ready:{c('r9', pose_names_cell)}ldr r9,[r9];
+        cmp r9,#0;beq ppl_cur_def;cmp r4,#0;beq ppl_cur_def;
+        adds r0,r4,#5;movs r1,#{POSE_NAMES_STRIDE};mla r0,r0,r1,r9;ldrb r1,[r0];cmp r1,#0;beq ppl_cur_def;
+        {c('r1', CURRENT_SLOT)};movs r2,#0;{call('text_ascii')}b ppl_chk_act;
+        ppl_cur_def:{c('r0', poses)}ldr r0,[r0,r4,lsl #2];{c('r1', CURRENT_SLOT)};movs r2,#0;{call('text')}
+        ppl_chk_act:{n(ACTIVE_PAGE)}cmp r0,#0;beq draw_pool;
+        ldrh r0,[r0,#2];{c('r1', PICKER_PAGE_INDEX)}cmp r0,r1;beq done;
+        draw_pool:{c('r0', title)}{c('r1', TITLE_SLOT)};movs r2,#0;{call('text')}
         mov r6,#{ROWS};
         cmp r4,#0;beq no_act;
         subs r0,r4,#1;movs r1,#{host.POSES_PER_CAT};udiv r6,r0,r1;
         no_act:
         movs r5,#0;
         loop:
-        {c('r0', cats_tbl)}ldr r0,[r0,r5,lsl #2];
-        {c('r1', label_slots_tbl)}ldrh r1,[r1,r5,lsl #1];movs r2,#0;{call('text')}
+        {c('r1', label_slots_tbl)}ldrh r1,[r1,r5,lsl #1];
+        cmp r9,#0;beq row_lbl_def;
+        movs r2,#{POSE_NAMES_STRIDE};mla r0,r5,r2,r9;ldrb r2,[r0];cmp r2,#0;beq row_lbl_def;
+        movs r2,#0;{call('text_ascii')}b row_lbl_done;
+        row_lbl_def:{c('r0', cats_tbl)}ldr r0,[r0,r5,lsl #2];movs r2,#0;{call('text')}
+        row_lbl_done:
+        {c('r1', mark_slots_tbl)}ldrh r1,[r1,r5,lsl #1];
         cmp r5,r6;bne row_dash;
-        {c('r0', poses)}ldr r0,[r0,r4,lsl #2];b row_mark;
-        row_dash:{c('r0', dash)}
-        row_mark:{c('r1', mark_slots_tbl)}ldrh r1,[r1,r5,lsl #1];movs r2,#0;{call('text')}
-        adds r5,#1;cmp r5,#{ROWS};blo loop;
-        movs r0,#0;pop {{r4-r8,pc}};'''
+        cmp r9,#0;beq row_mk_def;cmp r4,#0;beq row_mk_def;
+        adds r0,r4,#5;movs r2,#{POSE_NAMES_STRIDE};mla r0,r0,r2,r9;ldrb r2,[r0];cmp r2,#0;beq row_mk_def;
+        movs r2,#0;{call('text_ascii')}b row_next;
+        row_mk_def:{c('r0', poses)}ldr r0,[r0,r4,lsl #2];movs r2,#0;{call('text')}b row_next;
+        row_dash:{c('r0', dash)}movs r2,#0;{call('text')}
+        row_next:adds r5,#1;cmp r5,#{ROWS};blo loop;
+        done:movs r0,#0;pop {{r4-r9,pc}};'''
     codes['pose_open'] = f'''push {{r4,lr}};{call('ensure')}cmp r0,#0;beq done;{list_top(page_offset)}
         {call('pose_page_labels')}movs r0,#2;{c('r1', PAGE_INDEX)}{n(0x1045f732)}
         {call('get')}{c('r1', page_offset)}add r0,r0,r1;
         POSE_IDS;ldr r1,[r1];{n(0x1045d54c)}
         done:movs r0,#0;pop {{r4,pc}};'''
-    codes['pose_action'] = f'''push {{r4-r7,lr}};mov r4,r0;
+    codes['pose_action'] = f'''push {{r4-r9,lr}};mov r4,r0;
         ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;cmp r5,#{ROWS - 1};bhi done;
         {call('pose_get')}cmp r0,#0;beq done;mov r6,r0;
         ldr r7,[r6,#{POSE_FIELD}];cmp r7,#{host.POSE_COUNT - 1};it hi;movhi r7,#0;
         movs r1,#0;
-        cmp r7,#0;beq open_p;
+        cmp r7,#0;beq chk_dyn;
         subs r0,r7,#1;movs r2,#{host.POSES_PER_CAT};udiv r3,r0,r2;mls r0,r3,r2,r0;
         cmp r3,r5;it eq;addeq r1,r0,#1;
-        open_p:{c('r0', cat_descs_tbl)}ldr r0,[r0,r5,lsl #2];mov r2,r4;{call('picker_show')}
-        done:movs r0,#0;pop {{r4-r7,pc}};'''
+        chk_dyn:{c('r9', pose_names_cell)}ldr r9,[r9];cmp r9,#0;beq open_static;
+        mov r8,r1;
+        {c('r0', dyn_opts_tbl)}{c('r1', off_utf8)}str r1,[r0];
+        movs r2,#{host.POSES_PER_CAT};mla r3,r5,r2,r2;subs r3,r3,#4;
+        movs r1,#1;
+        dyn_lp:
+        adds r2,r3,#5;movs r12,#{POSE_NAMES_STRIDE};mla r2,r2,r12,r9;ldrb r12,[r2];cmp r12,#0;bne dyn_put;
+        {c('r2', poses_utf8_tbl)}ldr r2,[r2,r3,lsl #2];
+        dyn_put:str r2,[r0,r1,lsl #2];
+        adds r3,#1;adds r1,#1;cmp r1,#{host.POSES_PER_CAT + 1};blo dyn_lp;
+        movs r12,#{POSE_NAMES_STRIDE};mla r2,r5,r12,r9;ldrb r12,[r2];cmp r12,#0;bne dyn_ttl;
+        {c('r2', cats_utf8_tbl)}ldr r2,[r2,r5,lsl #2];
+        dyn_ttl:{c('r3', dyn_desc)}
+        movs r1,#{0x80 | (host.POSES_PER_CAT + 1)};str r1,[r3,#0];
+        str r2,[r3,#4];str r0,[r3,#8];
+        {c('r2', cb_tbl)}ldr r2,[r2,r5,lsl #2];str r2,[r3,#12];
+        mov r0,r3;mov r1,r8;mov r2,r4;{call('picker_show')}b done;
+        open_static:{c('r0', cat_descs_tbl)}ldr r0,[r0,r5,lsl #2];mov r2,r4;{call('picker_show')}
+        done:movs r0,#0;pop {{r4-r9,pc}};'''
     # Shared callback: r0=choice (0=OFF, 1..5=pose within category), r1=picker page, r2=cat (0..5)
     codes['pose_pick_id'] = f'''push {{r4-r8,lr}};mov r4,r0;mov r5,r1;mov r8,r2;
         cmp r4,#{host.POSES_PER_CAT};bhi fail;
@@ -163,7 +217,8 @@ def prepare(plan, f, resources, allocation_size):
     for cat in range(ROWS):
         codes[f'pose_pick_c{cat}'] = f'''movs r2,#{cat};{c('r12', f['pose_pick_id'] | 1)}bx r12;'''
     return dict(page_offset=page_offset, state_offset=state_offset, fd_offset=FD_FIELD,
-                allocation_size=state_offset + STATE_BYTES, codes=codes, pose_ptrs=poses)
+                allocation_size=state_offset + STATE_BYTES, codes=codes, pose_ptrs=poses,
+                pose_names_cell=pose_names_cell)
 
 
 def finish(plan, f, extension, identifiers):
@@ -181,6 +236,8 @@ def finish(plan, f, extension, identifiers):
         categories=list(host.POSE_CAT_NAMES),
         poses=list(host.POSE_NAMES), orientations=['Auto'],
         pose_ptrs=hex(extension['pose_ptrs']),
+        pose_names_cell=hex(extension['pose_names_cell']),
+        pose_names_file='Z30/POSE_NAMES.TXT',
         rows=list(host.POSE_CAT_NAMES),
         text_slots=dict(title=TITLE_SLOT, root=ROOT_SLOT, labels=list(LABEL_SLOTS),
                         marks=list(MARK_SLOTS), current=CURRENT_SLOT),

@@ -79,9 +79,10 @@ enum { R_OK = 1, R_DESCRIPTOR = 3, R_MODE = 4, R_TRANSLATION = 5, R_MEMORY = 6 }
 #define CACHE_CLEAN            ((void (*)(void *, u32))0x10204B0Du)
 
 #define STRENGTHS     6u
+#define STYLE_COUNT   4u
 #define FIELD_BYTES   65536u
 #define LUT_BYTES     1024u
-#define LUTS_OFFSET   (2u * FIELD_BYTES)
+#define LUTS_OFFSET   (STYLE_COUNT * FIELD_BYTES)
 #define SEED_ROW      0x9E3779B1u
 #define SEED_COLUMN   0x85EBCA6Bu
 
@@ -312,7 +313,7 @@ __attribute__((section(".text.entry"))) u32 film_grain(const struct call *c)
 {
     u32 *st = c->state;
     u32 style = st[ST_STYLE];
-    if (style < 1u || style > 2u)
+    if (style < 1u || style > STYLE_COUNT)
         return 0u;
     u32 code = st[ST_STRENGTH];
     u32 strength = (code < STRENGTHS ? code + 2u : 2u) % STRENGTHS + 1u;   /* 3, 4, 5, 6, 1, 2 */

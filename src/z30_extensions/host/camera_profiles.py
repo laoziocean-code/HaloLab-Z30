@@ -56,6 +56,7 @@ from .cam_watermark import (
     WM_STYLE_HASSY,
     WM_STYLE_ILFORD,
     WM_STYLE_KODAK,
+    WM_STYLE_KODAK_RED,
     WM_STYLE_LEICA,
     WM_STYLE_NAMES,
     WM_STYLE_NIKON,
@@ -152,10 +153,13 @@ class CameraProfile:
     soft_level: int = 0           # 0=Low, 1=Mid, 2=High
     vignette: int = 0             # 0=OFF, 1=Low, 2=Mid, 3=High
     leak_mode: int = 0            # 0=OFF, 1=Subtle, 2=Warm, 3=Random
-    frame_mode: int = 0           # 0=OFF, 1=Bar, 2=Polaroid
-    wm_style: int = WM_STYLE_OFF  # 0=OFF, 1..10=universal brand badge
-    default_wm_style: int = WM_STYLE_NIKON  # 1..10 recommended brand (first tap from OFF)
-    stamp_mode: int = 0           # 0=OFF, 1..5
+    frame_mode: int = 0           # 0=OFF, 1=WhiteBar, 2=BlackBar, 3=Polaroid, 4=FilmFrame
+    wm_style: int = WM_STYLE_OFF  # 0=OFF, 1..11=official brand badge
+    wm_exif_on: int = 1           # default ON (independent toggle)
+    wm_date_on: int = 1           # default ON (independent toggle)
+    wm_split_set: int = 1         # 1 = independent badge/EXIF/date control
+    default_wm_style: int = WM_STYLE_NIKON  # 1..11 recommended brand (first tap from OFF)
+    stamp_mode: int = 0           # deprecated (removed from HaloLab builds)
     stamp_style: int = 0          # color index | STAMP_GLOW_FLAG
     shutter_en: int = 0           # 0/1
     shutter_idx: int = 0          # 0..4
@@ -212,44 +216,45 @@ def validate_profile(p: CameraProfile) -> CameraProfile:
 
 
 # 16 Cloud Color Simulated Cameras (IDs 0..15 <-> Z30/NP3/B01..B16.YF4).
-# Aligned 1:1 with upstream host/builtin_np3.py. All CPU post-FX & watermark default OFF (0 ms).
-# Only明確 brand recipes enable simulated shutter sound by default.
+# Aligned 1:1 with upstream host/builtin_np3.py. All CPU post-FX & watermark/EXIF/date default OFF (0 ms).
+# Only explicit brand recipes enable simulated shutter sound by default.
 CLOUD_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(id=0,  slug='filmic',              name='Filmic',        zh='经典胶片',     np3_slot=1,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='filmic'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='filmic'),
     CameraProfile(id=1,  slug='vitality-film',       name='Vitality Film', zh='活力胶片',     np3_slot=2,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='vitality-film'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='vitality-film'),
     CameraProfile(id=2,  slug='japanesque-film',     name='Japanesque',    zh='和风胶片',     np3_slot=3,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='japanesque-film'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='japanesque-film'),
     CameraProfile(id=3,  slug='negative-cyan',       name='Negative Cyan', zh='青调负片',     np3_slot=4,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='negative-cyan'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_CLOUD, shutter_en=0, shutter_idx=0, lut_hint='negative-cyan'),
     CameraProfile(id=4,  slug='vibrant-2383',        name='Vibrant 2383',  zh='鲜明 2383',    np3_slot=5,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_KODAK, shutter_en=0, shutter_idx=0, lut_hint='vibrant-2383'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_KODAK, shutter_en=0, shutter_idx=0, lut_hint='vibrant-2383'),
     CameraProfile(id=5,  slug='vintage-portrait',    name='Vintage Port',  zh='复古港风',     np3_slot=6,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='vintage-portrait'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='vintage-portrait'),
     CameraProfile(id=6,  slug='vintage-flash',       name='Vintage Flash', zh='复古闪光',     np3_slot=7,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_RICOH, shutter_en=1, shutter_idx=3, lut_hint='vintage-flash'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_RICOH, shutter_en=1, shutter_idx=3, lut_hint='vintage-flash'),
     CameraProfile(id=7,  slug='teal-orange',         name='Teal&Orange',   zh='青橙',         np3_slot=8,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='teal-orange'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='teal-orange'),
     CameraProfile(id=8,  slug='movie-green-orange',  name='Movie GrnOrg',  zh='电影绿橙',     np3_slot=9,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='movie-green-orange'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='movie-green-orange'),
     CameraProfile(id=9,  slug='cinematic-night-red', name='Cine NightRed', zh='电影夜红',     np3_slot=10,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='cinematic-night-red'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_ARRI,  shutter_en=0, shutter_idx=0, lut_hint='cinematic-night-red'),
     CameraProfile(id=10, slug='hidamari',            name='Hidamari',      zh='向阳日系',     np3_slot=11,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='hidamari'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='hidamari'),
     CameraProfile(id=11, slug='air-green',           name='Air Green',     zh='空气绿',       np3_slot=12,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='air-green'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='air-green'),
     CameraProfile(id=12, slug='pale-tale',           name='Pale Tale',     zh='淡彩物语',     np3_slot=13,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='pale-tale'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_FUJI,  shutter_en=1, shutter_idx=3, lut_hint='pale-tale'),
     CameraProfile(id=13, slug='cafe-cat',            name='Cafe Cat',      zh='咖啡馆的猫',   np3_slot=14,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='cafe-cat'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_LEICA, shutter_en=1, shutter_idx=1, lut_hint='cafe-cat'),
     CameraProfile(id=14, slug='golden-brown',        name='Golden Brown',  zh='金棕',         np3_slot=15,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_HASSY, shutter_en=1, shutter_idx=4, lut_hint='golden-brown'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_HASSY, shutter_en=1, shutter_idx=4, lut_hint='golden-brown'),
     CameraProfile(id=15, slug='faded-blue',          name='Faded Blue',    zh='褪色蓝',       np3_slot=16,
-                  wm_style=WM_STYLE_OFF, default_wm_style=WM_STYLE_NIKON, shutter_en=0, shutter_idx=0, lut_hint='faded-blue'),
+                  wm_style=WM_STYLE_OFF, wm_exif_on=0, wm_date_on=0, default_wm_style=WM_STYLE_NIKON, shutter_en=0, shutter_idx=0, lut_hint='faded-blue'),
 )
 
 # 16 Virtual Film Cameras (IDs 16..31 <-> Z30/LUT/LUT01..16.YF4 strictly in physical slot order).
+# Each camera defaults to brand badge + camera model name + EXIF + date ON, with distinct frame styles.
 FILM_PROFILES: tuple[CameraProfile, ...] = (
     CameraProfile(
         id=16, slug='portra-400', name='Portra 400', zh='柯达 Portra 400',
@@ -262,7 +267,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=17, slug='gold-200', name='Gold 200', zh='柯达 Gold 200',
         lut_slot=2, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, leak_mode=1, frame_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        vignette=1, leak_mode=1, frame_mode=3, wm_style=WM_STYLE_KODAK_RED, default_wm_style=WM_STYLE_KODAK_RED,
         shutter_en=1, shutter_idx=1, lut_hint='spektra-gold-200',
     ),
     CameraProfile(
@@ -276,64 +281,64 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=19, slug='v3-250d', name='Vision3 250D', zh='柯达 Vision3 250D',
         lut_slot=4, aspect_idx=4, soft_style=2, soft_level=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        vignette=1, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
+        vignette=1, frame_mode=2, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
         shutter_en=1, shutter_idx=4, lut_hint='spektra-v3-250d',
     ),
     CameraProfile(
         id=20, slug='velvia-100', name='Velvia 100', zh='富士 Velvia 100',
-        lut_slot=5, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        lut_slot=5, frame_mode=2, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
         shutter_en=1, shutter_idx=0, lut_hint='spektra-velvia-100',
     ),
     CameraProfile(
         id=21, slug='v3-500t', name='Vision3 500T', zh='柯达 Vision3 500T',
         lut_slot=6, aspect_idx=5, soft_style=2, soft_level=0, halation=3,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=1, leak_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        vignette=1, leak_mode=2, frame_mode=4, wm_style=WM_STYLE_KODAK_RED, default_wm_style=WM_STYLE_KODAK_RED,
         shutter_en=1, shutter_idx=4, lut_hint='spektra-v3-500t',
     ),
     CameraProfile(
         id=22, slug='ektar-100', name='Ektar 100', zh='柯达 Ektar 100',
-        lut_slot=7, vignette=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        lut_slot=7, vignette=1, frame_mode=4, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
         shutter_en=1, shutter_idx=2, lut_hint='spektra-ektar-100',
     ),
     CameraProfile(
         id=23, slug='portra-800', name='Portra 800', zh='柯达 Portra 800',
         lut_slot=8, soft_style=1, soft_level=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=1, frame_mode=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
+        vignette=1, frame_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
         shutter_en=1, shutter_idx=2, lut_hint='spektra-portra-800',
     ),
     CameraProfile(
         id=24, slug='fuji-c200', name='Fuji C200', zh='富士 C200',
         lut_slot=9, aspect_idx=1, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        leak_mode=1, frame_mode=2, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        leak_mode=1, frame_mode=3, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
         shutter_en=1, shutter_idx=3, lut_hint='spektra-fujic200',
     ),
     CameraProfile(
         id=25, slug='provia-100f', name='Provia 100F', zh='富士 Provia 100F',
-        lut_slot=10, vignette=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        lut_slot=10, vignette=1, frame_mode=4, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
         shutter_en=1, shutter_idx=0, lut_hint='spektra-provia-100f',
     ),
     CameraProfile(
         id=26, slug='classic-neg', name='Classic Neg', zh='富士 Classic Neg',
         lut_slot=11, aspect_idx=1, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
-        vignette=2, frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        vignette=2, frame_mode=1, wm_style=WM_STYLE_LEICA, default_wm_style=WM_STYLE_LEICA,
         shutter_en=1, shutter_idx=3, lut_hint='fuji-nc',
     ),
     CameraProfile(
         id=27, slug='gr3-positive', name='GR3 Positive', zh='理光 GR3 正片',
         lut_slot=12, aspect_idx=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, wm_style=WM_STYLE_RICOH, default_wm_style=WM_STYLE_RICOH,
+        vignette=1, frame_mode=2, wm_style=WM_STYLE_RICOH, default_wm_style=WM_STYLE_RICOH,
         shutter_en=1, shutter_idx=3, lut_hint='ricoh-gr3-p',
     ),
     CameraProfile(
         id=28, slug='hp5-400', name='HP5 400', zh='伊尔福 HP5 400',
         lut_slot=13, aspect_idx=2, halation=0,
         grain_style=2, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
-        vignette=2, frame_mode=1, wm_style=WM_STYLE_ILFORD, default_wm_style=WM_STYLE_ILFORD,
+        vignette=2, frame_mode=2, wm_style=WM_STYLE_ILFORD, default_wm_style=WM_STYLE_ILFORD,
         shutter_en=1, shutter_idx=3, lut_hint='ricoh-gr3-hibw',
     ),
     CameraProfile(
@@ -347,13 +352,13 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=30, slug='cinema-teal', name='Cinema Teal', zh='电影青橙',
         lut_slot=15, aspect_idx=5, soft_style=2, soft_level=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
-        vignette=1, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
+        vignette=1, frame_mode=4, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
         shutter_en=1, shutter_idx=4, lut_hint='cinema-teal',
     ),
     CameraProfile(
         id=31, slug='airy-day', name='Airy Day', zh='日系空气',
         lut_slot=16, soft_style=1, soft_level=0, halation=1,
-        frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
+        frame_mode=3, wm_style=WM_STYLE_CLOUD, default_wm_style=WM_STYLE_CLOUD,
         shutter_en=1, shutter_idx=3, lut_hint='airy-day',
     ),
 )
@@ -398,6 +403,11 @@ def pack_profile_words(p: CameraProfile) -> tuple[int, int]:
         | ((p.leak_mode & 0x3) << 13)
         | ((p.frame_mode & 0x3) << 15)
         | ((p.wm_style & 0xF) << 17)
+        | (((p.grain_style >> 2) & 0x1) << 21)
+        | ((p.wm_exif_on & 0x1) << 22)
+        | ((p.wm_date_on & 0x1) << 23)
+        | ((p.wm_split_set & 0x1) << 24)
+        | (((p.frame_mode >> 2) & 0x1) << 25)
     )
     return w1, w2
 
@@ -416,9 +426,12 @@ def unpack_profile_words(w1: int, w2: int, *, profile_id: int = 0) -> CameraProf
     if wm_style > WM_STYLE_COUNT:
         wm_style = 0
     def_wm = BUILTIN_PROFILES[profile_id].default_wm_style if 0 <= profile_id < TOTAL_PROFILES else WM_STYLE_NIKON
-    frame = (w2 >> 15) & 0x3
-    if frame > 2:
+    frame = ((w2 >> 15) & 0x3) | (((w2 >> 25) & 0x1) << 2)
+    if frame >= len(FRAME_NAMES):
         frame = 0
+    wm_exif_on = (w2 >> 22) & 0x1
+    wm_date_on = (w2 >> 23) & 0x1
+    wm_split_set = (w2 >> 24) & 0x1
     p = CameraProfile(
         id=profile_id,
         slug=BUILTIN_PROFILES[profile_id].slug if 0 <= profile_id < TOTAL_PROFILES else f'profile-{profile_id}',
@@ -427,7 +440,7 @@ def unpack_profile_words(w1: int, w2: int, *, profile_id: int = 0) -> CameraProf
         lut_slot=lut_slot,
         lut_strength=(w1 >> 5) & 0x3,
         halation=(w1 >> 7) & 0x3,
-        grain_style=(w1 >> 9) & 0x3,
+        grain_style=((w1 >> 9) & 0x3) | (((w2 >> 21) & 0x1) << 2),
         grain_strength_code=min((w1 >> 11) & 0x7, GRAIN_STRENGTHS - 1),
         grain_nef=(w1 >> 14) & 0x1,
         soft_style=min((w1 >> 15) & 0x3, len(SOFT_STYLES) - 1),
@@ -444,6 +457,9 @@ def unpack_profile_words(w1: int, w2: int, *, profile_id: int = 0) -> CameraProf
         leak_mode=(w2 >> 13) & 0x3,
         frame_mode=frame,
         wm_style=wm_style,
+        wm_exif_on=wm_exif_on,
+        wm_date_on=wm_date_on,
+        wm_split_set=wm_split_set,
         default_wm_style=def_wm,
     )
     validate_profile(p)

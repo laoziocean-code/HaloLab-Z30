@@ -8,6 +8,8 @@ surface (IMAGE_SLOT = 0xC18200C0, below native UI & AF boxes). Never modifies
 JPEG or NEF files. Retires and erases its exact pixels immediately whenever
 live view is not active or pose is turned OFF.
 """
+import struct
+
 from ...assembly import assemble, constant as c, invoke as n, jump
 from ...host import pose_guide as host
 from ..aspect.mask import (
@@ -30,7 +32,7 @@ ST_DRAWN = 16
 HOOK_BYTES = 352
 
 
-def _submit_asm(pose_get, aspect_get, code_addr, tpl_addr):
+def _submit_asm(pose_get, aspect_get, code_addr, tpl_cell):
     asp_load = (
         f'{n(aspect_get)}movs r3,#0;cmp r0,#0;beq pg_asp_ok;'
         f'ldr r3,[r0];cmp r3,#6;it hi;movhi r3,#0;pg_asp_ok:'
@@ -60,7 +62,7 @@ def _submit_asm(pose_get, aspect_get, code_addr, tpl_addr):
         pg_call:
         {asp_load}
         str r4,[sp];
-        {c('r1', tpl_addr)}str r1,[sp,#4];
+        {c('r1', tpl_cell)}ldr r1,[r1];str r1,[sp,#4];
         str r5,[sp,#8];
         str r3,[sp,#12];
         str r6,[sp,#16];
@@ -90,10 +92,14 @@ def add(plan):
     aspect_get = (int(aspect['functions']['aspect_get'], 16) & ~1) if aspect else 0
 
     tpl_bytes = host.pack_templates()
+    plan.alloc(bytes(-plan.address % 4))
     tpl_addr = plan.alloc(tpl_bytes)
+    plan.alloc(bytes(-plan.address % 4))
+    tpl_cell = plan.alloc(struct.pack('<I', tpl_addr))
+    plan.pose_tpl_cell = tpl_cell
     code_addr = plan.alloc(CODE)
     hook_addr = plan.alloc(bytes(HOOK_BYTES))
-    plan.put(hook_addr, assemble(_submit_asm(pose_get, aspect_get, code_addr, tpl_addr),
+    plan.put(hook_addr, assemble(_submit_asm(pose_get, aspect_get, code_addr, tpl_cell),
                                  hook_addr, HOOK_BYTES))
     plan.edit(SUBMIT_SITE, jump(SUBMIT_SITE, hook_addr, SUBMIT_SIZE),
               'Pose Guide live-view overlay at GPU submit boundary', expected)
@@ -105,6 +111,7 @@ def add(plan):
         payload_bytes=SIZE,
         payload_sha256=SHA256,
         template_table=hex(tpl_addr),
+        template_cell=hex(tpl_cell),
         template_bytes=len(tpl_bytes),
         image_slot=hex(IMAGE_SLOT),
         poses=list(host.POSE_NAMES),

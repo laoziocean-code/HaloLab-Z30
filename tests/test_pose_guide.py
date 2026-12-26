@@ -208,6 +208,98 @@ class PoseGuideBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'aspect_mask'):
             build(stock, 'halolab-full', aspect_mask=True)
 
+    @unittest.skipUnless(Uc, 'requires Unicorn')
+    def test_pose_picker_not_overwritten_by_parent_render(self):
+        from unicorn import UC_HOOK_CODE
+        from unicorn.arm_const import UC_ARM_REG_R1
+        from z30_extensions.container import extract_eg
+        from z30_extensions.features.liveview import pose_guide_ui as pgu
+        from z30_extensions.features.liveview.custom_disp_ui import HIST_MASKS
+        from z30_extensions.features.menu import diag
+        from verify_sound_settings import Fixture
+
+        stock = extract_eg(SOURCE.read_bytes())
+        image, report = build(stock, 'halolab-full', menu_tab=True)
+        feats = report['features']
+        menu = feats['menu_framework']
+        fn = {k: int(v, 16) & ~1 for k, v in menu['functions'].items()}
+        pk = feats['choice_picker']
+        pg = feats['pose_guide_control']
+        pgfn = {k: int(v, 16) & ~1 for k, v in pg['functions'].items()}
+
+        fx = Fixture(stock, image, report, {}, properties={})
+        u = fx.u
+        fx.slots = {}
+        fx.opened = []
+        active = [0]
+
+        def read_text_res(ptr):
+            ascii_ptr = struct.unpack('<I', u.mem_read(ptr, 4))[0]
+            return bytes(u.mem_read(ascii_ptr, 64)).split(b'\0')[0].decode('ascii', 'replace')
+
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (fx.slots.__setitem__(u.reg_read(UC_ARM_REG_R1), read_text_res(u.reg_read(UC_ARM_REG_R0))), fx.ret(0)),
+                   begin=fn['text'], end=fn['text'])
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(0), begin=fn['text_bind'], end=fn['text_bind'])
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(0), begin=fn['text_ascii'], end=fn['text_ascii'])
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (fx.opened.append((u.reg_read(UC_ARM_REG_R0), u.reg_read(UC_ARM_REG_R1))), fx.ret(0)),
+                   begin=0x1045F732, end=0x1045F732)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(0), begin=0x1045D54C, end=0x1045D54C)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(1), begin=pgfn['pose_save'], end=pgfn['pose_save'])
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(active[0]), begin=pgu.ACTIVE_PAGE, end=pgu.ACTIVE_PAGE)
+        fx.map(HIST_MASKS & ~0xFFF, 0x1000)
+        fx.map(0xC2502000, 0x1000)
+        for addr in (diag.BATTERY_MV, diag.FOCAL_TENTHS, diag.TEMP_SZ, diag.TEMP_MAIN, diag.TEMP_WIFI):
+            fx.map(addr, 16)
+        for addr, val in ((diag.IMAGE_POOL_INACTIVE, 1), (diag.IMAGE_POOL_AVAIL, 0), (0x102C89C4, 0xFFFFFFFF)):
+            u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d, v=val: fx.ret(v), begin=addr, end=addr)
+        bump = [fx.alloc + ((menu['persistent_state_size'] + 0xFFF) & ~0xFFF)]
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (
+            ptr := bump[0],
+            bump.__setitem__(0, bump[0] + ((u.reg_read(UC_ARM_REG_R0) + 63) & ~63)),
+            fx.ret(ptr),
+        ), begin=0x10211F4C, end=0x10211F4C)
+
+        state = fx.call(fn['ensure'])
+        pose_page = state + pg['page_offset']
+        pose_st = state + pg['state_offset']
+        picker_page = state + pk['page_offset']
+
+        # Open pose page (999) from Photo category page (active != 990)
+        active[0] = state + menu['category_pages']['photo']['page_offset']
+        fx.call(pgfn['pose_open'], ())
+        self.assertEqual(fx.slots[263], 'Pose guide')
+        self.assertEqual([fx.slots[s] for s in range(266, 272)], list(host.POSE_CAT_NAMES))
+
+        # Enter category 1 (Mood) -> opens picker (990)
+        u.mem_write(pose_page + 22, struct.pack('<HH', 1, 0))
+        fx.call(pgfn['pose_action'], (pose_page,))
+        active[0] = picker_page
+        expected_opts = ['OFF', *host.POSE_NAMES[6:11]]
+        self.assertEqual(fx.slots[263], 'Mood')
+        self.assertEqual([fx.slots[s] for s in range(266, 272)], expected_opts)
+        self.assertEqual([fx.slots[s] for s in range(272, 278)], ['*', '', '', '', '', ''])
+
+        # Re-rendering parent pose page while picker is active must not clobber choice6
+        fx.call(fn['render'], (pose_page,))
+        self.assertEqual(fx.slots[263], 'Mood')
+        self.assertEqual([fx.slots[s] for s in range(266, 272)], expected_opts)
+        self.assertEqual([fx.slots[s] for s in range(272, 278)], ['*', '', '', '', '', ''])
+        self.assertEqual(fx.slots[pgu.ROOT_SLOT], 'Pose guide')
+
+        # Select row 3 (Tuck Hair -> pose_id 8) via route and return to pose page
+        fx.opened.clear()
+        u.mem_write(picker_page + 22, struct.pack('<HH', 3, 0))
+        self.assertEqual(fx.call(fn['route'], (picker_page, 0x256)), 0x3BB)
+        self.assertEqual(struct.unpack('<I', u.mem_read(pose_st, 4))[0], 8)
+        self.assertEqual(fx.opened[-1], (2, pg['page_index']))
+
+        # Once active page returns to pose (999), render restores categories and active mark
+        active[0] = pose_page
+        fx.call(fn['render'], (pose_page,))
+        self.assertEqual(fx.slots[263], 'Pose guide')
+        self.assertEqual([fx.slots[s] for s in range(266, 272)], list(host.POSE_CAT_NAMES))
+        self.assertEqual([fx.slots[s] for s in range(272, 278)], ['---', 'Tuck Hair', '---', '---', '---', '---'])
+
 
 if __name__ == '__main__':
     unittest.main()

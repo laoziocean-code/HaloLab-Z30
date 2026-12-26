@@ -228,7 +228,7 @@ class CameraProfileEmulationTests(unittest.TestCase):
             self.assertEqual(fx.word(self.plut['state_offset']), 1)
             self.assertEqual(fx.word(self.np3['state_offset']), 0)
             self.assertEqual(fx.word(cbase + 24), wm_host.WM_STYLE_KODAK)
-            self.assertEqual(props[0x57B], 1)
+            self.assertEqual(props[0x57B], 0)
 
             # 4) WYSIWYG tweak on Film 16: change vignette to 3, sync -> persists across switch & reboot
             fx.u.mem_write(fx.state + cbase + 296, struct.pack('<I', 3))
@@ -246,11 +246,11 @@ class CameraProfileEmulationTests(unittest.TestCase):
             self.assertEqual(fx.word(cbase + 296), 0)
             self.assertEqual(props[0x57B], 0)
 
-            # 6) Resume -> restores Film 16 with vignette=3 and silent=1
+            # 6) Resume -> restores Film 16 with vignette=3 and keeps silent=0 (hotshoe flash unlocked)
             self.assertEqual(fx.call(self.cam_resume, (0, 0)), 1)
             self.assertEqual(fx.word(cbase) & 0xFF, 16)
             self.assertEqual(fx.word(cbase + 296), 3)
-            self.assertEqual(props[0x57B], 1)
+            self.assertEqual(props[0x57B], 0)
 
             # 7) Reset current -> restores Film 16 vignette back to factory default 0
             self.assertEqual(fx.call(self.cam_reset, (0, 0)), 1)

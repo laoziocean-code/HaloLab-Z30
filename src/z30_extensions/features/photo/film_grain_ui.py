@@ -4,7 +4,7 @@
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Film grain page: grain style, strength and NEF write, remembered on the SD card.
 
-Rows: Style (OFF / FUJI400 / HP5), Strength (1..6) and Write to NEF (OFF / ON)
+Rows: Style (OFF / FUJI400 / HP5 / TRIX400 / CINE500), Strength (1..6) and Write to NEF (OFF / ON)
 open the shared choice picker subpage (stock ON/OFF list style). Write to NEF adds the matching Lightroom grain
 to each NEF's own XMP crd: block (film_grain.add_crd); it does nothing while the
 style is OFF.

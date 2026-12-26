@@ -23,8 +23,9 @@ contract the ARM payload (modules/film_grain) must match byte for byte
 """
 import struct
 
-STYLE_OFF, STYLE_FUJI400, STYLE_HP5 = range(3)
-STYLES = ('OFF', 'FUJI400', 'HP5')
+STYLE_OFF, STYLE_FUJI400, STYLE_HP5, STYLE_TRIX400, STYLE_CINE500 = range(5)
+STYLES = ('OFF', 'FUJI400', 'HP5', 'TRIX400', 'CINE500')
+STYLE_COUNT = len(STYLES) - 1
 STRENGTHS = 6
 DEFAULT_STRENGTH = 3
 # Saved strength word: 0 is the default strength 3, so a zeroed state block starts there;
@@ -35,14 +36,26 @@ EDGE = 256
 FIELD_BYTES = EDGE * EDGE
 LUT_BYTES = 1024                 # indexed by the USAD8 sum of four luma bytes
 # Filter taps (k1, k2, k3) and output scale per grain style (centre weight 64).
-FILTERS = {STYLE_FUJI400: (34, 17, -2, 14), STYLE_HP5: (30, 12, -4, 16)}
-# Q8 gain at luma 0, 32, ..., 256, from flat patches of 13 Fuji 400 colour negative
-# and 22 black-and-white scans (Z5 FILM_GRAIN.md section 3).
-GAINS = {STYLE_FUJI400: (0, 77, 118, 156, 182, 151, 109, 64, 0),
-         STYLE_HP5: (0, 102, 128, 174, 187, 169, 139, 77, 0)}
+#   FUJI400 : classic smooth colour-negative clumps
+#   HP5     : tighter B&W grain
+#   TRIX400 : bold gritty documentary clumps (strong midtone/shadow texture)
+#   CINE500 : ultra-fine tight cinema micro-grain with clean highlights
+FILTERS = {
+    STYLE_FUJI400: (34, 17, -2, 14),
+    STYLE_HP5:     (30, 12, -4, 16),
+    STYLE_TRIX400: (44, 28,  8, 22),
+    STYLE_CINE500: (18,  4, -2, 10),
+}
+# Q8 gain at luma 0, 32, ..., 256.
+GAINS = {
+    STYLE_FUJI400: (0,  77, 118, 156, 182, 151, 109, 64, 0),
+    STYLE_HP5:     (0, 102, 128, 174, 187, 169, 139, 77, 0),
+    STYLE_TRIX400: (0, 128, 178, 220, 232, 198, 148, 86, 0),
+    STYLE_CINE500: (0,  62,  92, 118, 126,  98,  60, 22, 0),
+}
 FIELDS_OFFSET = 0
-LUTS_OFFSET = 2 * FIELD_BYTES
-DATA_BYTES = LUTS_OFFSET + 2 * STRENGTHS * 2 * LUT_BYTES
+LUTS_OFFSET = STYLE_COUNT * FIELD_BYTES
+DATA_BYTES = LUTS_OFFSET + STYLE_COUNT * STRENGTHS * 2 * LUT_BYTES
 SEED_ROW = 0x9E3779B1
 SEED_COLUMN = 0x85EBCA6B
 M32 = 0xFFFFFFFF
@@ -113,11 +126,12 @@ _BLOB = None
 
 
 def data_blob():
-    """Fields of both styles, then [style][strength][main, preview] lookups."""
+    """Fields of all styles, then [style][strength][main, preview] lookups."""
     global _BLOB
     if _BLOB is None:
-        parts = [field(STYLE_FUJI400), field(STYLE_HP5)]
-        for style in (STYLE_FUJI400, STYLE_HP5):
+        all_styles = (STYLE_FUJI400, STYLE_HP5, STYLE_TRIX400, STYLE_CINE500)
+        parts = [field(s) for s in all_styles]
+        for style in all_styles:
             for strength in range(1, STRENGTHS + 1):
                 parts += [lut(style, strength, False), lut(style, strength, True)]
         _BLOB = b''.join(parts)

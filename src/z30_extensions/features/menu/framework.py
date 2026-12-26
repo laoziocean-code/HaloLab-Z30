@@ -224,10 +224,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
                      render=sizes['render'] + 64)
     if cam:
-        # Four pages (root 1001, scrolling selector 1002, settings hub 1003, film list 1004).
-        sizes.update(ensure=sizes['ensure'] + 384, getter=sizes['getter'] + 192,
-                     route=sizes['route'] + 192, action=sizes['action'] + 384,
-                     render=sizes['render'] + 192)
+        # Five pages (root 1001, scrolling selector 1002, settings hub 1003, film list 1004, watermark 1005).
+        sizes.update(ensure=sizes['ensure'] + 512, getter=sizes['getter'] + 256,
+                     route=sizes['route'] + 256, action=sizes['action'] + 512,
+                     render=sizes['render'] + 256)
     if star:
         sizes.update(ensure=sizes['ensure'] + 128, getter=sizes['getter'] + 64,
                      route=sizes['route'] + 64, action=sizes['action'] + 128,
@@ -289,7 +289,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk)[key] for key in menu[3]))
     if native_menus or cmos_window or open_gate:
-        sizes.update(row=1024 if (open_gate or cam or halation or pose) else 768)
+        sizes.update(row=1280 if (open_gate or cam or halation or pose) else 768)
     if native_menus:
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128
@@ -466,8 +466,8 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         register('halation', ha, ha.ROWS, prefix='hal', restore=('hal_restore',))['draw'] = 'hal_page_labels'
     if cam:
         from ..photo import camera_profile_ui as cp_ui
-        cam_avail = {k for k in ('plut', 'plutst', 'np3', 'skin', 'soft', 'halation', 'grain', 'aspect', 'stamp', 'sound') if k in present}
-        cam_root_ext, cam_cloud_ext, cam_set_ext, cam_film_ext = cp_ui.prepare(
+        cam_avail = {k for k in ('plut', 'plutst', 'np3', 'skin', 'soft', 'halation', 'grain', 'aspect', 'stamp', 'live', 'sound') if k in present}
+        cam_root_ext, cam_cloud_ext, cam_set_ext, cam_film_ext, cam_wm_ext = cp_ui.prepare(
             plan, f, text_resources, allocation_size, cam_avail)
         register('cam', cp_ui.ROOT, cp_ui.ROOT_ROWS, prefix='cam', restore=('cam_restore',),
                  prepare=lambda: cam_root_ext)['draw'] = 'cam_page_labels'
@@ -477,8 +477,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
                  prepare=lambda: cam_set_ext)['draw'] = 'camset_rows'
         register('camfilm', cp_ui.FILM, cp_ui.FILM_ROWS, prefix='camfilm',
                  prepare=lambda: cam_film_ext)['draw'] = 'camfilm_rows'
+        register('camwm', cp_ui.WM, cp_ui.WM_ROWS, prefix='camwm',
+                 prepare=lambda: cam_wm_ext)['draw'] = 'camwm_rows'
         by_cam_parent = cam_root_ext['page_offset']
-        for sub_idx in (-3, -2, -1):
+        for sub_idx in (-4, -3, -2, -1):
             pages[sub_idx]['parent_offset'] = by_cam_parent
     if nef:
         from ..nef import ui as nu
@@ -550,7 +552,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         # Experimental: the i menu's second page (photo/imenu_page2.py).
         from ..photo import imenu_page2 as ip
         states.append(ip.prepare_state(plan, f, allocation_size,
-                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cloud_cam=cam, film_cam=cam, pose=pose)))
+                                       items=ip.built_items(aspect=aspect, grain=grain, plut=plut, np3=plut, stamp=stamp, soft=soft, skin=skin, cloud_cam=cam, film_cam=cam, pose=pose, live_photo=live_photo)))
         allocation_size = states[-1]['allocation_size']
     by_key = {page['key']: page for page in pages}
     # Scan stock row IDs now: direct rows need theirs before the row hook assembles.
@@ -659,8 +661,10 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
             f"mov r0,r4; {invoke(f['camsel_rows'])} b rb_skip;"
             f"rb_not_camsel: {constant('r3', cp_ui.FILM_PAGE_INDEX)} cmp r2,r3; bne rb_not_camfilm;"
             f"mov r0,r4; {invoke(f['camfilm_rows'])} b rb_skip;"
-            f"rb_not_camfilm: {constant('r3', cp_ui.SETTINGS_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
+            f"rb_not_camfilm: {constant('r3', cp_ui.SETTINGS_PAGE_INDEX)} cmp r2,r3; bne rb_not_camset;"
             f"mov r0,r4; {invoke(f['camset_rows'])} b rb_skip;"
+            f"rb_not_camset: {constant('r3', cp_ui.WM_PAGE_INDEX)} cmp r2,r3; bne rb_skip;"
+            f"mov r0,r4; {invoke(f['camwm_rows'])} b rb_skip;"
             if cam else ''
         )
         codes['rows_build_hook'] = (
@@ -841,7 +845,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         page_specs.append((page['index'], page['rows'], module.LABEL_SLOT, marks, module.TITLE_SLOT, ids[:-1]))
         if page['key'] == 'modules':
             plan.features['module_host']['controls'] = list(ids[:-1])
-        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd', 'cam', 'camsel', 'camset', 'camfilm'):
+        elif page['key'] in ('mods', 'modsd', 'cdisp', 'cdispd', 'cam', 'camsel', 'camset', 'camfilm', 'camwm'):
             page['ids'] = ids[:-1]
         else:
             module.finish(plan, f, page, ids[:-1])
@@ -851,7 +855,7 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
         cdu.finish(plan, f, by_key['cdisp'], by_key['cdispd'], by_key['cdisp']['ids'], by_key['cdispd']['ids'])
     if cam:
         cp_ui.finish(plan, f, cam_root_ext, by_key['cam']['ids'], by_key['camsel']['ids'],
-                     by_key['camset']['ids'], by_key['camfilm']['ids'],
+                     by_key['camset']['ids'], by_key['camfilm']['ids'], by_key['camwm']['ids'],
                      by_key, group)
     row_slots, choice_rows = {}, set()
     if sound:                             # the sound page's rows (the root, or its group page below)

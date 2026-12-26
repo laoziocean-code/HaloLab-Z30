@@ -141,6 +141,8 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 (2000, 1200, 2, 3,  host.ORIENT_CCW,       1, (500, 10, 180, 100, 1, 125, 200)),   # Hasselblad CCW Bar
                 (2000, 1200, 1, 5,  host.ORIENT_CW,        2, (280, 10, 280, 100, 25, 10, 800)),   # Kodak CW Polaroid (2.5s)
                 (2000, 1200, 2, 6,  host.ORIENT_LANDSCAPE, 1, (165, 10, 560, 100, 1, 60, 1600)),   # Ilford (16.5mm) Bar
+                (2000, 1200, 1, 7,  host.ORIENT_LANDSCAPE, 0, (280, 10, 280, 100, 1, 500, 400)),   # Ricoh GR frameless
+                (2000, 1200, 2, 7,  host.ORIENT_LANDSCAPE, 1, (280, 10, 280, 100, 1, 500, 400)),   # Ricoh GR Bar
                 (3800, 2400, 2, 9,  host.ORIENT_LANDSCAPE, 2, (500, 10, 140, 100, 1, 1000, 400)),  # Full-size (1:1 zero-div) Polaroid
             ]
             for width, height, fmt, badge, ori, fmode, exif in cases:
@@ -179,13 +181,14 @@ class NativeWatermarkParityTests(unittest.TestCase):
                 struct.pack_into('<II', desc_bytes, 20, yb, cb)
                 uc.mem_write(desc, bytes(desc_bytes))
                 uc.mem_write(args, struct.pack('<I', desc))
-                # CS_ACTIVE_ID=0, CS_WM_STYLE=6 (+24), CS_FRAME=76 (+304); wm_call.wm_style = badge + 1
+                # CS_ACTIVE_ID=0, CS_WM_STYLE=6 (+24), CS_FRAME=76 (+304); enable badge + EXIF + date (0x70)
+                wm_packed = (badge + 1) | 0x70
                 st_words = [0] * 80
                 st_words[0] = badge
-                st_words[6] = badge + 1
+                st_words[6] = wm_packed
                 st_words[76] = fmode
                 uc.mem_write(st, struct.pack(f'<{len(st_words)}I', *st_words))
-                uc.mem_write(call, struct.pack('<13I', args, ctx, 0x100A619D, st, atlas_addr, *exif, badge + 1))
+                uc.mem_write(call, struct.pack('<13I', args, ctx, 0x100A619D, st, atlas_addr, *exif, wm_packed))
 
                 uc.reg_write(UC_ARM_REG_R0, call)
                 uc.reg_write(UC_ARM_REG_SP, stack_top)

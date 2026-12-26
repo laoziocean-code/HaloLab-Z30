@@ -42,27 +42,49 @@ POS_COUNT = 8
 BADGE_HEIGHT = 276
 SUPERSAMPLE = 2
 
-# Dual-line modern sans-serif font table (appended to atlas with magic 'EXF2').
-EXIF_MAGIC = 0x32465845  # 'EXF2'
+# Dual-line modern sans-serif font table (appended to atlas with magic 'EXF3').
+EXIF_MAGIC = 0x33465845  # 'EXF3' (EXIF + Date + Model Name)
 EXIF_CHARS_MAIN = '0123456789mf/.sISO -'
 EXIF_CHARS_DATE = '0123456789.: -'
+MODEL_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz .-&_+/'()"
 EXIF_MAIN_H = 82
 EXIF_DATE_H = 50
+MODEL_NAME_H = 82
 
 # 10 classic camera/film brand universal badges (wm_style 1..10; 0 = OFF):
-# (subtitle, title, accent_rgb, text_rgb, logo_kind, keep_emblem_white)
-BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], str, bool], ...] = (
-    ('Z SERIES',        'NIKON Z30',      (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 1: Nikon Z30
-    ('IMAGING CLOUD',   'NIKON CLOUD',    (246, 206, 24),  (248, 246, 242), 'nikon',      True),   # 2: Nikon Cloud
-    ('M-SYSTEM',        'LEICA',          (224, 30, 38),   (248, 248, 248), 'leica',      True),   # 3: Leica
-    ('MEDIUM FORMAT',   'HASSELBLAD',     (240, 116, 36),  (248, 246, 242), 'hasselblad', False),  # 4: Hasselblad
-    ('FILM SIMULATION', 'FUJIFILM',       (220, 38, 44),   (248, 246, 242), 'fujifilm',   True),   # 5: Fujifilm
-    ('COLOR FILM',      'KODAK',          (232, 42, 34),   (248, 246, 242), 'kodak',      True),   # 6: Kodak
-    ('SILVER GELATIN',  'ILFORD',         (26, 26, 28),    (248, 248, 248), 'ilford',     True),   # 7: Ilford
-    ('STREET SNAP',     'RICOH GR',       (216, 38, 38),   (248, 248, 248), 'ricoh_gr',   True),   # 8: Ricoh GR
-    ('CINEMA LOOK',     'ARRI',           (36, 152, 214),  (248, 250, 252), 'arri',       True),   # 9: ARRI
-    ('HALOLAB',         'HALOLAB Z30',    (234, 194, 112), (248, 246, 242), 'aperture',   False),  # 10: HaloLab Z30
+# (subtitle, title, accent_rgb, text_rgb, logo_kind, keep_emblem_white, badge_mode)
+# badge_mode stored in ent[11]:
+#   0 = default (white on dark / charcoal on white, keep_white_x protects emblem white)
+#   1 = Nikon (yellow badge, charcoal 'Nikon' ink on both dark & white frames)
+#   2 = Kodak (yellow badge, Kodak-red 'K' ink on both dark & white frames)
+#   3 = Ricoh GR (charcoal block + crimson border/bar + pure-white 'GR' on both dark & white)
+#   4 = HaloLab (light gold on dark, deep bronze gold on white frames)
+BADGE_MODE_DEFAULT = 0
+BADGE_MODE_NIKON = 1
+BADGE_MODE_KODAK = 2
+BADGE_MODE_RICOH = 3
+BADGE_MODE_HALOLAB = 4
+
+BADGE_SPECS: tuple[tuple[str, str, tuple[int, int, int], tuple[int, int, int], str, bool, int], ...] = (
+    ('Z SERIES',        'NIKON',          (246, 206, 24),  (242, 240, 236), '01_nikon',      True,  BADGE_MODE_NIKON),    # 1: Nikon
+    ('IMAGING CLOUD',   'CLOUD',          (52, 152, 218),  (242, 240, 236), '02_cloud',      True,  BADGE_MODE_DEFAULT),  # 2: Cloud (keep_white_x limited to icon!)
+    ('M-SYSTEM',        'LEICA',          (218, 34, 42),   (242, 240, 236), '03_leica',      True,  BADGE_MODE_DEFAULT),  # 3: Leica (white script inside red dot)
+    ('MEDIUM FORMAT',   'HASSELBLAD',     (238, 236, 232), (242, 240, 236), '04_hasselblad', False, BADGE_MODE_DEFAULT),  # 4: Hasselblad
+    ('FILM SIMULATION', 'FUJIFILM',       (218, 34, 46),   (242, 240, 236), '05_fujifilm',   False, BADGE_MODE_DEFAULT),  # 5: Fujifilm (dark ink on white + red slash)
+    ('COLOR FILM',      'KODAK',          (244, 194, 20),  (242, 240, 236), '06_kodak',      True,  BADGE_MODE_KODAK),    # 6: Kodak 2016/1971 K
+    ('SILVER GELATIN',  'ILFORD',         (238, 236, 232), (242, 240, 236), '07_ilford',     False, BADGE_MODE_DEFAULT),  # 7: Ilford
+    ('STREET SNAP',     'RICOH',          (208, 32, 54),   (242, 240, 236), '08_ricoh',      False, BADGE_MODE_DEFAULT),  # 8: Ricoh (crimson red wordmark)
+    ('CINEMA LOOK',     'ARRI',           (238, 236, 232), (242, 240, 236), '09_arri',       False, BADGE_MODE_DEFAULT),  # 9: ARRI
+    ('HALOLAB',         'HALOLAB',        (40, 214, 200),  (242, 240, 236), '10_halolab',    False, BADGE_MODE_HALOLAB),  # 10: HaloLab
+    ('COLOR FILM',      'KODAK RED',      (218, 24, 40),   (242, 240, 236), '11_kodak_red',  False, BADGE_MODE_DEFAULT),  # 11: Kodak Red
 )
+
+# Exact YCbCr constants shared between host/cam_watermark.py and modules/cam_watermark/cam_watermark.c
+KODAK_RED_YCBCR = (92, 98, 210)       # rgb(220, 34, 28)
+HALO_DARK_GOLD_YCBCR = (112, 90, 151) # rgb(148, 108, 36)
+RICOH_BG_YCBCR = (37, 129, 128)       # rgb(24, 24, 26)
+RICOH_BG_SRC_BOX = (18, 57, 230, 218) # (sx0, sy0, sx1, sy1) matching ricoh_gr rectangle
+DARK_INK_YCBCR = (49, 128, 128)       # rgb(38, 38, 38)
 
 WM_STYLE_OFF = 0
 WM_STYLE_NIKON = 1
@@ -75,13 +97,14 @@ WM_STYLE_ILFORD = 7
 WM_STYLE_RICOH = 8
 WM_STYLE_ARRI = 9
 WM_STYLE_HALOLAB = 10
-WM_STYLE_COUNT = len(BADGE_SPECS)  # 10
+WM_STYLE_KODAK_RED = 11
+WM_STYLE_COUNT = len(BADGE_SPECS)  # 11
 
 WM_STYLE_NAMES: tuple[str, ...] = (
-    'OFF', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'GR', 'ARRI', 'HaloLab',
+    'OFF', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'Ricoh', 'ARRI', 'HaloLab', 'KodakRed',
 )
 WM_STYLE_ZH: tuple[str, ...] = (
-    '关闭', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'GR', 'ARRI', 'HaloLab',
+    '关闭', 'Nikon', 'Cloud', 'Leica', 'Hassy', 'Fuji', 'Kodak', 'Ilford', 'Ricoh', 'ARRI', 'HaloLab', 'Kodak红',
 )
 
 
@@ -175,28 +198,27 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         dt.text((tx, ty), txt, fill=255, font=f_fj)
 
     elif kind == 'nikon':
-        # Classic Nikon yellow tilted sun-ray badge with bold italic wordmark
+        # Classic Nikon yellow badge with diagonal light rays and bold italic charcoal 'Nikon'
         pad = 6 * s
         x0, y0, x1, y1 = ex + pad, ey + pad, ex + ew - pad, ey + eh - pad
         da.rounded_rectangle((x0, y0, x1, y1), radius=12 * s, fill=255)
-        # Diagonal light bands (carved out in white/text layer to echo Nikon's iconic stripes)
-        for frac, thick in ((0.18, 0.05), (0.31, 0.06), (0.45, 0.07)):
+        # Subtle diagonal light-ray cutouts in the upper half (white/bright against yellow)
+        for frac, thick in ((0.16, 0.045), (0.30, 0.055), (0.44, 0.06)):
             yy = y0 + int((y1 - y0) * frac)
-            dt.polygon([
+            da.polygon([
                 (x0, yy + int(12 * s)),
                 (x1, yy - int(18 * s)),
                 (x1, yy - int(18 * s) + int((y1 - y0) * thick)),
                 (x0, yy + int(12 * s) + int((y1 - y0) * thick)),
-            ], fill=255)
+            ], fill=0)
         f_nk = _find_font(int((x1 - x0) * 0.30), bold=True, italic=True)
         txt = 'Nikon'
         bb = dt.textbbox((0, 0), txt, font=f_nk)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        # High-contrast placement near bottom half of yellow square
         tx = cx - tw // 2 - bb[0]
-        ty = y1 - th - int(16 * s) - bb[1]
-        # Use accent cutout shadow so white wordmark pops inside yellow block
-        da.rectangle((tx - 4 * s, ty + bb[1] - 3 * s, tx + tw + 4 * s, ty + bb[1] + th + 3 * s), fill=255)
+        ty = y1 - th - int(18 * s) - bb[1]
+        # Solid yellow bed under 'Nikon' so charcoal ink reads sharply on dark & white frames
+        da.rectangle((x0 + 4 * s, ty + bb[1] - 8 * s, x1 - 4 * s, y1 - 4 * s), fill=255)
         dt.text((tx, ty), txt, fill=255, font=f_nk)
 
     elif kind == 'hasselblad':
@@ -251,20 +273,22 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1]), txt, fill=255, font=f_il)
 
     elif kind == 'ricoh_gr':
-        # Iconic Ricoh GR red-bordered chamfered street badge with bold white 'GR'
+        # Iconic Ricoh GR street badge: sharp crimson frame & bottom ring bar on charcoal block
+        # (charcoal backing is filled by badge_mode=BADGE_MODE_RICOH), crisp white bold 'GR'
         pad = 6 * s
         x0, y0, x1, y1 = ex + pad, ey + int(eh * 0.14), ex + ew - pad, ey + int(eh * 0.86)
-        da.rounded_rectangle((x0, y0, x1, y1), radius=10 * s, fill=255)
-        f_gr = _find_font(int((y1 - y0) * 0.62), bold=True)
+        da.rectangle((x0, y0, x1, y1), outline=255, width=7 * s)
+        # Signature crimson bar along the inner bottom edge (drawn on accent layer, NOT white text)
+        da.rectangle((x0 + 18 * s, y1 - 24 * s, x1 - 18 * s, y1 - 16 * s), fill=255)
+        f_gr = _find_font(int((y1 - y0) * 0.56), bold=True)
         txt = 'GR'
         bb = dt.textbbox((0, 0), txt, font=f_gr)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1]), txt, fill=255, font=f_gr)
-        # Signature red ring accent bar below letters
-        dt.rectangle((x0 + 18 * s, y1 - 12 * s, x1 - 18 * s, y1 - 8 * s), fill=255)
+        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1] - 6 * s), txt, fill=255, font=f_gr)
 
     elif kind == 'arri':
-        # Classic ARRI cinema camera emblem: solid blue rounded badge with bold white 'ARRI'
+        # Classic ARRI cinema camera emblem: solid blue rounded badge with centered white 'ARRI'
+        # and clean thin white bottom rule
         h_box = int(eh * 0.56)
         by0 = cy - h_box // 2
         by1 = by0 + h_box
@@ -275,9 +299,9 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
         txt = 'ARRI'
         bb = dt.textbbox((0, 0), txt, font=f_ar)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1]), txt, fill=255, font=f_ar)
-        # Signature clean horizontal underline bar
-        dt.rectangle((bx0 + 18 * s, by1 - 12 * s, bx1 - 18 * s, by1 - 8 * s), fill=255)
+        dt.text((cx - tw // 2 - bb[0], cy - th // 2 - bb[1] - 4 * s), txt, fill=255, font=f_ar)
+        # Clean thin white underline bar inside the blue badge
+        dt.rectangle((bx0 + 24 * s, by1 - 16 * s, bx1 - 24 * s, by1 - 11 * s), fill=255)
 
     elif kind == 'cinema':
         # 35mm cinema sprocket frame with bold '35mm' / film strip mark
@@ -308,94 +332,82 @@ def _draw_emblem(da, dt, kind: str, ex: int, ey: int, ew: int, eh: int, s: int) 
 
 
 def _render_badge_layers(spec):
-    """Render (width, height, code_grid, keep_white_x4) using 2x supersampling."""
-    from PIL import Image, ImageDraw, ImageFilter
+    """Render (width, height, code_grid, keep_white_x4) from official transparent PNGs in assets/brand_logos/."""
+    from PIL import Image, ImageFilter
 
-    subtitle, title, _, _, kind, keep_emblem_white = spec
-    s = SUPERSAMPLE
-    H = BADGE_HEIGHT * s
+    subtitle, title, _, _, slug, keep_emblem_white, badge_mode, *_ = spec
+    logo_path = Path(__file__).resolve().parents[3] / 'assets' / 'brand_logos' / f'{slug}_light.png'
+    im = Image.open(logo_path).convert('RGBA')
+    target_h = 200
+    target_w = max(8, int(round(im.width * target_h / im.height)))
+    # Clamp ultra-wide wordmarks so they fit comfortably next to EXIF text
+    if target_w > 980:
+        scale = 980.0 / target_w
+        target_w = 980
+        target_h = max(48, int(round(target_h * scale)))
+    im = im.resize((target_w, target_h), Image.LANCZOS)
 
-    f_sub = _find_font(30 * s, bold=False)
-    f_title = _find_font(82 * s, bold=True)
+    pad_x = 12
+    pad_y = (BADGE_HEIGHT - target_h) // 2
+    W = (target_w + pad_x * 2 + 3) & ~3
+    canvas = Image.new('RGBA', (W, BADGE_HEIGHT), (0, 0, 0, 0))
+    canvas.paste(im, (pad_x, pad_y), im)
 
-    probe = ImageDraw.Draw(Image.new('L', (16, 16), 0))
-    sub_gap = 6 * s
-    sub_w = sum((probe.textbbox((0, 0), ch, font=f_sub)[2] - probe.textbbox((0, 0), ch, font=f_sub)[0])
-                for ch in subtitle) + sub_gap * max(0, len(subtitle) - 1)
-    title_bb = probe.textbbox((0, 0), title, font=f_title)
-    title_w = title_bb[2] - title_bb[0]
+    # Soft diffused shadow for frameless photos (zero effect on white/dark frames)
+    alpha = canvas.split()[3]
+    sh_img = Image.new('L', (W, BADGE_HEIGHT), 0)
+    sh_img.paste(alpha.filter(ImageFilter.GaussianBlur(radius=5.0)), (1, 2))
+    sh = sh_img.tobytes()
 
-    # Wide emblems for wordmark brands (FUJIFILM, ILFORD), square for classic marks
-    emblem_h = 224 * s
-    emblem_w = (278 if kind in ('fujifilm', 'ilford', 'arri') else 224) * s
-    pad_l = 12 * s
-    div_gap = 32 * s
-    pad_r = 14 * s
-    div_x = pad_l + emblem_w + div_gap
-    text_x = div_x + 6 * s + div_gap
-    text_w = max(sub_w, title_w)
-    W = (text_x + text_w + pad_r + s - 1) // s
-    W = (W + 3) & ~3
-    WS = W * s
-
-    accent_hi = Image.new('L', (WS, H), 0)
-    text_hi = Image.new('L', (WS, H), 0)
-    da = ImageDraw.Draw(accent_hi)
-    dt = ImageDraw.Draw(text_hi)
-
-    ey = (H - emblem_h) // 2
-    ex = pad_l
-    _draw_emblem(da, dt, kind, ex, ey, emblem_w, emblem_h, s)
-
-    # Vertical hairline divider
-    dt.rectangle((div_x, ey + 18 * s, div_x + 5 * s, ey + emblem_h - 18 * s), fill=255)
-
-    # Subtitle (top) & bold model title (bottom), vertically balanced with emblem
-    sub_top = dt.textbbox((0, 0), subtitle, font=f_sub)[1]
-    cx = text_x
-    sy_pos = ey + 28 * s
-    for ch in subtitle:
-        bb = dt.textbbox((0, 0), ch, font=f_sub)
-        dt.text((cx - bb[0], sy_pos - sub_top), ch, fill=255, font=f_sub)
-        cx += (bb[2] - bb[0]) + sub_gap
-
-    ty_pos = ey + 86 * s - title_bb[1]
-    dt.text((text_x - title_bb[0], ty_pos), title, fill=255, font=f_title)
-
-    # Soft diffused drop shadow for bright frameless scenes
-    fg = Image.frombytes(
-        'L', (WS, H),
-        bytes(max(a, b) for a, b in zip(accent_hi.tobytes(), text_hi.tobytes())),
-    )
-    fg = fg.resize((W, BADGE_HEIGHT), Image.LANCZOS)
-    shadow = fg.filter(ImageFilter.GaussianBlur(radius=6.0))
-    shadow_shift = Image.new('L', (W, BADGE_HEIGHT), 0)
-    shadow_shift.paste(shadow, (1, 2))
-    accent = accent_hi.resize((W, BADGE_HEIGHT), Image.LANCZOS).tobytes()
-    text = text_hi.resize((W, BADGE_HEIGHT), Image.LANCZOS).tobytes()
-    sh = shadow_shift.tobytes()
-
+    px = canvas.load()
     grid = bytearray(W * BADGE_HEIGHT)
-    for i in range(W * BADGE_HEIGHT):
-        t = text[i]
-        a = accent[i]
-        if t >= 192:
-            grid[i] = CODE_TEXT_FULL
-        elif t >= 72:
-            grid[i] = CODE_TEXT_HALF
-        elif a >= 192:
-            grid[i] = CODE_ACCENT_FULL
-        elif a >= 72:
-            grid[i] = CODE_ACCENT_HALF
-        elif sh[i] >= 100:
-            grid[i] = CODE_SHADOW_HI
-        elif sh[i] >= 36:
-            grid[i] = CODE_SHADOW_LO
-        else:
-            grid[i] = CODE_TRANS
+    for y in range(BADGE_HEIGHT):
+        row = y * W
+        for x in range(W):
+            r, g, b, a = px[x, y]
+            i = row + x
+            if a < 48:
+                if sh[i] >= 100:
+                    grid[i] = CODE_SHADOW_HI
+                elif sh[i] >= 36:
+                    grid[i] = CODE_SHADOW_LO
+                else:
+                    grid[i] = CODE_TRANS
+                continue
+            mx, mn = max(r, g, b), min(r, g, b)
+            sat = (mx - mn) / mx if mx > 0 else 0.0
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            is_accent = False
+            is_nikon_white = False
+            if badge_mode == BADGE_MODE_NIKON:
+                # Nikon square badge: yellow -> ACCENT, black 'Nikon' -> TEXT, white light rays -> SHADOW_HI (solid white in C)
+                if sat > 0.30 and r > 160 and g > 140:
+                    is_accent = True
+                elif lum >= 145:
+                    is_nikon_white = True
+            elif badge_mode == BADGE_MODE_KODAK:
+                # Yellow box -> ACCENT, red K -> TEXT (rendered as KODAK_RED_YCBCR in C)
+                is_accent = (g > 130 and r > 180)
+            elif sat > 0.28 and (mx - mn) > 36:
+                is_accent = True
+            elif keep_emblem_white and lum > 215:
+                # Preserve internal white script inside Leica red dot / Cloud ring
+                is_accent = False
+            if is_nikon_white:
+                grid[i] = CODE_SHADOW_HI
+            elif is_accent:
+                grid[i] = CODE_ACCENT_FULL if a >= 180 else CODE_ACCENT_HALF
+            else:
+                grid[i] = CODE_TEXT_FULL if a >= 180 else CODE_TEXT_HALF
 
-    keep_white_x = ((pad_l + emblem_w + 8 * s) // s) if keep_emblem_white else 0
-    keep_white_x4 = min(255, (keep_white_x + 3) // 4)
+    if slug == '02_cloud':
+        # Only protect the left cloud-ring icon's white inner center; right wordmark adapts to light/dark bars.
+        split_x = pad_x + int(round(198 * target_w / 569.0))
+        keep_white_x4 = min(255, (split_x + 3) // 4)
+    elif keep_emblem_white:
+        keep_white_x4 = min(255, (W + 3) // 4)
+    else:
+        keep_white_x4 = 0
     return W, BADGE_HEIGHT, bytes(grid), keep_white_x4
 
 
@@ -444,13 +456,21 @@ def _pack_font_subtable(chars: str, height: int, font_px: int, *, bold: bool) ->
 
 
 def build_exif_font() -> bytes:
-    """Pack EXF2 dual-line glyph tables: <III magic, main_off, date_off + subtables."""
+    """Pack EXF3 glyph tables: <IIII magic, main_off, date_off, model_off + subtables."""
     main_tbl = _pack_font_subtable(EXIF_CHARS_MAIN, EXIF_MAIN_H, 64, bold=True)
     date_tbl = _pack_font_subtable(EXIF_CHARS_DATE, EXIF_DATE_H, 38, bold=False)
-    main_off = 12
-    pad = (-len(main_tbl)) & 3
-    date_off = main_off + len(main_tbl) + pad
-    return struct.pack('<III', EXIF_MAGIC, main_off, date_off) + main_tbl + bytes(pad) + date_tbl
+    model_tbl = _pack_font_subtable(MODEL_CHARS, MODEL_NAME_H, 60, bold=True)
+    main_off = 16
+    pad1 = (-len(main_tbl)) & 3
+    date_off = main_off + len(main_tbl) + pad1
+    pad2 = (-len(date_tbl)) & 3
+    model_off = date_off + len(date_tbl) + pad2
+    return (
+        struct.pack('<IIII', EXIF_MAGIC, main_off, date_off, model_off)
+        + main_tbl + bytes(pad1)
+        + date_tbl + bytes(pad2)
+        + model_tbl
+    )
 
 
 def encode_rle(grid: bytes) -> bytes:
@@ -509,9 +529,11 @@ def build_atlas() -> tuple[bytes, list[dict]]:
         ty, tcb, tcr = rgb_to_ycbcr_int(*spec[3])
         off_rel = len(payload)
         payload += rle
-        # ent[10] = keep_white_x4 (emblem internal white pixels stay white on white borders!)
-        entries += struct.pack('<HHBBBBBBBB I', w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, 0, off_rel)
-        meta.append(dict(id=idx, title=spec[1], width=w, height=h, rle_bytes=len(rle), keep_white_x4=keep_white_x4))
+        # ent[10] = keep_white_x4, ent[11] = badge_mode (0..4)
+        badge_mode = spec[6]
+        entries += struct.pack('<HHBBBBBBBB I', w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, badge_mode, off_rel)
+        meta.append(dict(id=idx, title=spec[1], width=w, height=h, rle_bytes=len(rle),
+                         keep_white_x4=keep_white_x4, badge_mode=badge_mode))
 
     exif_blob = build_exif_font()
     base_len = 8 + len(entries)
@@ -561,10 +583,12 @@ def _format_date_text(dt: tuple[int, int, int, int, int] | None) -> str:
 
 def _bar_height(width: int, height: int, frame_mode: int) -> int:
     short = min(width, height)
-    if frame_mode == 1:
-        return (short // 11) & ~1
-    if frame_mode == 2:
-        return (short // 9) & ~1
+    if frame_mode in (1, 2):
+        return (short // 13) & ~1
+    if frame_mode == 3:
+        return (short // 10) & ~1
+    if frame_mode == 4:
+        return (short // 12) & ~1
     return 0
 
 
@@ -726,11 +750,13 @@ def apply_frame(y_plane: bytes, c_plane: bytes, width: int, height: int,
     count, exif_off = struct.unpack_from('<II', atlas, 0)
     if not (0 <= badge_id < count):
         return y_plane, c_plane
-    w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, _, off = struct.unpack_from(
+    w, h, ty, tcb, tcr, ay, acb, acr, keep_white_x4, badge_mode, off = struct.unpack_from(
         '<HHBBBBBBBB I', atlas, 8 + badge_id * 16)
     on_white = frame_mode in (1, 2)
     keep_white_x = keep_white_x4 * 4
     body_ty, body_tcb, body_tcr = (38, 128, 128) if on_white else (ty, tcb, tcr)
+    if badge_mode == BADGE_MODE_HALOLAB and on_white:
+        ay, acb, acr = HALO_DARK_GOLD_YCBCR
 
     long_side = max(width, height)
     # Q8 scale factor: full-size >=3200px uses 1.0x; shrink cleanly for smaller JPEGs & narrow 2.39:1 bars
@@ -752,6 +778,28 @@ def apply_frame(y_plane: bytes, c_plane: bytes, width: int, height: int,
     # 1. Left classic brand logo + model badge
     x0, y0 = compute_origin(width, height, box_w, box_h, orientation, POS_BL, frame_mode)
     if x0 >= 0 and y0 >= 0 and x0 + box_w <= width and y0 + box_h <= height:
+        # Charcoal backing block for Ricoh GR badge (before border/text RLE pass)
+        if badge_mode == BADGE_MODE_RICOH:
+            sx0, sy0, sx1, sy1 = RICOH_BG_SRC_BOX
+            bu0 = (sx0 * scale_q8) >> 8
+            bv0 = (sy0 * scale_q8) >> 8
+            bu1 = min(dw, (sx1 * scale_q8) >> 8)
+            bv1 = min(dh, (sy1 * scale_q8) >> 8)
+            by_t, bcb_t, bcr_t = RICOH_BG_YCBCR
+            for v in range(bv0, bv1):
+                for u in range(bu0, bu1):
+                    if orientation == ORIENT_CW:
+                        x, y = x0 + v, y0 + dw - 1 - u
+                    elif orientation == ORIENT_CCW:
+                        x, y = x0 + dh - 1 - v, y0 + u
+                    else:
+                        x, y = x0 + u, y0 + v
+                    y_out[y * pitch_y + x] = by_t
+                    if (x & 1) == 0 and ((not is_420) or ((y & 1) == 0)):
+                        ci = (y >> 1 if is_420 else y) * pitch_c + x
+                        c_out[ci] = bcb_t
+                        c_out[ci + 1] = bcr_t
+
         grid = decode_rle(atlas[off:], w * h)
         for v in range(dh):
             sy = (v * 256) // scale_q8
@@ -781,7 +829,13 @@ def apply_frame(y_plane: bytes, c_plane: bytes, width: int, height: int,
                         y_out[yi] = (yv * 124) >> 8
                 else:
                     if code in (CODE_TEXT_HALF, CODE_TEXT_FULL):
-                        if on_white and sx < keep_white_x:
+                        if sx < keep_white_x and badge_mode == BADGE_MODE_NIKON:
+                            py_t, cb_t, cr_t = DARK_INK_YCBCR
+                        elif sx < keep_white_x and badge_mode == BADGE_MODE_KODAK:
+                            py_t, cb_t, cr_t = KODAK_RED_YCBCR
+                        elif sx < keep_white_x and badge_mode == BADGE_MODE_RICOH:
+                            py_t, cb_t, cr_t = 248, 128, 128
+                        elif on_white and sx < keep_white_x:
                             py_t, cb_t, cr_t = 248, 128, 128
                         else:
                             py_t, cb_t, cr_t = body_ty, body_tcb, body_tcr

@@ -22,17 +22,18 @@ EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'hala
 # Only in card files with the menu tab and the ready banner; full leaves them out of other builds.
 CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate')
 # HaloLab film-camera bundle preset (expands to opt-in features on top of upstream base).
+# Legacy orange `date-stamp` removed in favor of unified dual-line EXIF+date watermark.
 HALOLAB_FEATURES = ('shutter-sound', 'imenu-page2', 'skin-soften', 'soft-focus', 'photo-lut',
-                    'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide')
+                    'film-grain', 'halation', 'camera-profile', 'pose-guide')
 # Replaced in full by custom-disp (still available as standalone opt-in presets).
 SUPERSEDED_FEATURES = ('liveview-dual', 'level-type-a')
 NEF_FIXED_FEATURES = ('nef-uncompressed', 'nef-compressed')
 NEF_COMPRESSION_FEATURES = ('nef-menu',) + NEF_FIXED_FEATURES
 FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                       if name not in NEF_FIXED_FEATURES + EXPERIMENTAL_FEATURES + SUPERSEDED_FEATURES)
-# Full flagship bundle: everything in upstream full + HaloLab halation & 15+1 film camera system.
+# Full flagship bundle: everything in upstream full + HaloLab halation & 15+1 film camera system (without legacy date-stamp).
 HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
-                              if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority') + SUPERSEDED_FEATURES)
+                              if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority', 'date-stamp') + SUPERSEDED_FEATURES)
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
@@ -384,6 +385,10 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         # Card builds: a check badge on the live view after loading.
         from .features.card.ready_banner import add
         add(plan, len(features), qemu_test=not card, debug=getattr(plan, 'banner_debug', None))
+    if card and not research and 'pose-guide' in features:
+        # Must run before core_api_mod.finish(plan) so 0x9F80..0x9F84 register before core_seal().
+        from .features.card import ptp_ext as ptp_ext_mod
+        ptp_ext_mod.add(plan, build_tag=build_tag, resident_id=resident_id or 0)
     if card and core_api:
         from .features.card import core_api as core_api_mod
         core_api_mod.finish(plan)

@@ -169,7 +169,6 @@ def audio_code(addresses, path_table, anchor_table):
             ldr r0,[r4,#{ENABLED}]; cmp r0,#1; bne no;
             ldr r0,[r4,#{LENGTH}]; cmp r0,#0; beq no;
             {c('r0',0x188c)} {native(0x101993de)} cmp r0,#0; bne no;
-            {c('r0',0x57b)} {native(0x101993de)} cmp r0,#1; bne no;
             ldr r0,[r4,#{BUSY}]; cmp r0,#1; beq no;
             cmp r0,#0; bne pending;
             {c('r0',0xc1885a50)} ldrb r0,[r0]; cmp r0,#0; bne no;

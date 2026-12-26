@@ -65,6 +65,12 @@ enum {
 #define FRAME_CR 128u
 #define FRAME_Y4 0xF8F8F8F8u
 #define FRAME_C4 0x80808080u
+#define FRAME_DARK_Y  18u
+#define FRAME_DARK_Y4 0x12121212u
+#define FRAME_FILM_Y  14u
+#define FRAME_FILM_Y4 0x0E0E0E0Eu
+#define FRAME_HOLE_Y  40u
+#define FRAME_HOLE_Y4 0x28282828u
 #define WHOLE_CACHE_SZ 0x50000u
 
 #ifdef HOST_TEST
@@ -182,8 +188,8 @@ static void fill_span_u32(u8 *dst, u32 span, u32 pat4, u8 b0, u8 b1)
     }
 }
 
-static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
-                      u32 fmt, u32 rx0, u32 ry0, u32 rx1, u32 ry1, u32 maintain)
+static void fill_rect_y(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                        u32 fmt, u32 rx0, u32 ry0, u32 rx1, u32 ry1, u8 y_val, u32 y4, u32 maintain)
 {
     rx0 &= ~1u;
     rx1 = (rx1 + 1u) & ~1u;
@@ -194,7 +200,7 @@ static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pi
     u32 is_420 = (fmt == 2u);
     for (u32 y = ry0; y < ry1; ++y) {
         u8 *yr = yb + y * pitch_y + rx0;
-        fill_span_u32(yr, span, FRAME_Y4, FRAME_Y, FRAME_Y);
+        fill_span_u32(yr, span, y4, y_val, y_val);
         if (maintain) CACHE_CLEAN(yr, span);
         if (!is_420 || ((y & 1u) == 0u)) {
             u32 cy = is_420 ? (y >> 1) : y;
@@ -202,6 +208,38 @@ static void fill_rect(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pi
             fill_span_u32(cr, span, FRAME_C4, FRAME_CB, FRAME_CR);
             if (maintain) CACHE_CLEAN(cr, span);
         }
+    }
+}
+
+static void draw_sprockets_horiz(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                                 u32 fmt, u32 rail_y0, u32 rail_h, u32 maintain)
+{
+    u32 pitch = (width / 19u) & ~1u;
+    if (pitch < 24u) pitch = 24u;
+    u32 hw = ((pitch * 44u) / 100u) & ~1u;
+    if (hw < 10u) hw = 10u;
+    u32 hh = ((rail_h * 48u) / 100u) & ~1u;
+    if (hh < 6u) hh = 6u;
+    u32 hy0 = rail_y0 + (rail_h - hh) / 2u;
+    for (u32 hx = pitch / 3u; hx + hw + 4u <= width; hx += pitch) {
+        fill_rect_y(yb, cb, width, height, pitch_y, pitch_c, fmt,
+                    hx, hy0, hx + hw, hy0 + hh, FRAME_HOLE_Y, FRAME_HOLE_Y4, maintain);
+    }
+}
+
+static void draw_sprockets_vert(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
+                                u32 fmt, u32 rail_x0, u32 rail_w, u32 maintain)
+{
+    u32 pitch = (height / 19u) & ~1u;
+    if (pitch < 24u) pitch = 24u;
+    u32 hh = ((pitch * 44u) / 100u) & ~1u;
+    if (hh < 10u) hh = 10u;
+    u32 hw = ((rail_w * 48u) / 100u) & ~1u;
+    if (hw < 6u) hw = 6u;
+    u32 hx0 = rail_x0 + (rail_w - hw) / 2u;
+    for (u32 hy = pitch / 3u; hy + hh + 4u <= height; hy += pitch) {
+        fill_rect_y(yb, cb, width, height, pitch_y, pitch_c, fmt,
+                    hx0, hy, hx0 + hw, hy + hh, FRAME_HOLE_Y, FRAME_HOLE_Y4, maintain);
     }
 }
 
@@ -562,7 +600,7 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     u32 frame = c->cam_state[CS_FRAME];
     if (vig > 3u) vig = 0u;
     if (leak > 3u) leak = 0u;
-    if (frame > 2u) frame = 0u;
+    if (frame > 4u) frame = 0u;
     if (!vig && !leak && !frame)
         return 0u;
     if (c->site != SITE_MAIN)
@@ -622,14 +660,40 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
 
     u32 ori = info[ORIENT_OFFSET];
     u32 top = 0u, bottom = 0u, left = 0u, right = 0u;
+    u32 sp_h = 0u;
     if (frame) {
         u32 short_s = (width < height) ? width : height;
-        u32 bot = (frame == 1u) ? ((short_s / 11u) & ~1u) : ((short_s / 9u) & ~1u);
-        u32 side = (frame == 1u) ? 0u : ((short_s / 30u) & ~1u);
-        top = side; bottom = side; left = side; right = side;
-        if (ori == ORIENT_CCW) left = bot;
-        else if (ori == ORIENT_CW) right = bot;
-        else bottom = bot;
+        u32 bot = 0u, side = 0u;
+        if (frame == 1u || frame == 2u) {
+            /* 1=WhiteBar, 2=BlackBar (~7.7%) */
+            bot = (short_s / 13u) & ~1u;
+            side = 0u;
+        } else if (frame == 3u) {
+            /* 3=Polaroid (white matte, ~9.5-10%) */
+            bot = (short_s / 10u) & ~1u;
+            side = (short_s / 30u) & ~1u;
+        } else {
+            /* 4=FilmFrame: outer sprocket rail + dedicated inner watermark safe zone */
+            sp_h = (short_s / 24u) & ~1u;
+            u32 wm_h = (short_s / 12u) & ~1u;
+            bot = sp_h + wm_h;
+            side = 0u;
+        }
+        top = (frame == 4u) ? sp_h : side;
+        bottom = (frame == 4u) ? sp_h : side;
+        left = (frame == 4u) ? 0u : side;
+        right = (frame == 4u) ? 0u : side;
+        if (ori == ORIENT_CCW) {
+            left = bot;
+            right = (frame == 4u) ? sp_h : side;
+            top = side; bottom = side;
+        } else if (ori == ORIENT_CW) {
+            right = bot;
+            left = (frame == 4u) ? sp_h : side;
+            top = side; bottom = side;
+        } else {
+            bottom = bot;
+        }
     }
 
     u32 step_maintain = used_alias ? 0u : maintain;
@@ -647,10 +711,21 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
                    leak, ori, seed, left, width - right, top, height - bottom, step_maintain, c->par_for);
     }
     if (frame) {
-        if (top) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, width, top, step_maintain);
-        if (bottom) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, height - bottom, width, height, step_maintain);
-        if (left) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, left, height, step_maintain);
-        if (right) fill_rect((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, width - right, 0u, width, height, step_maintain);
+        u8 fy = (frame == 2u) ? FRAME_DARK_Y : ((frame == 4u) ? FRAME_FILM_Y : FRAME_Y);
+        u32 fy4 = (frame == 2u) ? FRAME_DARK_Y4 : ((frame == 4u) ? FRAME_FILM_Y4 : FRAME_Y4);
+        if (top) fill_rect_y((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, width, top, fy, fy4, step_maintain);
+        if (bottom) fill_rect_y((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, height - bottom, width, height, fy, fy4, step_maintain);
+        if (left) fill_rect_y((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, 0u, left, height, fy, fy4, step_maintain);
+        if (right) fill_rect_y((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, width - right, 0u, width, height, fy, fy4, step_maintain);
+        if (frame == 4u && sp_h >= 12u) {
+            if (ori == ORIENT_CCW || ori == ORIENT_CW) {
+                draw_sprockets_vert((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, sp_h, step_maintain);
+                draw_sprockets_vert((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, width - sp_h, sp_h, step_maintain);
+            } else {
+                draw_sprockets_horiz((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, 0u, sp_h, step_maintain);
+                draw_sprockets_horiz((u8 *)yb_work, (u8 *)cb_work, width, height, pitch_y, pitch_c, fmt, height - sp_h, sp_h, step_maintain);
+            }
+        }
     }
     if (used_alias) {
         CACHE_CLEAN_INVALIDATE((void *)yb_work, WHOLE_CACHE_SZ);

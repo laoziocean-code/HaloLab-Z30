@@ -173,7 +173,9 @@ def prepare(plan, f, resources, allocation_size, *, trace=False, border=False, b
         {c('r0',AREA_KEY)}{n(0x10465984)}cmp r0,#4;bhi zero;cmp r0,#1;beq zero;cmp r0,#3;bne prior;
         zero:movs r0,#0;prior:str r0,[r6,#8];
         area:movs r8,#2;b set_area;
-        disable:cmp r7,#0;beq ok;ldr r8,[r6,#8];cmp r8,#4;bhi fallback;cmp r8,#1;beq fallback;cmp r8,#3;bne set_area;
+        disable:cmp r7,#0;bne dis_prev;
+        {c('r0',AREA_KEY)}{n(0x10465984)}cmp r0,#0;beq ok;movs r8,#0;b set_area;
+        dis_prev:ldr r8,[r6,#8];cmp r8,#4;bhi fallback;cmp r8,#1;beq fallback;cmp r8,#3;bne set_area;
         fallback:movs r8,#0;
         set_area:str r5,[r6];{lv_inj}dmb ish;
         {lv_bounce}{c('r0',AREA_KEY)}mov r1,r8;{n(0x10465990)}cmp r0,#1;bne rollback;
