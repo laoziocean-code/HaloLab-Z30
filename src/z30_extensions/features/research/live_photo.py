@@ -37,21 +37,21 @@ GATE, QUEUE, LEAVE = 0x10099434, 0x100EDF18, 0x100A6E8C
 FRAME, ENCODER, TIMER = 0x10145FC0, 0x102C9B8E, 0x102C9DB8
 WIDTH, HEIGHT, STOP_MS = 1632, 1088, 500
 PROBE_PATH = b'A:\\WL_LIVE.YUV\0'
-# The packet's values, in order: timestamp, timestamp, MP4 bytes, MP4 bytes + 32 (Samsung trailer).
+# The packet's values, in order: timestamp, timestamp, MP4 bytes, MP4 bytes.
 XMP = (
-    "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x='adobe:ns:meta/'>"
-    "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'><rdf:Description rdf:about=''"
-    " xmlns:GCamera='http://ns.google.com/photos/1.0/camera/'"
-    " xmlns:OpCamera='http://ns.oplus.com/photos/1.0/camera/'"
-    " xmlns:Container='http://ns.google.com/photos/1.0/container/'"
-    " xmlns:Item='http://ns.google.com/photos/1.0/container/item/'"
-    " GCamera:MotionPhoto='1' GCamera:MotionPhotoVersion='1' GCamera:MotionPhotoPresentationTimestampUs='",
-    "' OpCamera:MotionPhotoPrimaryPresentationTimestampUs='",
-    "' OpCamera:MotionPhotoOwner='oplus' OpCamera:OLivePhotoVersion='2' OpCamera:VideoLength='",
-    "'><Container:Directory><rdf:Seq><rdf:li rdf:parseType='Resource'><Container:Item Item:Semantic='Primary'"
-    " Item:Mime='image/jpeg' Item:Padding='24'/></rdf:li><rdf:li rdf:parseType='Resource'><Container:Item"
-    " Item:Semantic='MotionPhoto' Item:Mime='video/mp4' Item:Length='",
-    "' Item:Padding='0'/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>",
+    'http://ns.adobe.com/xap/1.0/\0<x:xmpmeta xmlns:x="adobe:ns:meta/">'
+    '<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about=""'
+    ' xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"'
+    ' xmlns:OpCamera="http://ns.oplus.com/photos/1.0/camera/"'
+    ' xmlns:Container="http://ns.google.com/photos/1.0/container/"'
+    ' xmlns:Item="http://ns.google.com/photos/1.0/container/item/"'
+    ' GCamera:MotionPhoto="1" GCamera:MotionPhotoVersion="1" GCamera:MotionPhotoPresentationTimestampUs="',
+    '" OpCamera:MotionPhotoPrimaryPresentationTimestampUs="',
+    '" OpCamera:MotionPhotoOwner="oplus" OpCamera:OLivePhotoVersion="2" OpCamera:VideoLength="',
+    '"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary"'
+    ' Item:Mime="image/jpeg" Item:Length="0" Item:Padding="0"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item'
+    ' Item:Semantic="MotionPhoto" Item:Mime="video/mp4" Item:Length="',
+    '" Item:Padding="0"/></rdf:li></rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>',
 )
 
 

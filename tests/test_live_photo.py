@@ -448,14 +448,17 @@ class LivePhotoTests(unittest.TestCase):
         self.assertEqual(Image.open(io.BytesIO(data)).tobytes(), s['pixels'])
         head = data[:data.index(b'\xff\xdb')]
         self.assertEqual(head.count(b'http://ns.adobe.com/xap/1.0/\0'), 1)
+        self.assertLess(head.index(b'Exif\x00\x00'), head.index(b'http://ns.adobe.com/xap/1.0/\0'))
         self.assertNotIn(b'MPF\0', head)
+        self.assertNotIn(b'MotionPhoto_Data', data)
+        self.assertNotIn(b'SEFT', data[-64:])
         self.assertIn(b'ASCII\0\0\0oplus_8388608', head)
-        length = int(re.search(rb"OpCamera:VideoLength='(\d+)'", head)[1])
-        self.assertEqual(int(re.search(rb"Item:Length='(\d+)'", head)[1]), length + 32)
-        mp4, tail = data[-length - 32:-32], data[-32:]
-        self.assertEqual(data[-length - 56:-length - 32], b'\0\0\x30\x0a\x10\0\0\0MotionPhoto_Data')
-        self.assertEqual(data[-length - 58:-length - 56], b'\xff\xd9')
-        self.assertEqual(tail, b'SEFH' + struct.pack('<6I', 107, 1, 0x0A300000, length + 24, length + 24, 24) + b'SEFT')
+        length = int(re.search(rb'OpCamera:VideoLength="(\d+)"', head)[1])
+        self.assertEqual(int(re.search(rb'Item:Mime="video/mp4" Item:Length="(\d+)"', head)[1]), length)
+        self.assertIn(b'Item:Length="0" Item:Padding="0"', head)
+        mp4 = data[-length:]
+        self.assertEqual(mp4[4:8], b'ftyp')
+        self.assertEqual(data[-length - 2:-length], b'\xff\xd9')
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'clip.mp4'
             path.write_bytes(mp4)
@@ -474,7 +477,7 @@ class LivePhotoTests(unittest.TestCase):
         stream = info['streams'][0]
         self.assertEqual((stream['width'], stream['height'], int(stream['nb_read_frames'])), (1632, 1088, frames))
         self.assertEqual(abs(int(stream['side_data_list'][0]['rotation'])), 90)
-        key = int(re.search(rb"PresentationTimestampUs='(\d+)'", head)[1])
+        key = int(re.search(rb'PresentationTimestampUs="(\d+)"', head)[1])
         self.assertLess(key, float(stream['duration']) * 1e6)
         self.assertAlmostEqual(float(info['frames'][-1]['pts_time']) * 1e6, key, delta=50)
         return stream

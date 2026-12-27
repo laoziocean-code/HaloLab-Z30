@@ -9,7 +9,7 @@
 // Half-press in photo mode -> memory profile 3 (the movie layout) without leaving photo mode ->
 // the 1080p source's frames go through the hardware H.264 encoder into its own ring. Full press
 // -> stop feeding at once; the stock shot runs untouched. Then the encoder is stopped and closed,
-// profile 3 is left, and LVP_nnnn.JPG = the camera's JPEG + XMP + MP4 + Samsung trailer.
+// profile 3 is left, and LVP_nnnn.JPG = the camera's JPEG (EXIF, XMP) + MP4.
 #include <stdint.h>
 #include <stddef.h>
 
@@ -592,7 +592,7 @@ static u32 decimal(u8 *p,u32 v) {
     return n;
 }
 static u32 xmp(struct live *s,u8 *b,u32 mp4) {
-    u32 n=4, value[4]={ s->key_us, s->key_us, mp4, mp4+32 };
+    u32 n=4, value[4]={ s->key_us, s->key_us, mp4, mp4 };
     be(b,0xffe10000,4);
     for (u32 i=0;i<5;i++) {
         copy(b+n,(void *)s->xmp[i].addr,s->xmp[i].bytes);
@@ -630,7 +630,7 @@ u32 lp_merge(struct live *s,u32 id) {
     struct out o={ base+IO, 0, 0, 1 };
     struct movie m={ (struct nal *)work, {0,0}, {0,0}, (struct sample *)(work+NALS*8), 0, 0 };
     struct box b={ work+NALS*8+AUS*16, 0, 0x4000 };
-    u8 *text=b.b+0x4000, tail[32], h[40];
+    u8 *text=b.b+0x4000, h[40];
     if (!parse(s,&m)) { release(raw); return R_CLIP; }
     for (u32 i=0;i<50 && (int)fd<0;i++) { fd=file_open(path,0); if ((int)fd<0) sleep(100); }
     if ((int)fd<0) { release(raw); return R_NO_JPEG; }
@@ -662,20 +662,25 @@ u32 lp_merge(struct live *s,u32 id) {
     }
     o.fd=file_open(name,0x301);
     if ((int)o.fd>=0) {
+        u32 xmp_len=xmp(s,text,mp4), xmp_written=0;
         be(h,0xffd8,2);
         put(&o,h,2);
-        put(&o,text,xmp(s,text,mp4));
         f.at=f.n=0;                                                      // pass 1 patched the buffer
         for (off=2;off<scan && o.ok;) {
             p=view(&f,off,0x10010,&n);
             u32 len=n<16 ? 0:2+get(p+2,2,1), tag=n<16 ? 0:get(p+4,4,1);
             if (!len || len>n) { o.ok=0; break; }
-            if (p[1]==0xe1 && tag==TAG('E','x','i','f')) exif(p,len);
+            if (p[1]==0xe1 && tag==TAG('E','x','i','f')) {
+                exif(p,len);
+                put(&o,p,len);
+                if (!xmp_written) { put(&o,text,xmp_len); xmp_written=1; }
+            }
             // An XMP packet would be a second one; MPF offsets no longer hold.
-            if (!(p[1]==0xe1 && tag==TAG('h','t','t','p')) && !(p[1]==0xe2 && tag==TAG('M','P','F',0)))
+            else if (!(p[1]==0xe1 && tag==TAG('h','t','t','p')) && !(p[1]==0xe2 && tag==TAG('M','P','F',0)))
                 put(&o,p,len);
             off+=len;
         }
+        if (o.ok && !xmp_written) put(&o,text,xmp_len);
         // Scan data up to its end marker; the previews MPF appended after it are left out.
         for (u32 last=0,end=0;o.ok && !end;off+=n) {
             p=view(&f,off,1,&n);
@@ -684,11 +689,7 @@ u32 lp_merge(struct live *s,u32 id) {
             while (k<n && !end) { end=last==0xff && p[k]==0xd9; last=p[k++]; }
             put(&o,p,k);
         }
-        // Samsung block header, then the MP4 (ftyp, mdat, moov), then the Samsung directory.
-        le(tail,0x0a300000,4); le(tail+4,16,4);
-        be(tail+8,TAG('M','o','t','i'),4); be(tail+12,TAG('o','n','P','h'),4);
-        be(tail+16,TAG('o','t','o','_'),4); be(tail+20,TAG('D','a','t','a'),4);
-        put(&o,tail,24);
+        // Append the pure MP4 (ftyp, mdat, moov) right after EOI for strict Motion Photo parsers.
         be(h,32,4); be(h+4,TAG('f','t','y','p'),4); be(h+8,TAG('i','s','o','m'),4); be(h+12,512,4);
         be(h+16,TAG('i','s','o','m'),4); be(h+20,TAG('i','s','o','2'),4);
         be(h+24,TAG('a','v','c','1'),4); be(h+28,TAG('m','p','4','1'),4);
@@ -701,9 +702,6 @@ u32 lp_merge(struct live *s,u32 id) {
             put(&o,(void *)u->at,u->len);
         }
         put(&o,b.b,b.n);
-        be(tail,TAG('S','E','F','H'),4); le(tail+4,107,4); le(tail+8,1,4); le(tail+12,0x0a300000,4);
-        le(tail+16,24+mp4,4); le(tail+20,24+mp4,4); le(tail+24,24,4); be(tail+28,TAG('S','E','F','T'),4);
-        put(&o,tail,32);
         flush(&o);
         if (file_close(o.fd)) o.ok=0;
         if (o.ok) rc=R_SAVED;

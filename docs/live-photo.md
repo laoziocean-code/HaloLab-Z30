@@ -27,7 +27,7 @@ live-photo4 及以前的版本里，这一页在“视频”下，占用码率�
 - 需要画质里有 JPEG；只拍 RAW 时显示“没有 JPEG”。连拍只合成第一张。
 - 菜单行平时显示“关闭 / 开启”；开启后如果最近一次没有合成，显示原因（如“时间太短”），下次成功后恢复。
 
-`LVP_nnnn.JPG` 是普通 JPEG，尾部附 MP4，带 Google Motion Photo 的 XMP 和三星的 SEFT 尾块。照片数据原样复制，不重新编码。副本里去掉了原来的 XMP（含机内评级）和 MPF 预览；EXIF 注释为空时写入 OPPO 相册识别用的 `oplus_8388608`，有内容就不动。
+`LVP_nnnn.JPG` 是普通 JPEG，`FF D9` 后直接附纯 MP4，带双引号 Google Motion Photo / OPPO XMP（位于 `APP1 EXIF` 之后，`Item:Length` 与 `OpCamera:VideoLength` 一致且为纯 MP4 长度，`Item:Padding="0"`），不再写三星 `MotionPhoto_Data` 头和 `SEFT` 尾块（旧版混血封装在抖音预览页会退回静态图；2026-12-27 魅族 21 实测去头尾、双引号、EXIF 前置后抖音预览与发布均正常）。照片数据原样复制，不重新编码。副本里去掉了原来的 XMP（含机内评级）和 MPF 预览；EXIF 注释为空时写入 OPPO 相册识别用的 `oplus_8388608`，有内容就不动。
 
 ## 上机顺序（live-photo4 及以前）
 
