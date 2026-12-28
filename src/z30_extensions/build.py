@@ -11,16 +11,17 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
            'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate')
+           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding', 'halolab', 'halolab-full')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
                  'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate')
+                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
 # Opt-in builds, not part of full.
-EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile', 'pose-guide')
+EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile', 'pose-guide',
+                         'subject-shield', 'track-recover', 'quick-share', 'mf-focus-green')
 # Only in card files with the menu tab and the ready banner; full leaves them out of other builds.
-CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate')
+CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'quick-share', 'mf-focus-green')
 # HaloLab film-camera bundle preset (expands to opt-in features on top of upstream base).
 # Legacy orange `date-stamp` removed in favor of unified dual-line EXIF+date watermark.
 HALOLAB_FEATURES = ('shutter-sound', 'imenu-page2', 'skin-soften', 'soft-focus', 'photo-lut',
@@ -37,8 +38,8 @@ HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
-MENU_FEATURES = ('starlight', 'pre-capture', 'live-photo', 'open-gate', 'custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
-                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority')
+MENU_FEATURES = ('starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
+                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
 
 
 def resolve_presets(preset='full'):
@@ -84,7 +85,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
           menu_tab=False, ptp_xfer=False, afsel_hook=False, anchor_hook=False, win_hook=False, zone_hook=False, lensdrv_hook=False,
           trkui_hook=False, prune_languages=None, core_api=False, slow_preview=False, fn_dial_log=False,
           oversampled_1080p=False, shot_timing=False, nlog_trial=None, cmos_window=None,
-          precapture_jpeg=None, live_photo=None):
+          precapture_jpeg=None, live_photo=None, tcp_test=None):
     """card=True returns (plan, report) without writing an image: card.py turns
     the plan's edits and tail (assembled at tail_base) into an SD-card patch."""
     # module_host is a research option only: the SD module host is no longer a
@@ -96,6 +97,8 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         if not research and (named := [f for f in CARD_FEATURES if f in selected]):
             raise ValueError(f'{", ".join(named)}: only in card files with the menu tab and the ready banner')
         features = [f for f in features if f not in CARD_FEATURES]
+    if 'oversampled-1080p' in features and 'open-gate' not in features:
+        raise ValueError('oversampled-1080p adds its rows to the frame size list after the Open gate ones: add open-gate')
     if slow_preview and 'starlight' not in selected:
         features = [f for f in features if f != 'starlight']
     if slow_preview and 'starlight' in features:
@@ -225,6 +228,15 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         if not card or not menu_tab or not ready_banner or cmos_window or precapture_jpeg:
             raise ValueError('Live Photo needs a card build with the menu tab and the ready banner, without pre-capture and the CMOS window page')
         live_photo(plan)
+    if tcp_test:
+        # research (card builds): TCP connection trial, modules/tcp_test. tcp_test(plan) installs its
+        # code before the menu page that starts it is built.
+        if not card or not menu_tab or core_api or 'subject-shield' in features or 'quick-share' in features:
+            raise ValueError('The TCP trial needs a card build with the menu tab, without the Core (its page number), subject-shield (its text slots) or quick-share')
+        tcp_test(plan)
+    if 'quick-share' in features:
+        from .features.connect import quickshare as quickshare_mod
+        quickshare_mod.add(plan)
     if 'pre-capture' in features or 'live-photo' in features:
         # Before the framework, whose pages call the two controllers.
         from .features.research.capture import add
@@ -240,17 +252,22 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             grain='film-grain' in features, plut='photo-lut' in features,
             soft='soft-focus' in features, skin='skin-soften' in features, halation='halation' in features, cam='camera-profile' in features,
             pose='pose-guide' in features,
+            qshare='quick-share' in features, mfgreen='mf-focus-green' in features,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
-            level='level-type-a' in features, cdisp='custom-disp' in features, rednight='red-night' in features, star='starlight' in features, isodbl='iso-double-click' in features,
+            level='level-type-a' in features, cdisp='custom-disp' in features, rednight='red-night' in features, star='starlight' in features, isodbl='iso-double-click' in features, shield='subject-shield' in features, trkrec='track-recover' in features, jumpcf='af-jump-confirm' in features, tcptst=bool(tcp_test),
             aspect='aspect-profiles' in features, aspect_trace=aspect_trace, aspect_border=aspect_border,
             aspect_border_diagnostic=aspect_border_diagnostic,aspect_border_lease=aspect_border_lease,
             aspect_mask=aspect_mask, aspect_mask_trial=aspect_mask_trial, aspect_native_lv=aspect_native_lv,
             cmos_window=bool(cmos_window), native_og=bool(cmos_window and cmos_window.get('native_og')),
             precapture=bool(precapture_jpeg) or 'pre-capture' in features,
-            live_photo=bool(live_photo) or 'live-photo' in features, open_gate='open-gate' in features,
+            live_photo=bool(live_photo) or 'live-photo' in features, open_gate='open-gate' in features, hq1080='oversampled-1080p' in features,
             build_tag=build_tag, resident_id=resident_id, feature_count=len(features))
+    if 'oversampled-1080p' in features:
+        # After Live Photo and Open Gate, whose hooks it shares, and after the frame size rows with its switch.
+        from .features.research.oversampled_copy import add
+        add(plan, copy=True, switch=plan.features['open_gate']['hq_flag'])
     if cmos_window:
         # research (card builds): CMOS readout-window page + read-only PTP 0x9FF1,
         # docs/open-gate-32-readout.md. cmos_window = dict(ptp_fallback=resident PTP hook).
@@ -371,6 +388,21 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
     if 'af-tracker' in features:
         from .features.photo.af_tracker import add
         add(plan, plan.aftrk_choice, gyro_autostart=getattr(plan, 'gyro_autostart', None))
+    if 'subject-shield' in features:
+        # After the framework: the stub asks the menu page whether it is ON.
+        from .features.photo.subject_shield import add
+        add(plan)
+    if 'track-recover' in features or '3d-tracking' in features:
+        # After the framework, as the subject shield. 3D tracking uses it without the row.
+        from .features.photo.track_recover import add
+        add(plan)
+    if 'af-jump-confirm' in features:
+        # After the framework, as the subject shield.
+        from .features.photo.af_jump_confirm import add
+        add(plan)
+    if 'mf-focus-green' in features:
+        from .features.photo.mf_focus_green import add
+        add(plan)
     if 'focus-lock' in features:
         from .features.photo.focus_lock import add
         # Card builds with the ready banner share 0x103BC4D0 via overlay_pre_image + overlay_draw_extras.

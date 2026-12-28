@@ -1,0 +1,164 @@
+# Runs the lint and format checks (tools/lint.py) and the unit test suite on
+# every push to main and every pull request, so
+# contributors get a check before review instead of only at release time.
+#
+# The tests job is the same one release.yml runs next to packaging (three
+# parallel shards on Windows, Python 3.14, '.[gui,verify]' dependencies):
+# keep the two in step when the test setup changes. release.yml still runs
+# its own copy for the release commit and skips it when an earlier release
+# run already passed on that commit.
+#
+# The frontend job checks frontend/ and that src/wl_builder/page.html, which is
+# what gets packaged, is exactly what frontend/ builds. release.yml has the same
+# steps and also hands the page to its probe job: keep the two in step.
+#
+# The stock firmware is never stored in the repository. It is fetched from
+# Nikon's official download server; the repository secret Z30_FIRMWARE_URL,
+# when set, overrides that URL (fork pull requests cannot read the secret
+# and fall back to Nikon's server). The SHA-256 is checked before testing.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FIRMWARE_SHA256: 1a5449ef505f1f347ed4e066a6a3f588ea542240680e83f4ebcae3b16da3434a
+  FIRMWARE_SIZE: 34496798
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # tools/lint.py compares with an older commit.
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Install ruff
+        run: python -m pip install '.[dev]'
+
+      - name: Lint and format
+        run: python tools/lint.py
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Unit tests and coverage
+        working-directory: frontend
+        run: npm test
+
+      # npm run build also copies the page to src/wl_builder/page.html, so git
+      # shows any difference from the committed one. Twice: it must be repeatable.
+      - name: Committed page matches the build
+        run: |
+          for pass in 1 2; do
+            npm --prefix frontend run build
+            git diff --exit-code --stat -- src/wl_builder/page.html || {
+              echo "::error::src/wl_builder/page.html is not what frontend/ builds: run 'npm run build' in frontend/ and commit the result."
+              exit 1
+            }
+          done
+
+      - name: Built page checks
+        run: python tools/run_tests.py test_frontend_artifact
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests
+        working-directory: frontend
+        run: npm run e2e
+
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install '.[gui,verify]'
+
+      - name: Restore stock firmware cache
+        id: firmware-cache
+        uses: actions/cache@v6
+        with:
+          path: Z_30_0120.bin
+          key: z30-firmware-${{ env.FIRMWARE_SHA256 }}
+          enableCrossOsArchive: true
+
+      - name: Download stock firmware
+        if: steps.firmware-cache.outputs.cache-hit != 'true'
+        env:
+          FIRMWARE_URL: ${{ secrets.Z30_FIRMWARE_URL || 'https://download.nikonimglib.com/archive7/0tErF003na2o07Cel9919YVUzB70/Z_30_0120.bin' }}
+        run: |
+          $download = Join-Path $env:RUNNER_TEMP 'firmware-download'
+          Invoke-WebRequest -Uri $env:FIRMWARE_URL -OutFile $download
+          $bytes = [IO.File]::ReadAllBytes($download)
+          if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) {
+            $unpacked = Join-Path $env:RUNNER_TEMP 'firmware-unpacked'
+            Expand-Archive -Path $download -DestinationPath $unpacked -Force
+            $found = Get-ChildItem $unpacked -Recurse -Filter 'Z_30_0120.bin' | Select-Object -First 1
+            if (-not $found) { throw 'Z_30_0120.bin not found in the downloaded archive' }
+            Copy-Item $found.FullName Z_30_0120.bin
+          } else {
+            Copy-Item $download Z_30_0120.bin
+          }
+
+      - name: Verify stock firmware
+        run: |
+          $file = Get-Item Z_30_0120.bin
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          if ($file.Length -ne [int64]$env:FIRMWARE_SIZE -or $hash -ne $env:FIRMWARE_SHA256) {
+            throw "Unexpected firmware: $($file.Length) bytes, SHA-256 $hash"
+          }
+          "Firmware OK: $hash"
+
+      - name: Run tests
+        run: python tools/run_tests.py --shard ${{ matrix.part }}/3

@@ -77,14 +77,17 @@ Z30_STD_Y_SCALE_IN = 1.00
 Z30_STD_Y_SCALE_OUT = 1.00
 
 # EXPEED 6 32-sector HSL hardware quadrant indexing: CCW hue index h=0..31 -> hw sector k=0..31.
+# Verified on Z30 hardware (B04 orthogonal HS01 probe + Call It Love / Pmango / Fabio):
+# Q1/Q3 reversed quadrants mirror via 2's-complement (24 - idx, 16 - idx), placing the four
+# cardinal axes at hw=8 (0 deg), hw=24 (90 deg), hw=0 (180 deg), hw=16 (270 deg).
 HSL_HUE_TO_HW = (
-    24, 25, 26, 27, 28, 29, 30, 31,   # Q0:   0.. 90 deg (Cb >= 0, Cr >= 0)
-    23, 22, 21, 20, 19, 18, 17, 16,   # Q1:  90..180 deg (Cb <  0, Cr >= 0)
-     0,  1,  2,  3,  4,  5,  6,  7,   # Q2: 180..270 deg (Cb <  0, Cr <  0)
-    15, 14, 13, 12, 11, 10,  9,  8,   # Q3: 270..360 deg (Cb >= 0, Cr <  0)
+     8, 25, 26, 27, 28, 29, 30, 31,   # Q0:   0.. 90 deg (Cb_709 >= 0, Cr_709 >= 0)
+    24, 23, 22, 21, 20, 19, 18, 17,   # Q1:  90..180 deg (Cb_709 <  0, Cr_709 >= 0)
+     0,  1,  2,  3,  4,  5,  6,  7,   # Q2: 180..270 deg (Cb_709 <  0, Cr_709 <  0)
+    16, 15, 14, 13, 12, 11, 10,  9,   # Q3: 270..360 deg (Cb_709 >= 0, Cr_709 <  0)
 )
 HSL_EF_GAIN = 1.18
-HSL_PHASE_OFFSET = -0.75
+HSL_PHASE_OFFSET = 0.0
 HSL_MAX_NORM = 1.50
 MONO_SPREAD = 1.0 / 255.0
 
@@ -266,6 +269,35 @@ def b16_stage12_ycc(rgb_pre_lin, curve65, cmat_6, y_scale=Z30_STD_Y_SCALE_OUT, r
     return y_post, cb_raw * g_post, cr_raw * g_post
 
 
+def _hsl_sector_index(cb: np.ndarray, cr: np.ndarray):
+    """Map BT.601 chroma (cb, cr) to EXPEED 6 32-sector CCW interpolation indices (h0, h1, fr).
+
+    EXPEED 6 indexes the 32-sector HSL table on unnormalized BT.709 colour-difference axes
+    (B - Y_709, R - Y_709) using the per-quadrant L1 ratio |Cr| / (|Cb| + |Cr|) with zero
+    phase offset. Converting from BT.601 (cb, cr) is an exact scale-invariant 2x2 matrix:
+      B - Y_709 = 1.890188 * cb + 0.212685 * cr
+      R - Y_709 = 0.118188 * cb + 1.614685 * cr
+    """
+    cb7 = 1.890188 * cb + 0.212685 * cr
+    cr7 = 0.118188 * cb + 1.614685 * cr
+    acb = np.abs(cb7)
+    acr = np.abs(cr7)
+    denom = acb + acr
+    safe_denom = np.where(denom > 1e-12, denom, 1.0)
+    u = np.where(denom > 1e-12, acr / safe_denom, 0.0)
+    q = np.where(
+        cr7 >= 0.0,
+        np.where(cb7 >= 0.0, 0, 1),
+        np.where(cb7 < 0.0, 2, 3),
+    )
+    frac_q = np.where((q & 1) == 0, u, 1.0 - u)
+    hf = (q * 8.0 + frac_q * 8.0 + HSL_PHASE_OFFSET) % HSL_SECTORS
+    h0 = np.floor(hf).astype(np.int32) % HSL_SECTORS
+    h1 = (h0 + 1) % HSL_SECTORS
+    fr = hf - np.floor(hf)
+    return h0, h1, fr
+
+
 def b16_forward_rgb65_hsl(rgb_pre_lin, curve65, cmat_6, y2c_5, sectors_q8=None, y_scale=Z30_STD_Y_SCALE_OUT):
     y, cb, cr, y_raw = b16_stage12_ycc(rgb_pre_lin, curve65, cmat_6, y_scale=y_scale, return_y_raw=True)
     b16_x = np.linspace(0.0, 1.0, len(Z30_STD_B16_33))
@@ -275,11 +307,7 @@ def b16_forward_rgb65_hsl(rgb_pre_lin, curve65, cmat_6, y2c_5, sectors_q8=None, 
     if sectors_q8 is not None:
         sec = np.asarray(sectors_q8, dtype=np.float64) / 256.0
         hw_map = np.asarray(HSL_HUE_TO_HW, dtype=np.int32)
-        ang = np.arctan2(cr, cb) % (2.0 * np.pi)
-        hf = (ang * (HSL_SECTORS / (2.0 * np.pi)) + HSL_PHASE_OFFSET) % HSL_SECTORS
-        h0 = np.floor(hf).astype(np.int32) % HSL_SECTORS
-        h1 = (h0 + 1) % HSL_SECTORS
-        fr = hf - np.floor(hf)
+        h0, h1, fr = _hsl_sector_index(cb, cr)
         k0, k1 = hw_map[h0], hw_map[h1]
         a = sec[k0, 0] * (1.0 - fr) + sec[k1, 0] * fr
         b = sec[k0, 1] * (1.0 - fr) + sec[k1, 1] * fr
@@ -510,9 +538,28 @@ def _project_mp_params(p) -> np.ndarray:
     return q
 
 
-def _project_c65(c) -> np.ndarray:
+def _project_c65(c, blk_pre=None) -> np.ndarray:
     arr = np.clip(np.asarray(c, dtype=np.float64), 0.0, 1.0)
+    if blk_pre is not None:
+        arr[:, 0] = np.minimum(arr[:, 0], np.asarray(blk_pre, dtype=np.float64) + 0.015)
     return np.maximum.accumulate(arr, axis=1)
+
+
+def _target_blk_pre_rgb(eval_fn, y_scale: float) -> np.ndarray:
+    """Invert eval_fn([0, 0, 0]) to per-channel RG01 pre-curve black-point targets."""
+    blk_rgb = np.clip(np.asarray(eval_fn(np.zeros((1, 3), dtype=np.float64))[0], dtype=np.float64), 0.0, 1.0)
+    blk_y = float(0.299 * blk_rgb[0] + 0.587 * blk_rgb[1] + 0.114 * blk_rgb[2])
+    blk_cb = float(-0.168736 * blk_rgb[0] - 0.331264 * blk_rgb[1] + 0.5 * blk_rgb[2])
+    blk_cr = float(0.5 * blk_rgb[0] - 0.418688 * blk_rgb[1] - 0.081312 * blk_rgb[2])
+    idx_max = int(np.argmax(_B16_Y >= 1.0)) + 1
+    blk_yr = float(np.interp(blk_y, _B16_Y[:idx_max], _B16_X[:idx_max]) * y_scale)
+    blk_gp = float(max(0.2, np.interp(np.clip(blk_yr, 0.0, 1.0), _B16_X, _A6_G)))
+    blk_cbr, blk_crr = blk_cb / blk_gp, blk_cr / blk_gp
+    return np.clip(np.array([
+        blk_yr + 1.402 * blk_crr,
+        blk_yr - 0.344136 * blk_cbr - 0.714136 * blk_crr,
+        blk_yr + 1.772 * blk_cbr,
+    ], dtype=np.float64), 0.0, 1.0)
 
 
 class _JointYF4Optimizer:
@@ -521,6 +568,8 @@ class _JointYF4Optimizer:
     gray_sw = 2.5        # extra residual weight on the 256 neutral-axis probes (keeps gray dE tight)
     rg_w_bend = 48.0     # RG01 second-difference curvature regularisation weight
     rg_w_anchor = 2.0    # RG01 pull toward the block-start quantised curve
+    rg_w_toe = 50.0      # RG01 cross-channel toe-split weight on deep-shadow nodes (j=0..2)
+    rg_w_blk = 100.0     # RG01 per-channel black-point anchor weight on node j=0 toward blk_pre_rgb
     focus_n = 0          # optional extra dark + highlight probes in TRAIN only (A/B tested: 0 wins on w_mean/P95)
     focus_sw = 1.5       # residual weight of the dark/highlight focus probes (used when focus_n > 0)
 
@@ -528,6 +577,7 @@ class _JointYF4Optimizer:
         self.eval_fn = eval_fn
         self.y_scale = y_scale
         self.y_scale_in = y_scale_in
+        self.blk_pre_rgb = _target_blk_pre_rgb(eval_fn, y_scale)
         self.mp = dict(mp_out)
         self.rg_q = _rg_q_from_dict(rg_out)
         self.hs_q = _theta_to_hw(_hw_to_theta(hs_q8_init))
@@ -538,7 +588,13 @@ class _JointYF4Optimizer:
     def _make_set(self, seed: int, n_rand: int, with_focus: bool = False) -> dict:
         rng = np.random.default_rng(seed)
         st_rand = rng.uniform(0.015, 0.985, size=(n_rand, 3))
-        g_lin = np.linspace(0.02, 0.98, _JOINT_N_GRAY)
+        if with_focus:
+            # Cover [0.0, 0.03) explicitly in TRAIN so RG01 nodes 0..5 have real neutral constraints
+            g_dark = np.linspace(0.0, 0.03, 24, endpoint=False)
+            g_rest = np.linspace(0.03, 0.98, _JOINT_N_GRAY - len(g_dark))
+            g_lin = np.concatenate((g_dark, g_rest))
+        else:
+            g_lin = np.linspace(0.02, 0.98, _JOINT_N_GRAY)
         blocks = [st_rand, np.stack((g_lin, g_lin, g_lin), axis=-1)]
         n_focus = int(self.focus_n) if with_focus else 0
         if n_focus > 0:
@@ -554,6 +610,8 @@ class _JointYF4Optimizer:
         sw = np.sqrt(wt / np.mean(wt))
         ig = n_rand + _JOINT_N_GRAY
         sw[n_rand:ig] *= self.gray_sw
+        if with_focus:
+            sw[n_rand:n_rand + 8] *= 2.0
         if n_focus > 0:
             sw[ig:] *= self.focus_sw
         rw = _de2000_ref_weights(lab)
@@ -599,11 +657,7 @@ class _JointYF4Optimizer:
         )
         g0 = np.interp(np.clip(y_raw, 0.0, 1.0), _B16_X, _A6_G)
         y2c_s = _y2c_scale_curve(y_raw, y2c5)
-        ang = np.arctan2(cr, cb) % (2.0 * np.pi)
-        hf = (ang * (HSL_SECTORS / (2.0 * np.pi)) + HSL_PHASE_OFFSET) % HSL_SECTORS
-        h0 = np.floor(hf).astype(np.int32) % HSL_SECTORS
-        h1 = (h0 + 1) % HSL_SECTORS
-        fr = hf - np.floor(hf)
+        h0, h1, fr = _hsl_sector_index(cb, cr)
         return dict(y0=y, cb0=cb, cr0=cr, g0=g0, y2c_s=y2c_s, h0=h0, h1=h1, fr=fr)
 
     # -- Block 1: HS01 (32-sector Q8) ---------------------------------------
@@ -825,7 +879,7 @@ class _JointYF4Optimizer:
 
         npar = 3 * RGB65_POINTS
         c_init = _rg_float_from_q(self.rg_q)
-        # Curvature (second-difference) operator and anchor regularisation
+        # Curvature (second-difference), toe neutrality (j=0..2), black-point anchor, and curve anchor
         n_curv = RGB65_POINTS - 2
         B = np.zeros((3 * n_curv, npar), dtype=np.float64)
         for ch in range(3):
@@ -834,7 +888,27 @@ class _JointYF4Optimizer:
                 B[row, ch * RGB65_POINTS + j] = 1.0
                 B[row, ch * RGB65_POINTS + j + 1] = -2.0
                 B[row, ch * RGB65_POINTS + j + 2] = 1.0
-        H_reg = (w_bend ** 2) * (B.T @ B) + (w_anchor ** 2) * np.eye(npar)
+        toe_w = (1.0, 0.5, 0.25)
+        n_toe = len(toe_w)
+        T = np.zeros((3 * n_toe, npar), dtype=np.float64)
+        blk_split = self.blk_pre_rgb - float(np.mean(self.blk_pre_rgb))
+        toe_tgt = np.zeros(3 * n_toe, dtype=np.float64)
+        for ch in range(3):
+            for j, tw in enumerate(toe_w):
+                row = ch * n_toe + j
+                toe_tgt[row] = tw * blk_split[ch]
+                for ch2 in range(3):
+                    T[row, ch2 * RGB65_POINTS + j] = tw * (2.0 / 3.0 if ch2 == ch else -1.0 / 3.0)
+        K_blk = np.zeros((3, npar), dtype=np.float64)
+        for ch in range(3):
+            K_blk[ch, ch * RGB65_POINTS] = 1.0
+        blk_vec = self.blk_pre_rgb
+        H_reg = (
+            (w_bend ** 2) * (B.T @ B)
+            + (w_anchor ** 2) * np.eye(npar)
+            + (self.rg_w_toe ** 2) * (T.T @ T)
+            + (self.rg_w_blk ** 2) * (K_blk.T @ K_blk)
+        )
         idx6 = np.empty((len(k0), 6), dtype=np.int64)
         for ch in range(3):
             idx6[:, 2 * ch] = ch * RGB65_POINTS + k0[:, ch]
@@ -861,7 +935,13 @@ class _JointYF4Optimizer:
             flat = (idx6[:, :, None] * npar + idx6[:, None, :]).ravel()
             JtJ = np.bincount(flat, weights=Hloc.ravel(), minlength=npar * npar).reshape(npar, npar)
             Jtr = np.bincount(idx6.ravel(), weights=gloc.ravel(), minlength=npar)
-            g_reg = (w_bend ** 2) * (B.T @ (B @ c.ravel())) + (w_anchor ** 2) * (c.ravel() - c_init.ravel())
+            cf = c.ravel()
+            g_reg = (
+                (w_bend ** 2) * (B.T @ (B @ cf))
+                + (w_anchor ** 2) * (cf - c_init.ravel())
+                + (self.rg_w_toe ** 2) * (T.T @ (T @ cf - toe_tgt))
+                + (self.rg_w_blk ** 2) * (K_blk.T @ (K_blk @ cf - blk_vec))
+            )
             H_tot = JtJ + H_reg
             g_tot = Jtr + g_reg
 
@@ -871,7 +951,7 @@ class _JointYF4Optimizer:
                 step = np.linalg.solve(
                     H_tot + lam * np.diag(np.diag(H_tot) + 1e-9), -g_tot
                 ).reshape(3, RGB65_POINTS)
-                cand = _project_c65(c + step)
+                cand = _project_c65(c + step, blk_pre=self.blk_pre_rgb)
                 rg_cand = _quantize_rg(cand)
                 if np.array_equal(rg_cand, best_rg):
                     noop = True
@@ -1105,11 +1185,7 @@ def compile_eval_fn_to_rgb65_isp(
         y2c_s = np.interp(np.clip(y_raw, 0.0, 1.0), ax, ay)
         cbt = -0.168736 * tgt[:, 0] - 0.331264 * tgt[:, 1] + 0.5 * tgt[:, 2]
         crt = 0.5 * tgt[:, 0] - 0.418688 * tgt[:, 1] - 0.081312 * tgt[:, 2]
-        ang = np.arctan2(cr, cb) % (2.0 * np.pi)
-        hf = (ang * (HSL_SECTORS / (2.0 * np.pi)) + HSL_PHASE_OFFSET) % HSL_SECTORS
-        h0 = np.floor(hf).astype(np.int32) % HSL_SECTORS
-        h1 = (h0 + 1) % HSL_SECTORS
-        fr = hf - np.floor(hf)
+        h0, h1, fr = _hsl_sector_index(cb, cr)
         Phi = np.zeros((len(y), HSL_SECTORS), dtype=np.float64)
         idx_n = np.arange(len(y))
         Phi[idx_n, h0] += (1.0 - fr)
@@ -1379,11 +1455,7 @@ def compile_eval_fn_to_rgb65_isp(
             y0, cb0, cr0, y_raw0 = b16_stage12_ycc(pre, c65_q, cmat_q6, y_scale=y_scale, return_y_raw=True)
             g0 = np.interp(np.clip(y_raw0, 0.0, 1.0), b16_x, a6_g)
             y2c_s = np.interp(np.clip(y_raw0, 0.0, 1.0), ax, ay)
-            ang = np.arctan2(cr0, cb0) % (2.0 * np.pi)
-            hf = (ang * (HSL_SECTORS / (2.0 * np.pi)) + HSL_PHASE_OFFSET) % HSL_SECTORS
-            h0 = np.floor(hf).astype(np.int32) % HSL_SECTORS
-            h1 = (h0 + 1) % HSL_SECTORS
-            fr = hf - np.floor(hf)
+            h0, h1, fr = _hsl_sector_index(cb0, cr0)
             tgt_s = eval_fn(st)
             tlab = srgb_to_lab(tgt_s)
             wt = photo_weight(st)

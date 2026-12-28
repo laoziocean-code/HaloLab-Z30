@@ -235,7 +235,7 @@ STAMP_FORMATS = 6                             # date_stamp_ui FORMAT_LABELS: 0 O
 from ...host.date_stamp import STYLE_MAX as STAMP_STYLE_MAX     # noqa: E402  style = color | GLOW_FLAG
 from .date_stamp import COLOR_FIELD as STAMP_STYLE_FIELD         # noqa: E402  style word in the stamp state
 STAMP_STYLES = STAMP_STYLE_MAX + 1            # 4 colors, then the same 4 with glow
-from ...host.photo_lut import SLOTS as _PLUT_SLOTS
+from ...host.photo_lut import SLOTS as _PLUT_SLOTS           # noqa: E402
 LUT_SLOTS = len(_PLUT_SLOTS)                  # host/photo_lut.py SLOTS: OFF, LUT 01..16
 # The live view re-derives its pipeline tables when the picture settings change: the frame
 # loop calls LV_REFRESH(0, LV_SETTINGS) (0x1009DF38), which pushes them through the MIPU
@@ -243,7 +243,7 @@ LUT_SLOTS = len(_PLUT_SLOTS)                  # host/photo_lut.py SLOTS: OFF, LU
 # live view is not running. A LUT changed from the i menu asks for the same refresh and then
 # the commit the loop does after it (0x1009DFBA).
 from .photo_lut import (ENTRY_NAME, ENTRY_NEXT, ENTRY_PICKER, ENTRY_PICKER_ON,   # noqa: E402  (latch: MIPU 0x1011C15A)
-                         ENTRY_PREVIEW, LV_REFRESH, LV_SETTINGS, LV_COMMIT)
+                         ENTRY_PREVIEW, LV_SETTINGS)
 # The LUT picker (photo_lut core, drawn by the overlay hook of card builds): OK on the LUT cell
 # opens it, left / right and the dials choose the previous / next LUT on the card (live preview),
 # OK, up or down close it. Without the overlay hook OK steps the LUT as before.
@@ -578,7 +578,7 @@ def add(plan):
                 continue
             for ref in range(SCATTER_RAM, SCATTER_RAM + SCATTER_BYTES - 8, 4):
                 if struct.unpack_from('<2I', scatter, ref - SCATTER_RAM) == (copy, cnt):
-                    refs.append((ref, copy, count := cnt))
+                    refs.append((ref, copy, cnt))
         if not refs or tbl not in {copy for _, copy, _ in refs}:
             raise ValueError(f'Unexpected carrier {c_code:#x} image widgets')
         refs_addr = plan.alloc(b''.join(struct.pack('<3I', *r) for r in refs))
@@ -668,8 +668,11 @@ def add(plan):
     # Keep the focused cell as the remembered cursor and rebuild the grid (as a page flip does).
     refresh = f"{n(CURRENT)}mov r1,r0;{c('r0',CURSOR_KEY)}{n(SET)}{fn('imenu_labels')}{n(GRID_SUBSTATE)}{n(REBUILD)}"
     # Every photo grid build (its first cell) decides the lends for the grid it builds.
-    restore_descriptor = (f"cmp r5,#0;bne lent;ldr r0,[r4,#8];{c('r1',PHOTO_KEYS)}cmp r0,r1;bne lent;{fn('imenu_lend')}lent:"
-                          if borrows else '')
+    restore_descriptor = (
+        f"cmp r5,#0;bne lent;ldr r0,[r4,#8];{c('r1',PHOTO_KEYS)}cmp r0,r1;"
+        f"ite eq;moveq r0,#1;movne r0,#0;{fn('imenu_lend')}lent:"
+        if borrows else ''
+    )
     codes = {}
     # imenu_get(key): GET, except a slot key: page 2's item while page 2 is shown, on page 1 the
     # cell's extension item when it has one.
@@ -796,8 +799,7 @@ def add(plan):
         # The grid title of a lent cell reads our text slot (kind 2 ASCII / 3 Unicode by the
         # language), so the labels are written here, on every photo grid build: after power-on
         # (page 1 can hold our items; no flip has written them yet) and after a language change.
-        codes['imenu_lend'] = f'''push {{r4-r11,lr}};sub sp,#12;{fn('imenu_state')}mov r7,r0;cmp r7,#0;beq lend_out;
-            {fn('imenu_labels')}
+        codes['imenu_lend'] = f'''push {{r4-r11,lr}};sub sp,#12;str r0,[sp,#4];{fn('imenu_state')}mov r7,r0;cmp r7,#0;beq lend_out;
             movs r4,#0;
             rst_lp:add r0,r7,#{LENT_CARRIER};ldrb r1,[r0,r4];cmp r1,#0;beq rst_nx;
             movs r2,#0;strb r2,[r0,r4];subs r1,#1;movs r2,#{CARRIER_REC_BYTES};mul r1,r1,r2;
@@ -807,6 +809,8 @@ def add(plan):
             ldr r0,[r8,#28];ldr r1,[r8,#32];movs r2,#0;movs r3,#0;{fn('imenu_repoint')}
             rst_nx:adds r4,#1;cmp r4,#{len(EXTENSIONS)};blo rst_lp;
             movs r0,#0;str r0,[r7,#{LENT}];
+            ldr r0,[sp,#4];cmp r0,#0;beq lend_restore_only;
+            {fn('imenu_labels')}
             movs r5,#0;movs r6,#0;movs r4,#0;
             sc_lp:movw r0,#{FIRST_KEY};add r0,r4;{fn('imenu_get')}mov r2,r0;
             subs r1,r2,#{FIRST_EXTENSION};cmp r1,#{len(EXTENSIONS) - 1};bhi sc_st;
@@ -847,7 +851,8 @@ def add(plan):
             as_cin:add r10,r10,#1;cmp r10,#{n_car};blo as_ci;
             as_nx:adds r4,#1;cmp r4,#{len(EXTENSIONS)};blo as_lp;
             lend_done:dmb ish;{plut_lend_text}
-            lend_out:add sp,#12;pop {{r4-r11,pc}};'''
+            lend_out:add sp,#12;pop {{r4-r11,pc}};
+            lend_restore_only:dmb ish;b lend_out;'''
     else:
         codes['imenu_lend'] = 'bx lr;'
     # imenu_repoint(refs, n, ours, count): each (widget, stock table, stock count) gets ours, or
@@ -872,7 +877,6 @@ def add(plan):
         codes['imenu_draw'] = draw_tail
     # OK on the photo grid (either page): our items open the native State-2 dial strip directly.
     stamp_b = by_key.get('stamp')
-    stepped = []
     stripped = [b for b in borrows if b['key'] in STRIP_ITEMS]
     fns = {key: {k: int(v, 16) & ~1 for k, v in providers[key]['functions'].items()} for key in by_key}
     if 'cloud_cam' in fns or 'film_cam' in fns:
@@ -1051,7 +1055,7 @@ def add(plan):
         if portrait_ctrl:
             p_get = int(portrait_ctrl['functions']['portrait_get'], 16) & ~1
             bypass_on = f'{n(p_get)}mov r5,r0;cbz r0,byp_on;ldr r1,[r5,#12];str r1,[sp,#0x20];movs r1,#1;str r1,[r5,#12];byp_on:'
-            bypass_off = f'cbz r5,byp_off;ldr r1,[sp,#0x20];str r1,[r5,#12];byp_off:'
+            bypass_off = 'cbz r5,byp_off;ldr r1,[sp,#0x20];str r1,[r5,#12];byp_off:'
         else:
             bypass_on = bypass_off = ''
         # imenu_badge_erase(r0=imenu_state): erase the saved physical badge box and clear BADGE.
@@ -1718,6 +1722,7 @@ def add(plan):
            if 'pose' in by_key else 'sd_t_std:')
     )
     codes['imenu_strip_dispatch'] = f'''mov r4,r0;push {{r5-r10,lr}};sub sp,#8;
+        movw r0,#0x188c;{n(GET)}cmp r0,#0;bne sd_done;
         {n(CURRENT)}cmp r0,#{SLOTS - 1};bhi sd_stock;
         movw r1,#{FIRST_KEY};add r0,r1;{fn('imenu_get')}mov r6,r0;
         {sd_check}b sd_stock;
@@ -1735,7 +1740,7 @@ def add(plan):
         sd_t_done:mov r0,r4;{n(STRIP_CONSUME)}
         add sp,#8;pop {{r5-r10,lr}};{back(STRIP_DISPATCH_DONE)}
         sd_stock:movw r0,#0x188c;{n(GET)}
-        add sp,#8;pop {{r5-r10,lr}};{back(STRIP_DISPATCH[0] + len(STRIP_DISPATCH[1]))}'''
+        sd_done:add sp,#8;pop {{r5-r10,lr}};{back(STRIP_DISPATCH[0] + len(STRIP_DISPATCH[1]))}'''
     # Hook inside stock State-2 cursor-move title updater (0x103DF0CA): r7 = highlighted bottom-row
     # index, r4 = stock item kind. For Photo LUT, map r7 through STRIP_VALS[] -> slot, update the
     # strip title immediately on every D-pad / touch / dial move (before OK is pressed), and jump

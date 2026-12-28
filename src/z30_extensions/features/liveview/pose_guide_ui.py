@@ -3,7 +3,8 @@
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Pose Guide settings page: 6 categories x 5 Xiaohongshu female poses (30 total + OFF).
 
-Reuses PAGE_INDEX = 999 and the shared choice6 text-slot pool (zero new pages/slots):
+Uses PAGE_INDEX = 1006, dedicated low slots pose_root/pose_value (120..121),
+and the shared choice6 text-slot pool:
   - Rows 0..5: 6 categories (Cute / Mood / Stand / Cafe / Street / Beach).
   - Right mark of each row shows the active pose name if that category is selected, else '---'.
   - Tapping a category opens the shared choice picker with [OFF, pose1..pose5].
@@ -33,7 +34,7 @@ from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
 ACTIVE_PAGE = 0x1046109A
-PAGE_INDEX = 999
+PAGE_INDEX = 1006
 ROWS = host.POSE_CAT_COUNT  # 6 categories
 _POOL = shared('choice6', 'pose')
 TITLE_SLOT = _POOL[0]
@@ -41,7 +42,7 @@ LABEL_SLOTS = _POOL[1:7]
 MARK_SLOTS = _POOL[7:13]
 LABEL_SLOT = LABEL_SLOTS[0]
 MARK_SLOT = MARK_SLOTS[0]
-ROOT_SLOT, CURRENT_SLOT = BLOCKS['netpr_root'][0], BLOCKS['netpr_value'][0]
+ROOT_SLOT, CURRENT_SLOT = BLOCKS['pose_root'][0], BLOCKS['pose_value'][0]
 
 MAGIC = 0x31475057  # 'WPG1'
 POSE_FIELD = 0

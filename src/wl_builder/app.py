@@ -12,7 +12,6 @@ import json
 import locale
 import os
 import platform
-import shutil
 import ssl
 import subprocess
 import sys
@@ -25,7 +24,7 @@ from pathlib import Path
 from . import PROTOCOL, macos, repo
 
 PAGE = 'page.html'
-SAMPLES = ('temple', 'flower')            # samples/NAME.jpg, credits in THIRD_PARTY_NOTICES.md
+SAMPLES_FILE = 'manifest.json'    # samples/manifest.json lists samples/NAME.jpg in display order (first = the default preview photo); credits in THIRD_PARTY_NOTICES.md
 SOURCE_NAME = 'Z_30_0120.bin'
 BUILDER_VERSION_FILE = 'builder_version.txt'    # the builder's own version (wl_builder.VERSION, builder-vX.Y.Z)
 CODE_VERSION_FILE = 'code_version.txt'          # the firmware code bundled with it (vX.Y.Z or a commit)
@@ -33,6 +32,15 @@ WORKER_FLAG = '--wl-worker'
 WORKER_START_TIMEOUT = 120
 FAT_FILESYSTEMS = frozenset({'FAT', 'FAT12', 'FAT16', 'FAT32', 'VFAT', 'MSDOS'})
 SYSTEM_CA_BUNDLE = '/etc/ssl/cert.pem'   # the system trust store on macOS
+
+
+def sample_ids():
+    """The ids of the bundled preview photos in display order (samples/manifest.json; the first one is the default)."""
+    try:
+        entries = json.loads(files('wl_builder').joinpath('samples', SAMPLES_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [e['id'] for e in entries if isinstance(e, dict) and isinstance(e.get('id'), str)]
 
 
 # ---------------------------------------------------------------- settings
@@ -424,7 +432,8 @@ class Api:
     def __init__(self):
         self._base = app_folder()
         self._window = None
-        self._lang = ui_language()
+        stored_language = read_settings().get('language')
+        self._lang = stored_language if stored_language in ('zh', 'en') else ui_language()
         self._cards = macos.CardAccess() if sys.platform == 'darwin' else None
         self._lock = threading.Lock()
         self._worker = None
@@ -439,10 +448,16 @@ class Api:
         self._speed = repo.SpeedTest()
 
     # -- settings and mirrors
+    LANGUAGE_IDS = ('auto', 'zh', 'en')
+    THEME_IDS = ('auto', 'light', 'dark')
+
     def _settings(self):
         s = read_settings()
         mirror = s.get('mirror') if s.get('mirror') in repo.MIRROR_IDS else 'auto'
-        return dict(mirror=mirror, custom_prefix=s.get('custom_prefix', ''), advanced=bool(s.get('advanced')))
+        language = s.get('language') if s.get('language') in self.LANGUAGE_IDS else 'auto'
+        theme = s.get('theme') if s.get('theme') in self.THEME_IDS else 'auto'
+        return dict(mirror=mirror, custom_prefix=s.get('custom_prefix', ''), advanced=bool(s.get('advanced')),
+                    language=language, theme=theme)
 
     def _mirrors(self, large=False):
         """The sources to try, best first. 'auto' waits for the speed test: for LARGE downloads until
@@ -477,8 +492,14 @@ class Api:
             clean['custom_prefix'] = repo.normalize_prefix(updates['custom_prefix'])
         if 'advanced' in updates:
             clean['advanced'] = bool(updates['advanced'])
-        if 'language' in updates and updates['language'] in ('zh', 'en'):
-            self._lang = updates['language']
+        if updates.get('language') in self.LANGUAGE_IDS:
+            clean['language'] = updates['language']
+        if updates.get('theme') in self.THEME_IDS:
+            clean['theme'] = updates['theme']
+        if clean.get('language') in ('zh', 'en'):
+            self._lang = clean['language']
+        elif clean.get('language') == 'auto':
+            self._lang = ui_language()
         write_settings(**clean)
         if clean.get('mirror') == 'auto':
             self._speed.start()
@@ -669,7 +690,7 @@ class Api:
     def sample_images(self):
         """The bundled photos of the effect preview, as data URLs (the page has no base URL to load from)."""
         found = []
-        for name in SAMPLES:
+        for name in sample_ids():
             try:
                 data = files('wl_builder').joinpath('samples', f'{name}.jpg').read_bytes()
             except OSError:
@@ -813,7 +834,7 @@ def main(argv=None):
     import webview
     api = Api()
     page = files('wl_builder').joinpath(PAGE).read_text(encoding='utf-8')
-    title = 'Wonder Lantern Z30 构建器' if api._lang == 'zh' else 'Wonder Lantern Z30 Builder'
+    title = 'Wonder Lantern Z30'
     api._window = webview.create_window(title, html=page, js_api=api, width=1100, height=800, min_size=(820, 600))
     frozen_linux = frozen() and sys.platform.startswith('linux')
     try:

@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-"""Push/pull whitelisted SD card files on Nikon Z30 over USB (WPD) or Wi-Fi (PTP/IP).
+"""Push/pull whitelisted SD card files on Nikon Z30 over USB (Windows WPD / macOS ImageCaptureCore) or Wi-Fi (PTP/IP).
 
 Requires a WL.PATCH containing `ptp_xfer` (0x9FF2..0x9FF6) on the camera.
 
-Examples (USB via Windows Portable Devices — no driver change needed):
+Examples (USB via Windows WPD or macOS ImageCaptureCore — no driver change needed;
+macOS requires Xcode Command Line Tools `clang` to build a cached helper on first run):
   python tools/z30_ptp_xfer.py push --target wl-patch output/card/Z30/WL.PATCH
   python tools/z30_ptp_xfer.py push --target zimage build/linux/zImage
   python tools/z30_ptp_xfer.py pull --file wl-log --out WL.LOG
@@ -25,7 +26,6 @@ import ctypes
 import socket
 import struct
 import sys
-import uuid
 from ctypes import c_ubyte, c_ushort, POINTER, byref, c_wchar_p
 from pathlib import Path
 
@@ -33,6 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
 from z30_extensions.features.card import core_api as capi, debug_ptp as px
+from z30_extensions.features.research import ptp_read_name as prn
 
 WRITE_MAP = {name: i for i, (name, _, _) in enumerate(px.WRITE_TARGETS)}
 READ_MAP = {name: i for i, (name, _) in enumerate(px.READ_TARGETS)}
@@ -171,6 +172,19 @@ class WpdClient:
         return self._resp(end)
 
 
+def open_usb_client(match='Z 30'):
+    """Open a USB PTP client for the current OS (Windows WPD or macOS ImageCaptureCore)."""
+    if sys.platform == 'win32':
+        return WpdClient(match)
+    if sys.platform == 'darwin':
+        tools_dir = str(Path(__file__).resolve().parent)
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        from ptp_icc import IccClient
+        return IccClient(match)
+    raise SystemExit(f'USB PTP is supported on Windows and macOS only (got {sys.platform}); use --ip for Wi-Fi')
+
+
 # --- Wi-Fi LAN PTP/IP (TCP 15740) transport ----------------------------------
 
 class PtpIpClient:
@@ -297,14 +311,23 @@ def do_push(client, target_name, local_path: Path, chunk_size: int):
 
 def do_pull(client, file_name, out_path: Path, chunk_size: int, max_bytes=None):
     file_id = READ_MAP[file_name]
-    print(f'Pulling {px.READ_TARGETS[file_id][1]} -> {out_path} via {client.name}')
+    _pull(client, px.READ_TARGETS[file_id][1], px.OP_READ, (file_id,), out_path, chunk_size, max_bytes)
+
+
+def do_pull_name(client, name, out_path: Path, chunk_size: int):
+    _pull(client, 'A:\\Z30\\' + name, prn.OP_READ_NAMED, _pack_mod_name(name), out_path, chunk_size)
+
+
+def _pull(client, camera_path, opcode, which, out_path: Path, chunk_size: int, max_bytes=None):
+    print(f'Pulling {camera_path} -> {out_path} via {client.name}')
     buf = bytearray()
     offset = 0
     while max_bytes is None or offset < max_bytes:
         want = chunk_size if max_bytes is None else min(chunk_size, max_bytes - offset)
-        code, part = client.read_data(px.OP_READ, (file_id, offset, want))
+        code, part = client.read_data(opcode, (*which, offset, want))
         if code != px.OK:
-            sys.exit(f'ReadFile at offset {offset} failed: {code:#06x}')
+            why = {0x2002: ' (no such file?)', 0x2005: ' (the running patch has no pull-name)', 0x201D: ' (the camera does not know this file)'}
+            sys.exit(f'ReadFile at offset {offset} failed: {code:#06x}{why.get(code, "")}')
         if not part:
             break
         buf.extend(part)
@@ -344,7 +367,7 @@ class OldCore(Exception):
 
 
 def mod_matches(client, mod_name: str, data: bytes):
-    """True when A:\Z30\MODS\<mod_name> on the card has DATA's CRC-32 (ModFileOp CHECK)."""
+    """True when A:\\Z30\\MODS\\<mod_name> on the card has DATA's CRC-32 (ModFileOp CHECK)."""
     w0, w1, w2 = _pack_mod_name(mod_name)
     crc = binascii.crc32(data) & 0xFFFFFFFF
     code = client.no_data(capi.OP_MOD_FILE, (capi.MOD_OP_CHECK, w0, w1, w2, crc))
@@ -389,9 +412,9 @@ def sync_mods(client, kit: Path, chunk_size: int, keep_list=False, dry_run=False
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('--ip', help='Use Wi-Fi PTP/IP at this IP instead of USB WPD')
+    p.add_argument('--ip', help='Use Wi-Fi PTP/IP at this IP instead of USB (Windows WPD / macOS ImageCaptureCore)')
     p.add_argument('--port', type=int, default=15740)
-    p.add_argument('--match', default='Z 30', help='USB WPD device name substring')
+    p.add_argument('--match', default='Z 30', help='USB device name substring (Windows WPD / macOS ImageCaptureCore)')
     p.add_argument('--chunk', type=int, default=256 * 1024, help='Chunk size in bytes (default 256 KiB)')
     sub = p.add_subparsers(dest='cmd', required=True)
 
@@ -406,6 +429,10 @@ def main():
                          help='stop after this many bytes (e.g. 512 for a .YF4 header; the camera reaches '
                               'an offset by reading up to it, so whole 64 MiB files are slow)')
 
+    sp_name = sub.add_parser('pull-name', help='Download any file directly in A:\\Z30\\ (needs a patch with ptp_read_name, kit-tcp-test9 or later)')
+    sp_name.add_argument('name', help='8.3 filename, no folders')
+    sp_name.add_argument('--out', type=Path, required=True)
+
     sub.add_parser('abort', help='Abort any in-progress upload and delete temp file')
 
     sp_pmod = sub.add_parser('push-mod', help='Upload a .PAT or MODS.LST directly into A:\\Z30\\MODS\\ (requires Core API)')
@@ -415,7 +442,7 @@ def main():
     sp_dmod = sub.add_parser('delete-mod', help='Delete a file inside A:\\Z30\\MODS\\ (e.g. M900.PAT or .BOOTING)')
     sp_dmod.add_argument('name', help='8.3 filename inside Z30/MODS/')
 
-    sp_cmod = sub.add_parser('check-mod', help='Compare a local file with A:\Z30\MODS\<name> by CRC-32')
+    sp_cmod = sub.add_parser('check-mod', help='Compare a local file with A:\\Z30\\MODS\\<name> by CRC-32')
     sp_cmod.add_argument('file', type=Path)
     sp_cmod.add_argument('--name', help='8.3 filename in Z30/MODS/ (default: source filename)')
 
@@ -425,35 +452,40 @@ def main():
     sp_sync.add_argument('--dry-run', action='store_true', help='Only report what would be pushed')
 
     a = p.parse_args()
-    client = PtpIpClient(a.ip, a.port) if a.ip else WpdClient(a.match)
-
-    if a.cmd == 'push':
-        do_push(client, a.target, a.file, a.chunk)
-    elif a.cmd == 'pull':
-        do_pull(client, a.file, a.out, a.chunk, a.max_bytes)
-    elif a.cmd == 'abort':
-        code = client.no_data(px.OP_ABORT)
-        print(f'AbortWrite response: {code:#06x}')
-    elif a.cmd == 'push-mod':
-        do_push_mod(client, a.name or a.file.name, a.file, a.chunk)
-    elif a.cmd == 'delete-mod':
-        do_delete_mod(client, a.name)
-    elif a.cmd == 'check-mod':
-        try:
-            same = mod_matches(client, (a.name or a.file.name).upper(), a.file.read_bytes())
-        except OldCore as error:
-            sys.exit(str(error))
-        print('Same' if same else 'Differs or missing')
-    elif a.cmd == 'sync-mods':
-        try:
-            result = sync_mods(client, a.kit, a.chunk, keep_list=a.keep_list, dry_run=a.dry_run)
-        except (OldCore, FileNotFoundError) as error:
-            sys.exit(str(error))
-        verb = 'Would push' if a.dry_run else 'Pushed'
-        print(f"{verb}: {', '.join(result['pushed']) or 'nothing'}; unchanged: {', '.join(result['same']) or 'none'}"
-              + (f"; kept: {', '.join(result['skipped'])}" if result['skipped'] else ''))
-        if result['pushed'] and not a.dry_run:
-            print('Restart the camera to load the new mods.')
+    client = PtpIpClient(a.ip, a.port) if a.ip else open_usb_client(a.match)
+    try:
+        if a.cmd == 'push':
+            do_push(client, a.target, a.file, a.chunk)
+        elif a.cmd == 'pull':
+            do_pull(client, a.file, a.out, a.chunk, a.max_bytes)
+        elif a.cmd == 'pull-name':
+            do_pull_name(client, a.name, a.out, a.chunk)
+        elif a.cmd == 'abort':
+            code = client.no_data(px.OP_ABORT)
+            print(f'AbortWrite response: {code:#06x}')
+        elif a.cmd == 'push-mod':
+            do_push_mod(client, a.name or a.file.name, a.file, a.chunk)
+        elif a.cmd == 'delete-mod':
+            do_delete_mod(client, a.name)
+        elif a.cmd == 'check-mod':
+            try:
+                same = mod_matches(client, (a.name or a.file.name).upper(), a.file.read_bytes())
+            except OldCore as error:
+                sys.exit(str(error))
+            print('Same' if same else 'Differs or missing')
+        elif a.cmd == 'sync-mods':
+            try:
+                result = sync_mods(client, a.kit, a.chunk, keep_list=a.keep_list, dry_run=a.dry_run)
+            except (OldCore, FileNotFoundError) as error:
+                sys.exit(str(error))
+            verb = 'Would push' if a.dry_run else 'Pushed'
+            print(f"{verb}: {', '.join(result['pushed']) or 'nothing'}; unchanged: {', '.join(result['same']) or 'none'}"
+                  + (f"; kept: {', '.join(result['skipped'])}" if result['skipped'] else ''))
+            if result['pushed'] and not a.dry_run:
+                print('Restart the camera to load the new mods.')
+    finally:
+        if hasattr(client, 'close'):
+            client.close()
 
 
 if __name__ == '__main__':

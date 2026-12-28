@@ -2,44 +2,99 @@
 
 ## 本项目代码
 
-除以下文件（声音、菜单框架、画幅与遮幅、日期水印、竖拍显示、对焦与跟踪、取景显示、LUT 及相关研究实现）外，本项目原创代码与文档采用 [MIT License](LICENSE)：
+除以下文件，以及下文各节另行说明的第三方内容外，本项目原创代码与文档采用 [MIT License](LICENSE)。每个源文件的许可以文件开头的 `SPDX-License-Identifier` 为准；下面列出标为 `LicenseRef-Wonder-Lantern-Community` 的全部文件（声音、菜单框架、画幅与遮幅、日期水印、竖拍显示、对焦与跟踪、取景显示、照片效果、LUT、Wi-Fi 及相关研究实现、工具和测试）：
 
 - `src/z30_extensions/features/aspect/border.py`
 - `src/z30_extensions/features/aspect/border_lease.py`
 - `src/z30_extensions/features/aspect/frame.py`
 - `src/z30_extensions/features/aspect/mask.py`
 - `src/z30_extensions/features/aspect/mask_trace.py`
+- `src/z30_extensions/features/aspect/native_lv.py`
 - `src/z30_extensions/features/aspect/raw_playback.py`
 - `src/z30_extensions/features/aspect/trace.py`
 - `src/z30_extensions/features/aspect/ui.py`
 - `src/z30_extensions/features/aspect/xmp_crop.py`
+- `src/z30_extensions/features/card/core_api.py`
+- `src/z30_extensions/features/card/core_rt/__init__.py`
+- `src/z30_extensions/features/card/debug_ptp.py`
 - `src/z30_extensions/features/card/firmware_banner.py`
+- `src/z30_extensions/features/card/icon_clip.py`
+- `src/z30_extensions/features/card/mods_ui.py`
 - `src/z30_extensions/features/card/ready_banner.py`
 - `src/z30_extensions/features/card/ready_banner_image.py`
+- `src/z30_extensions/features/connect/free_wifi_payload.py`
+- `src/z30_extensions/features/connect/free_wifi_ui.py`
+- `src/z30_extensions/features/connect/net_priority_ui.py`
 - `src/z30_extensions/features/gyro/ui.py`
+- `src/z30_extensions/features/liveview/custom_disp.py`
+- `src/z30_extensions/features/liveview/custom_disp_ui.py`
+- `src/z30_extensions/features/liveview/red_night.py`
+- `src/z30_extensions/features/liveview/red_night_ui.py`
+- `src/z30_extensions/features/liveview/starlight.py`
+- `src/z30_extensions/features/liveview/waveform_blob.py`
 - `src/z30_extensions/features/lut/core.py`
 - `src/z30_extensions/features/lut/failure.py`
 - `src/z30_extensions/features/lut/retouch.py`
 - `src/z30_extensions/features/lut/sdload.py`
 - `src/z30_extensions/features/lut/session.py`
 - `src/z30_extensions/features/lut/ui.py`
+- `src/z30_extensions/features/menu/config_store.py`
+- `src/z30_extensions/features/menu/diag.py`
 - `src/z30_extensions/features/menu/framework.py`
+- `src/z30_extensions/features/menu/images.py`
 - `src/z30_extensions/features/menu/layout.py`
+- `src/z30_extensions/features/menu/page.py`
+- `src/z30_extensions/features/menu/picker.py`
+- `src/z30_extensions/features/menu/scroll.py`
 - `src/z30_extensions/features/menu/slots.py`
 - `src/z30_extensions/features/menu/tab.py`
 - `src/z30_extensions/features/menu/text.py`
 - `src/z30_extensions/features/menu/ui.py`
 - `src/z30_extensions/features/photo/af_frame_colour.py`
 - `src/z30_extensions/features/photo/af_frame_colour_ui.py`
+- `src/z30_extensions/features/photo/af_priority.py`
+- `src/z30_extensions/features/photo/af_tracker.py`
+- `src/z30_extensions/features/photo/af_tracker_ui.py`
 - `src/z30_extensions/features/photo/battery_percent.py`
+- `src/z30_extensions/features/photo/cloud_np3.py`
+- `src/z30_extensions/features/photo/cloud_np3_ui.py`
+- `src/z30_extensions/features/photo/color_badge.py`
+- `src/z30_extensions/features/photo/color_mode.py`
 - `src/z30_extensions/features/photo/date_stamp.py`
 - `src/z30_extensions/features/photo/date_stamp_ui.py`
+- `src/z30_extensions/features/photo/encode_timing.py`
 - `src/z30_extensions/features/photo/film_grain.py`
+- `src/z30_extensions/features/photo/film_grain_payload.py`
 - `src/z30_extensions/features/photo/film_grain_ui.py`
+- `src/z30_extensions/features/photo/fn_lut_strip.py`
+- `src/z30_extensions/features/photo/fn_zebra.py`
 - `src/z30_extensions/features/photo/focal_length.py`
+- `src/z30_extensions/features/photo/focus_lock.py`
+- `src/z30_extensions/features/photo/focus_lock_glyphs.py`
+- `src/z30_extensions/features/photo/focus_lock_ui.py`
+- `src/z30_extensions/features/photo/font_raster.py`
 - `src/z30_extensions/features/photo/halation.py`
 - `src/z30_extensions/features/photo/halation_payload.py`
 - `src/z30_extensions/features/photo/halation_ui.py`
+- `src/z30_extensions/features/photo/imenu_page2.py`
+- `src/z30_extensions/features/photo/iso_double_click.py`
+- `src/z30_extensions/features/photo/iso_double_click_ui.py`
+- `src/z30_extensions/features/photo/level.py`
+- `src/z30_extensions/features/photo/level_ui.py`
+- `src/z30_extensions/features/photo/parallel.py`
+- `src/z30_extensions/features/photo/photo_lut.py`
+- `src/z30_extensions/features/photo/photo_lut_hud.py`
+- `src/z30_extensions/features/photo/photo_lut_popup.py`
+- `src/z30_extensions/features/photo/photo_lut_strength_ui.py`
+- `src/z30_extensions/features/photo/photo_lut_ui.py`
+- `src/z30_extensions/features/photo/pipeline.py`
+- `src/z30_extensions/features/photo/shot_timing.py`
+- `src/z30_extensions/features/photo/skin_soften.py`
+- `src/z30_extensions/features/photo/skin_soften_payload.py`
+- `src/z30_extensions/features/photo/skin_soften_ui.py`
+- `src/z30_extensions/features/photo/soft_focus.py`
+- `src/z30_extensions/features/photo/soft_focus_payload.py`
+- `src/z30_extensions/features/photo/soft_focus_ui.py`
 - `src/z30_extensions/features/photo/zebra.py`
 - `src/z30_extensions/features/photo/zebra_ui.py`
 - `src/z30_extensions/features/portrait/layout.py`
@@ -48,7 +103,17 @@
 - `src/z30_extensions/features/research/cmos_spi.py`
 - `src/z30_extensions/features/research/cmos_trace.py`
 - `src/z30_extensions/features/research/cmos_window.py`
+- `src/z30_extensions/features/research/exmcu_trace.py`
+- `src/z30_extensions/features/research/fn_dial_log.py`
+- `src/z30_extensions/features/research/live_photo_osd.py`
+- `src/z30_extensions/features/research/nlog_trial.py`
+- `src/z30_extensions/features/research/nor_dump.py`
+- `src/z30_extensions/features/research/open_gate.py`
+- `src/z30_extensions/features/research/poke.py`
+- `src/z30_extensions/features/research/precapture_osd.py`
 - `src/z30_extensions/features/research/ptp_read.py`
+- `src/z30_extensions/features/research/ptp_xfer.py`
+- `src/z30_extensions/features/research/sdk_entry_copy.py`
 - `src/z30_extensions/features/sound/audio.py`
 - `src/z30_extensions/features/sound/settings.py`
 - `src/z30_extensions/features/sound/shutter_sound.py`
@@ -57,13 +122,40 @@
 - `src/z30_extensions/features/tracking3d/tracking.py`
 - `src/z30_extensions/features/tracking3d/ui.py`
 - `src/z30_extensions/features/video/bitrate_ui.py`
+- `src/z30_extensions/host/builtin_luts.py`
+- `src/z30_extensions/host/config.py`
 - `src/z30_extensions/host/date_stamp.py`
 - `src/z30_extensions/host/film_grain.py`
 - `src/z30_extensions/host/halation.py`
 - `src/z30_extensions/host/lut.py`
+- `src/z30_extensions/host/np3.py`
+- `src/z30_extensions/host/photo_lut.py`
+- `src/z30_extensions/host/skin_soften.py`
+- `src/z30_extensions/host/soft_focus.py`
+- `src/z30_extensions/mod_set.py`
+- `src/z30_extensions/platform/profile.py`
+- `src/z30_extensions/restore_check.py`
+- `src/z30_extensions/sound_wav.py`
+- `src/z30_extensions/thumb_reloc.py`
 - `modules/film_grain/film_grain.c`
+- `modules/free_wifi/free_wifi.c`
 - `modules/halation/halation.c`
+- `modules/skin_soften/skin_soften.c`
+- `modules/soft_focus/soft_focus.c`
+- `research/precapture/jpeg_queue.c`
+- `tests/test_issue61_fixes.py`
+- `tests/test_level_refresh.py`
+- `tests/test_np3_and_direct_isp.py`
+- `tools/bench_photo_fx.py`
+- `tools/build_portrait_payloads.py`
+- `tools/gen_sdk_docs.py`
+- `tools/new_mod.py`
+- `tools/read_diag_log.py`
+- `tools/read_wl_log.py`
 - `tools/verify_mask_firmware_qemu.py`
+- `tools/verify_restore.py`
+- `tools/verify_skin_soften.py`
+- `tools/verify_soft_focus.py`
 
 上述文件采用 [Wonder Lantern Community License](licenses/Wonder-Lantern.txt)。该许可证允许使用、修改和免费分发，禁止收费分发，并要求公开分发的修改版本提供同许可证源码。完整条件以随附许可证为准。由于包含收费分发限制，该部分不是 OSI 意义上的开放源代码许可。
 
@@ -86,6 +178,18 @@
 自定义 DISP 实时曝光示波器载荷（`modules/waveform/waveform_card.c`，支持 Luma Waveform、RGB Parade、RGB Wave 与 RGB Hist）直接挂钩原厂直方图绘制入口的架构参考了 [JKWTCN/z7ii-extensions](https://github.com/JKWTCN/z7ii-extensions) 的 `rotation.c`，Z30 端代码与多模式示波器渲染为本项目独立实现。
 
 另：`src/z30_extensions/host/np3.py` 在解析 0300/0310 `.NP3` 容器 TLV 标签与核对显影管线阶段顺序时，参考了开源社区文档 [ssssota/np3](https://github.com/ssssota/np3) 与 [YCX81/lut-to-np3](https://github.com/YCX81/lut-to-np3)（代码为本项目独立实现）。
+
+## Z7 II Extensions（主体防遮挡）
+
+主体防遮挡（`subject-shield`，`modules/subject_shield/subject_shield.c`）的做法和相位格筛选规则改写自 [JKWTCN/z7ii-extensions](https://github.com/JKWTCN/z7ii-extensions) 的 `extensions/sdk/core/subject_af_meter.h`，原项目按 [MIT License](licenses/Z7II-Extensions-MIT.txt) 授权（Copyright (c) 2026 JKWTCN）。
+
+## Z7 II Extensions（跟踪找回）
+
+跟踪找回（`track-recover`，`modules/track_recover/track_recover.c`）“记住最后可靠位置”的思路来自 [JKWTCN/z7ii-extensions](https://github.com/JKWTCN/z7ii-extensions) 的 `extensions/plugins/tracking_reacquire`，原项目按 [MIT License](licenses/Z7II-Extensions-MIT.txt) 授权（Copyright (c) 2026 JKWTCN）；实现方法不同，见 docs/track-recover.md。
+
+## Z7 II Extensions（导出异常记录）
+
+“导出日志”时一并导出原厂固件保存的异常记录（`src/z30_extensions/features/menu/diag.py`），做法来自 [JKWTCN/z7ii-extensions](https://github.com/JKWTCN/z7ii-extensions) 的 `extensions/plugins/diagnostics`，原项目按 [MIT License](licenses/Z7II-Extensions-MIT.txt) 授权（Copyright (c) 2026 JKWTCN）；Z30 上的地址和读取方式另行分析得到，见 docs/diagnostic-log.md。
 
 ## z30-direct-isp-tool（云创色彩）
 
@@ -122,10 +226,11 @@
 
 ## 效果预览示例照片
 
-构建器的效果预览附带两张照片，均按 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) 授权，未作修改（程序运行时会套用所选 LUT 显示）：
+构建器的效果预览附带四张照片（清单见 `src/wl_builder/samples/manifest.json`，数字命名即展示顺序，第一张为默认照片）。程序运行时会套用所选 LUT 显示：
 
-- `src/wl_builder/samples/temple.jpg`：© [danielbuechele](https://www.flickr.com/photos/danielbuechele/6061409035/)
-- `src/wl_builder/samples/flower.jpg`：© [vultilion](https://www.flickr.com/photos/vultilion/6056698931/)
+- `src/wl_builder/samples/1.jpg`、`2.jpg`：本项目贡献者 LuMingYou 拍摄（已压缩缩放，非第三方素材）
+- `src/wl_builder/samples/3.jpg`：© [danielbuechele](https://www.flickr.com/photos/danielbuechele/6061409035/)，按 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) 授权，未作修改
+- `src/wl_builder/samples/4.jpg`：© [vultilion](https://www.flickr.com/photos/vultilion/6056698931/)，按 [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) 授权，未作修改
 
 ## Nikon 固件
 
@@ -150,5 +255,16 @@ Keystone 和 Unicorn 通过 Python 依赖安装，各自保留其许可证。本
 - **Windows：** 内置 pythonnet（MIT）；界面由系统的 Microsoft Edge WebView2 运行时显示，该运行时不随程序分发。
 - **macOS：** 内置 PyObjC（[MIT](licenses/PyObjC-MIT.txt)）；界面由系统的 WebKit 显示。
 - **Linux：** 内置 PySide6、Shiboken6 和 Qt 6（含 Qt WebEngine），按 [LGPL-3.0](licenses/LGPL-3.0.txt)（以及它引用的 [GPL-3.0](licenses/GPL-3.0.txt)）使用，未经修改，以独立的共享库形式随程序分发，可以替换。源码见 <https://code.qt.io/> 和 <https://download.qt.io/official_releases/QtForPython/>；QtPy（MIT）。
+
+窗口页面 `src/wl_builder/page.html` 由 `frontend/` 构建，内置以下 npm 包（版本以 `frontend/package-lock.json` 为准），许可证全文见 [Frontend-Third-Party.txt](licenses/Frontend-Third-Party.txt)：
+
+| 包 | 许可证 | 版权 |
+| --- | --- | --- |
+| [react、react-dom、scheduler](https://github.com/react/react) | MIT | Meta Platforms, Inc. and affiliates |
+| [radix-ui](https://github.com/radix-ui/primitives)（Dialog 及其依赖的 `@radix-ui/*`） | MIT | WorkOS |
+| [lucide-react](https://github.com/lucide-icons/lucide) | ISC；部分图标来自 Feather，MIT | Lucide Icons and Contributors；Cole Bemis |
+| react-remove-scroll、react-remove-scroll-bar、react-style-singleton、use-callback-ref、use-sidecar、get-nonce | MIT | Anton Korzunov |
+| detect-node-es | MIT | Ilya Kantor |
+| tslib | 0BSD | Microsoft Corporation |
 
 发布包的 `licenses` 文件夹附有这些许可证文本。

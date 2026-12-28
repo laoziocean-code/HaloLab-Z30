@@ -2,7 +2,17 @@
 
 [简体中文](CONTRIBUTING.md) · **English**
 
-This guide is for developers who want to change or add features. For usage, see the [README](README.en.md).
+This guide is for developers who want to change or add features. For usage, see [Features and usage](docs/features.en.md).
+
+## How to submit a change
+
+1. **Talk first.** Bug fixes and documentation can go straight to a PR. For a new feature, a menu layout change or a larger refactoring, open an issue first and say what problem it solves, so that nobody finishes work that does not fit or is already under way.
+2. **Branch.** Fork the repository and branch from the latest `main`. One PR does one thing.
+3. **Check.** Run `python tools/lint.py` and the related [unit tests](#unit-tests). After changing `frontend/`, also run the [frontend checks](#frontend-interface) and commit the rebuilt page. Changes that get flashed into the camera also need the [pre-delivery checks](#pre-delivery-checks).
+4. **Open the PR** against `main` and fill in the template: what changed, how you tested it and what is not verified. You do not need a camera; just say "not tested on a camera". Use a draft PR for unfinished work.
+5. **CI and review.** CI runs lint, the frontend checks and all unit tests; for a first contribution it may wait for a maintainer's approval to start. A maintainer reviews and merges once CI passes. This is a spare-time project with no promised response time; if a PR stays quiet, leave a comment as a reminder.
+
+Do not open a public PR or issue for a security problem; see [SECURITY.md](SECURITY.md). By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Ground rules
 
@@ -41,9 +51,12 @@ python -m pip install -e '.[sound,verify]'
 | `src/z30_extensions/features/` | Feature implementations, one subpackage per subsystem: `menu/` (the extension menu framework `framework.py`/`ui.py`, labels `text.py`, extra glyphs `cjk_fonts.py`, page and state layout `layout.py`, text slots `slots.py`; `tab.py` is the optional eighth tab of the stock menu, whose icons start at image ID `0x15E6`, so add further images after them), `card/` (resident loader `loader.py`, project name on the firmware version page `firmware_banner.py`, the card build's live-view ready banner `ready_banner*.py`), `sound/` (the optional shutter sound), `photo/`, `video/`, `liveview/`, `connect/`, `aspect/`, `portrait/`, `nef/`, `gyro/`, `tracking3d/` (features and their menu pages), `modules/` (research SD module host and hooks), `lut/` and `research/` (research pages and probes) |
 | `src/z30_extensions/host/` | Host-side reference models of camera code (date-stamp pixels, 3D LUT) |
 | `tests/` | Unit tests (`unittest`) |
-| `tools/` | Research and verification tools: `inspect_*` and `probe_*` analyze, `verify_*` check, `build_*` generate data and releases |
-| `docs/` | Design, evidence and verification records per feature (mostly Chinese) |
+| `frontend/` | Frontend sources of the builder window's page (React + TypeScript); `npm run build` produces a single-file `page.html` and copies it into `src/wl_builder/` |
+| `tools/` | Research and verification tools (see [tools/README.md](tools/README.md) for the prefix conventions): `inspect_*` and `probe_*` analyze, `verify_*` check, `build_*` generate data and releases |
+| `docs/` | Design, evidence and verification records per feature (mostly Chinese); versioned research notes are archived in `docs/research/` |
 | `examples/modules/` | SD module interface header (research) |
+| `modules/` | Feature payloads that need cross-compilation: position-independent Thumb sources per subdirectory, with `build.sh` (occasionally `build.py`) and `module.ld`; needs arm-none-eabi-gcc |
+| `mods/` | C sources of the cross-camera mods (experimental, paused): one directory per mod, built into `Z30/MODS/*.PAT` by `tools/build_mod.py`; SDK in `sdk/` |
 
 `build/`, `output/`, `analysis/` and `dist/` hold local products and are all ignored by Git.
 
@@ -89,7 +102,7 @@ def add(plan):
 2. Public preset: add it to both `PRESETS` and `FEATURE_ORDER`. `FULL_FEATURES` currently equals `FEATURE_ORDER`, so a new feature joins `full` automatically. To make an opt-in preset outside `full`, turn `FULL_FEATURES` into an explicit list; the GUI shows only `full` and what it contains, so presets outside `full` are command-line only. A feature with a menu page also goes into `MENU_FEATURES` in `build.py`, which brings the menu framework (`features/menu/framework.py`).
 3. The command-line menu and GUI read `PRESETS` directly, but update the numbering and combination expectations in `tests/test_presets.py`.
 4. Write unit tests for new code. Where patch code can run under Unicorn, execute it (see `tests/test_ui_text.py`).
-5. Write a topic document in `docs/` covering hooks, evidence and what is unverified, and update the feature tables in both READMEs.
+5. Write a topic document in `docs/` covering hooks, evidence and what is unverified, and update the feature tables in `docs/features.md` and `docs/features.en.md` and the feature lists in both READMEs.
 6. If a new file uses the Wonder Lantern Community License, list it in `THIRD_PARTY_NOTICES.md`; other new files default to MIT. Every source file starts with the SPDX, copyright and repository lines (`tests/test_license_headers.py` checks the first two); ported code keeps its original author's copyright line.
 
 ## Menu text and Chinese fonts
@@ -109,26 +122,56 @@ def add(plan):
 
 ## Testing
 
+### Lint and format checks
+
+```powershell
+python -m pip install -e '.[dev]'
+python tools/lint.py          # the same checks as CI
+python tools/lint.py --fix    # apply the safe fixes and format the new files
+```
+
+- **Lint** (`ruff check`) covers every Python file: syntax (as Python 3.10 reads it), undefined names, unused imports and so on. The rules are under `[tool.ruff]` in `pyproject.toml`.
+- **Format** (`ruff format`) covers only the `.py` files added after the check was introduced (the base commit is `FORMAT_BASE` in `tools/lint.py`). Older files keep their layout; please do not reformat them in passing.
+- For something intentional, such as a name imported for another file, end the line with `# noqa: <rule>`.
+- C code is not checked: the built-in payloads must be reproducible byte for byte.
+
 ### Unit tests
 
 ```powershell
-$env:PYTHONPATH = (Join-Path (Get-Location) 'src')
-python -m unittest discover -s tests
+python tools/run_tests.py test_presets test_ui_text   # only the related modules, for everyday changes
+python tools/run_tests.py                             # everything, as in CI
 ```
 
 - Firmware-dependent tests are skipped without the stock firmware in the root.
 - Instruction-executing tests are skipped without Unicorn.
-- All tests must pass before you commit.
+- Before a PR, the modules related to your change are enough. CI (`.github/workflows/ci.yml`) runs all tests, and they must pass before merging. It downloads and verifies the stock firmware and runs on Windows in 3 parallel parts, so the tests that need the firmware run too.
 
-One-command regression (modules in parallel, compared with the baseline `tests/regress_baseline.json`; exit status 1 on a new failure):
+To pick the fast set, see the time of each module or compare with the baseline (`tests/regress_baseline.json`; exit status 1 on a new failure), use the regression tool:
 
 ```powershell
-python tools/regress.py --fast    # the fast set, under about a minute, after everyday changes
-python tools/regress.py           # everything, including the whole-firmware Unicorn modules, before committing
+python tools/regress.py --fast    # the fast set, under about a minute
+python tools/regress.py           # everything, including the whole-firmware Unicorn modules
 python tools/regress.py -k imenu --times -v   # modules named *imenu*, with times and tracebacks
 ```
 
 The slow modules are listed in `SLOW` in `tools/regress.py` (more than about 25 s each when run in parallel); re-measure with `--times` after big changes.
+
+### Frontend interface
+
+The window page's sources are in `frontend/` (React + TypeScript, Node 22+). After changing them, run these there before you commit:
+
+```powershell
+cd frontend
+npm ci
+npm run lint                     # static checks, no warnings allowed
+npm test                         # unit tests, coverage at 80% or better
+npx playwright install chromium  # first time only
+npm run e2e                      # builds the page, then runs the end-to-end tests in a browser
+```
+
+- **Commit the build:** `npm run build` (which `npm run e2e` runs first) writes `frontend/dist/page.html` and copies it to `src/wl_builder/page.html`. Packaging reads the latter, so commit it together with the source change, and do not edit it by hand.
+- **CI:** every PR and every push to main runs the checks above and rebuilds the page. CI fails when the committed `page.html` differs from the build.
+- `tests/test_frontend_artifact.py` checks the built page: generator marker, no external addresses, size budget. It skips when there is no local `frontend/dist/page.html`.
 
 ### QEMU checks
 
@@ -152,7 +195,7 @@ QEMU limits to keep in mind:
 Before handing an EG that gets flashed (a full build or the resident EG) to someone for camera tests:
 
 1. All unit tests pass.
-2. Build into a new `output/<name>/` directory (the builder neither creates directories nor overwrites files) and record its SHA-256 so the tester can check it.
+2. Build into a new `output/<name>/` directory (the app neither creates directories nor overwrites files) and record its SHA-256 so the tester can check it.
 3. `verify_firmware_update_qemu.py` opens the stock Firmware version page in Simplified Chinese, Traditional Chinese and English.
 4. If the change touches shared stock data (fonts, styles, menus), check the Language page under several region codes and run the affected menu verifications.
 5. The first item of the camera checklist is always: the Firmware version page opens and a normal update works.
@@ -177,7 +220,7 @@ When only a new `WL.PATCH` is handed out (resident EG unchanged):
 
 ## Releases
 
-The Windows release bundles Keystone; the interface is `src/wl_builder/page.html` (pywebview):
+The Windows release bundles Keystone; the interface is `src/wl_builder/page.html` (pywebview), whose sources live in `frontend/` (see "Frontend interface" under Testing):
 
 ```powershell
 python -m pip install '.[gui-exe]'
@@ -192,4 +235,5 @@ python tools/build_gui_exe.py
   2. When it passes, push the firmware tag `vX.Y.Z` (with its notes) on that commit, then `builder-vX.Y.Z`. Users' builders offer the new version as soon as the firmware tag is pushed. A firmware-only update ends here, without a release.
   3. If the builder changed, publish a release for `builder-vX.Y.Z`.
 - **Automatic build:** once a release is published, `.github/workflows/release.yml` packages Windows and macOS (Linux is paused: its packaged self-test fails on CI only, with `KsError(512)`), runs the self-test, checks that the loader EG equals the source build, uploads the programs and appends the download table to the notes (replaced on a re-run). The unit tests run on Windows in 3 parallel parts and are skipped when a run of the same commit already passed. A manual run uploads when given a `builder-v` tag (creating a draft when there is no release) and only leaves Actions artifacts without one.
-- **Preview:** open `src/wl_builder/page.html#mock` in a browser to see the layout with canned data.
+- **Types:** the method names and return shapes of both API layers (builder window and per-version backend) are transcribed as TypeScript types in `frontend/src/bridge/types.ts`; keep it in sync by hand when an interface changes.
+- **Preview:** after `npm run build` in `frontend/`, open `frontend/dist/page.html#mock` in a browser to see the layout with canned data.

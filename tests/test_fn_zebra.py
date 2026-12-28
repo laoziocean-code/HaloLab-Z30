@@ -44,14 +44,9 @@ class PresetTest(unittest.TestCase):
         from z30_extensions.features.menu.framework import CATEGORIES
         self.assertFalse(any('fnkey' in members for _, _, members in CATEGORIES))
 
-    def test_slots_are_owned_and_rows_fit(self):
-        from z30_extensions.features.menu.slots import BLOCKS, STOCK_SLOTS
-        slots = ([fz.TITLE_SLOT, fz.ROOT_SLOT, fz.CURRENT_SLOT] + list(range(fz.LABEL_SLOT, fz.LABEL_SLOT + fz.ROWS))
-                 + list(range(fz.MARK_SLOT, fz.MARK_SLOT + fz.ROWS)))
-        owned = {s for name in ('fnkey', 'fnkey2', 'fnkey3', 'fnkey4')
-                 for base, size in [BLOCKS[name]] for s in range(base, base + size)}
-        self.assertEqual(sorted(slots), sorted(owned))
-        self.assertFalse(STOCK_SLOTS & owned)
+    def test_the_page_writes_no_slot_of_its_own(self):
+        from z30_extensions.features.menu.layout import EMPTY_SLOT
+        self.assertEqual((fz.PAGE.ROOT_SLOT, fz.PAGE.CURRENT_SLOT), (EMPTY_SLOT, EMPTY_SLOT))
 
 
 class Image:
@@ -190,6 +185,28 @@ class HandlerTest(unittest.TestCase):
             self.assertEqual([struct.unpack('<2I', im.read(int(screens, 16) + i * 8, 8)) for i in range(7)],
                              [(i, 7 * i) for i in range(7)])
 
+    def test_fn1_down_key_uses_fn1_step_and_info_tables(self):
+        im = Image(self.image)
+        feature = self.report['features']['fn_zebra']
+        fn1_info = int(feature['rows'][0]['info'], 16)
+        steps1 = int(feature['steps'], 16)
+        uc = self.patched.uc
+        stop = 0x103DB200
+        for index in (0, 1, 20, 41, 42):
+            expected_step = struct.unpack('<h', im.read(steps1 + index * 6 + 4, 2))[0]
+            expected_screen = struct.unpack('<H', im.read(fn1_info + index * 20 + 16, 2))[0]
+            uc.reg_write(UC_ARM_REG_CPSR, 0x30)
+            uc.reg_write(UC_ARM_REG_SP, STACK)
+            uc.reg_write(UC_ARM_REG_R0, index)
+            uc.emu_start(0x103DB1E5, stop, count=200)
+            self.assertEqual(uc.reg_read(UC_ARM_REG_PC), stop)
+            r1 = uc.reg_read(UC_ARM_REG_R1)
+            if r1 >= 0x80000000:
+                r1 -= 0x100000000
+            self.assertEqual(r1, expected_step, f'row {index}')
+            self.assertEqual(uc.reg_read(UC_ARM_REG_R2), expected_screen, f'row {index}')
+            self.assertNotEqual(r1, 0, f'row {index} step must not be 0')
+
     def test_every_case_matches_stock_or_is_taken(self):
         taken = passed = 0
         for handler, mode, function, choice, zebra, highlight in itertools.product(
@@ -294,8 +311,9 @@ class EndToEndTest(unittest.TestCase):
 
     def test_fn_hold_dial_cycles_lut_and_refreshes_preview(self):
         from z30_extensions.features.photo import photo_lut as pl
-        from z30_extensions.host.photo_lut import MIPU_BLOCK_BYTES, MIPU_BLOCK_OFFSET, MIPU_MAGIC, YF4_HEADER_BYTES, YF4_MAGIC
+        from z30_extensions.host.photo_lut import MIPU_BLOCK_OFFSET, MIPU_MAGIC, YF4_HEADER_BYTES, YF4_MAGIC
         hdr = bytearray(YF4_HEADER_BYTES)
+        # DLTP version 5 tables are the only full-payload form slot headers accept since 4988d3c.
         struct.pack_into('<4I', hdr, 0, YF4_MAGIC, pl.DLTP_VERSION, YF4_HEADER_BYTES, pl.DLTP_PAYLOAD_BYTES)
         hdr[48:48 + 12] = b'Fuji Velvia\0'
         struct.pack_into('<I', hdr, MIPU_BLOCK_OFFSET, MIPU_MAGIC)
@@ -352,7 +370,6 @@ class EndToEndTest(unittest.TestCase):
         fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: fixture.ret(u.reg_read(UC_ARM_REG_R0)),
                            begin=fz.KEY_MAP_FN, end=fz.KEY_MAP_FN)
         properties[pl.PICTURE_CONTROL_KEY] = 1
-        orig_set_hook = None
 
         feature = self.report['features']['fn_zebra']
         plut_row_fn2 = next(r for r in feature['rows'] if r['key'] == 'plut' and r['button'] == 'Fn2')
@@ -423,12 +440,13 @@ class EndToEndTest(unittest.TestCase):
 
     def test_stock_dial_strip_pipeline_and_state9(self):
         from unicorn.arm_const import (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
-                                       UC_ARM_REG_R4, UC_ARM_REG_R5, UC_ARM_REG_R8)
+                                       UC_ARM_REG_R4, UC_ARM_REG_R8)
         from z30_extensions.features.photo import fn_lut_strip as fls, photo_lut as pl
         from z30_extensions.host.photo_lut import MIPU_BLOCK_OFFSET, MIPU_MAGIC, YF4_HEADER_BYTES, YF4_MAGIC
 
         def make_yf4(title):
             hdr = bytearray(YF4_HEADER_BYTES)
+            # DLTP version 5 tables are the only full-payload form slot headers accept since 4988d3c.
             struct.pack_into('<4I', hdr, 0, YF4_MAGIC, pl.DLTP_VERSION, YF4_HEADER_BYTES, pl.DLTP_PAYLOAD_BYTES)
             if title:
                 raw = title.encode('ascii') + b'\0'
