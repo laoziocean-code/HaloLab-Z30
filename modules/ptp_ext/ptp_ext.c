@@ -43,7 +43,10 @@ typedef int32_t i32;
 #define WL_EXT_KIND_SHUTTER     5u
 #define WL_EXT_KIND_POSE_NAMES  6u
 #define WL_EXT_KIND_CAMS_CFG    7u
+#define WL_EXT_KIND_STA_WIFI    8u
+#define WL_EXT_KIND_QS_PHONES   9u
 #define WL_EXT_CAMS_CFG_BYTES   364u
+#define WL_EXT_TEXT_CONF_MAX_BYTES 4096u
 
 #define WL_EXT_MAX_FILE_BYTES        (80u * 1024u * 1024u)
 #define WL_EXT_POSE_MIN_BYTES        8u
@@ -347,6 +350,24 @@ static int resolve_target(u32 kind, u32 slot, char dst[48], char tmp[48]) {
         dst[pd] = 0; tmp[pt] = 0;
         return 1;
     }
+    if (kind == WL_EXT_KIND_STA_WIFI) {
+        if (slot != 0u) return 0;
+        const char d[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'S', 'T', 'A', '_', 'W', 'I', 'F', 'I', '.', 'C', 'O', 'N', 'F', 0};
+        const char t[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'W', 'L', '-', 'S', 'T', 'A', 'W', 'F', '.', 'T', 'M', 'P', 0};
+        str_append_cstr(dst, 48u, &pd, d);
+        str_append_cstr(tmp, 48u, &pt, t);
+        dst[pd] = 0; tmp[pt] = 0;
+        return 1;
+    }
+    if (kind == WL_EXT_KIND_QS_PHONES) {
+        if (slot != 0u) return 0;
+        const char d[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'P', 'H', 'O', 'N', 'E', '.', 'T', 'X', 'T', 0};
+        const char t[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'W', 'L', '-', 'P', 'H', 'O', 'N', 'E', '.', 'T', 'M', 'P', 0};
+        str_append_cstr(dst, 48u, &pd, d);
+        str_append_cstr(tmp, 48u, &pt, t);
+        dst[pd] = 0; tmp[pt] = 0;
+        return 1;
+    }
     return 0;
 }
 
@@ -628,17 +649,17 @@ static u32 do_caps(const ptp_ext_env_t *env, const u32 *cmd) {
     u32 pose_names_active = st ? st->pose_names_active : 0u;
     u32 pos = 0u;
     char *s = (char *)buf;
-    const char p1[] = {'{', '"', 'p', 'r', 'o', 't', 'o', 'c', 'o', 'l', '"', ':', '1', ',', '"', 'r', 'e', 's', 'i', 'd', 'e', 'n', 't', '_', 'i', 'd', '"', ':', '"', '0', 'x', 0};
-    const char p2[] = {'"', ',', '"', 't', 'a', 'g', '"', ':', '"', 0};
-    const char p3[] = {'"', ',', '"', 'm', 'a', 'x', '_', 'f', 'i', 'l', 'e', '_', 'b', 'y', 't', 'e', 's', '"', ':', 0};
-    const char p4[] = {',', '"', 'p', 'o', 's', 'e', '_', 'o', 'v', 'e', 'r', 'r', 'i', 'd', 'e', '"', ':', 0};
-    const char p5[] = {',', '"', 'p', 'o', 's', 'e', '_', 'a', 'c', 't', 'i', 'v', 'e', '"', ':', 0};
-    const char p5b[] = {',', '"', 'p', 'o', 's', 'e', '_', 'n', 'a', 'm', 'e', 's', '_', 'a', 'c', 't', 'i', 'v', 'e', '"', ':', 0};
-    const char p6[] = {',', '"', 'p', 'o', 's', 'e', '_', 'r', 'e', 'l', 'o', 'a', 'd', '"', ':', 0};
-    const char p6b[] = {',', '"', 'l', 'i', 'v', 'e', '_', 'r', 'e', 'l', 'o', 'a', 'd', '"', ':', 't', 'r', 'u', 'e', ',', '"', 'l', 'i', 'v', 'e', '_', 'r', 'e', 'a', 'd', '"', ':', 't', 'r', 'u', 'e', 0};
-    const char p7[] = {',', '"', 'k', 'i', 'n', 'd', 's', '"', ':', '[', '1', ',', '2', ',', '3', ',', '4', ',', '5', ',', '6', ',', '7', ']', '}', 0};
-    const char t_true[] = {'t', 'r', 'u', 'e', 0};
-    const char t_false[] = {'f', 'a', 'l', 's', 'e', 0};
+    static const char p1[] = "{\"protocol\":1,\"resident_id\":\"0x";
+    static const char p2[] = "\",\"tag\":\"";
+    static const char p3[] = "\",\"max_file_bytes\":";
+    static const char p4[] = ",\"pose_override\":";
+    static const char p5[] = ",\"pose_active\":";
+    static const char p5b[] = ",\"pose_names_active\":";
+    static const char p6[] = ",\"pose_reload\":";
+    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true";
+    static const char p7[] = ",\"kinds\":[1,2,3,4,5,6,7,8,9]}";
+    static const char t_true[] = "true";
+    static const char t_false[] = "false";
     str_append_cstr(s, cap, &pos, p1);
     str_append_hex8(s, cap, &pos, env->resident_id);
     str_append_cstr(s, cap, &pos, p2);
@@ -696,6 +717,11 @@ static u32 do_begin(const ptp_ext_env_t *env, const u32 *cmd) {
         return 0u;
     }
     if (kind == WL_EXT_KIND_CAMS_CFG && total != WL_EXT_CAMS_CFG_BYTES) {
+        respond(env, cmd, PTP_INVALID_PARAMETER);
+        return 0u;
+    }
+    if ((kind == WL_EXT_KIND_STA_WIFI || kind == WL_EXT_KIND_QS_PHONES) &&
+        total > WL_EXT_TEXT_CONF_MAX_BYTES) {
         respond(env, cmd, PTP_INVALID_PARAMETER);
         return 0u;
     }

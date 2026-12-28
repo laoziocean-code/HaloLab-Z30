@@ -46,6 +46,9 @@ KIND_NAMES = 3
 KIND_POSE = 4
 KIND_SHUTTER = 5
 KIND_POSE_NAMES = 6
+KIND_CAMS_CFG = 7
+KIND_STA_WIFI = 8
+KIND_QS_PHONES = 9
 
 MAX_FILE_BYTES = 80 * 1024 * 1024
 POSE_MIN_BYTES = 8
@@ -243,6 +246,14 @@ def add(plan, *, build_tag='dev', resident_id=0):
     plan.on_load(init_addr)
     if pose_load_addr:
         plan.on_load(pose_load_addr)
+
+    plan.ptp_ext_reload_fns = dict(
+        pose=pose_load_addr,
+        cams=reload_cams_addr,
+        np3=reload_np3_addr,
+        lut=reload_lut_addr,
+        sound=reload_sound_addr,
+    )
 
     info = dict(
         payload=hex(code_addr | 1),

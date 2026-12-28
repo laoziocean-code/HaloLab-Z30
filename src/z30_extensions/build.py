@@ -11,17 +11,17 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
            'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
+           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding', 'halolab', 'halolab-full')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
                  'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
+                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta')
 # Opt-in builds, not part of full.
 EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile', 'pose-guide',
-                         'subject-shield', 'track-recover', 'quick-share', 'mf-focus-green')
+                         'subject-shield', 'track-recover', 'quick-share', 'mf-focus-green', 'halolab-sta')
 # Only in card files with the menu tab and the ready banner; full leaves them out of other builds.
-CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'quick-share', 'mf-focus-green')
+CARD_FEATURES = ('pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'quick-share', 'mf-focus-green', 'halolab-sta')
 # HaloLab film-camera bundle preset (expands to opt-in features on top of upstream base).
 # Legacy orange `date-stamp` removed in favor of unified dual-line EXIF+date watermark.
 HALOLAB_FEATURES = ('shutter-sound', 'imenu-page2', 'skin-soften', 'soft-focus', 'photo-lut',
@@ -39,7 +39,7 @@ MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
 MENU_FEATURES = ('starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
-                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green')
+                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta')
 
 
 def resolve_presets(preset='full'):
@@ -237,6 +237,9 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
     if 'quick-share' in features:
         from .features.connect import quickshare as quickshare_mod
         quickshare_mod.add(plan)
+    if 'halolab-sta' in features:
+        from .features.connect import halolab_sta as halolab_sta_mod
+        halolab_sta_mod.add(plan, build_tag=build_tag, resident_id=resident_id or 0)
     if 'pre-capture' in features or 'live-photo' in features:
         # Before the framework, whose pages call the two controllers.
         from .features.research.capture import add
@@ -252,7 +255,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             grain='film-grain' in features, plut='photo-lut' in features,
             soft='soft-focus' in features, skin='skin-soften' in features, halation='halation' in features, cam='camera-profile' in features,
             pose='pose-guide' in features,
-            qshare='quick-share' in features, mfgreen='mf-focus-green' in features,
+            qshare='quick-share' in features, mfgreen='mf-focus-green' in features, hlsta='halolab-sta' in features,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
@@ -418,9 +421,12 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         from .features.card.ready_banner import add
         add(plan, len(features), qemu_test=not card, debug=getattr(plan, 'banner_debug', None))
     if card and not research and 'pose-guide' in features:
-        # Must run before core_api_mod.finish(plan) so 0x9F80..0x9F84 register before core_seal().
+        # Must run before core_api_mod.finish(plan) so 0x9F80..0x9F87 register before core_seal().
         from .features.card import ptp_ext as ptp_ext_mod
         ptp_ext_mod.add(plan, build_tag=build_tag, resident_id=resident_id or 0)
+        if 'halolab-sta' in features:
+            from .features.connect import halolab_sta as halolab_sta_mod
+            halolab_sta_mod.bind_reload_fns(plan)
     if card and core_api:
         from .features.card import core_api as core_api_mod
         core_api_mod.finish(plan)

@@ -145,7 +145,7 @@ class ListPage:
         return sizes
 
     def prepare(self, plan, f, resources, allocation_size, sizes=None, *, page_offset=None, state_offset=None,
-                rows=None, load='', summary='', title='', before_open='', after_open='', guard='',
+                rows=None, load='', summary='', summary_ascii=False, title='', before_open='', after_open='', guard='',
                 store='', saved='', commit='', write='', choice_first='', rollback=False, save_options=None):
         """sizes: what reserve() returned (it is called here otherwise); the feature adds the code
         of its own functions to ['codes'] of the result. rows: {row: fields only known in the build}.
@@ -204,10 +204,11 @@ class ListPage:
         if not self.options and picks:
             current = f"{pick_choice(*picks[0][:2])}mov r4,r1;"
         put = lambda slot: f"{c('r1', slot)}movs r2,#0;{call('text')}"
+        put_summary = (lambda slot: f"{c('r1', slot)}movs r2,#0;{call('text_ascii')}") if summary_ascii else put
         title_text = title or c('r0', own)
         summary = summary or f"{c('r0', labels if self.options else pick_tables[picks[0][0]])}ldr r0,[r0,r4,lsl #2];"
         codes[f'{k}_labels'] = 'movs r0,#0;bx lr;' if self.ROOT_SLOT == EMPTY_SLOT else f'''push {{r4-r6,lr}};
-            {c('r0', own)}{put(self.ROOT_SLOT)}{load or current}{summary}{put(self.CURRENT_SLOT)}
+            {c('r0', own)}{put(self.ROOT_SLOT)}{load or current}{summary}{put_summary(self.CURRENT_SLOT)}
             movs r0,#0;pop {{r4-r6,pc}};'''
         if not self.direct:
             values = ''

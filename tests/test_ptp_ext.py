@@ -343,9 +343,11 @@ class PtpExtUnicornTests(unittest.TestCase):
         self.assertEqual(caps['max_file_bytes'], 80 * 1024 * 1024)
         self.assertTrue(caps['pose_override'])
         self.assertTrue(caps['live_reload'])
+        self.assertTrue(caps['sta_wifi'])
+        self.assertTrue(caps['qs_phones'])
         self.assertFalse(caps['pose_active'])
         self.assertFalse(caps['pose_names_active'])
-        self.assertEqual(caps['kinds'], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(caps['kinds'], [1, 2, 3, 4, 5, 6, 7, 8, 9])
         # Verify 0x9F85 live-reload invokes callbacks in dependency order: np3 -> lut -> sound -> cams
         call(ptp_ext.ACT_RELOAD, 0, set_cmd((0x1E,)))
         self.assertEqual(st['last_resp'], 0x2001)
@@ -472,6 +474,32 @@ class PtpExtUnicornTests(unittest.TestCase):
         call(ptp_ext.ACT_CAPS, 0, set_cmd(()))
         caps = json.loads(st['sent'].decode('utf-8'))
         self.assertTrue(caps['pose_names_active'])
+
+    def test_sta_wifi_and_qs_phones_writes(self):
+        _, st, call, set_cmd, send_chunk = self._make_vm()
+        self.assertEqual(call(ptp_ext.ACT_INIT), 1)
+
+        # Reject oversize (> 4096 B) for kind 8 and 9
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((ptp_ext.KIND_STA_WIFI, 0, 4097, 0)))
+        self.assertEqual(st['last_resp'], 0x201D)
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((ptp_ext.KIND_QS_PHONES, 0, 4097, 0)))
+        self.assertEqual(st['last_resp'], 0x201D)
+
+        sta_txt = b'SSID=MyPhone5G\tPSK=12345678\tNAME=Meizu21\n'
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((ptp_ext.KIND_STA_WIFI, 0, len(sta_txt), zlib.crc32(sta_txt) & 0xFFFFFFFF)))
+        self.assertEqual(st['last_resp'], 0x2001)
+        send_chunk(0, sta_txt)
+        call(ptp_ext.ACT_COMMIT, 0, set_cmd(()))
+        self.assertEqual(st['last_resp'], 0x2001)
+        self.assertEqual(bytes(st['files'][r'A:\Z30\STA_WIFI.CONF']), sta_txt)
+
+        phone_txt = b'AA:BB:CC:DD:EE:FF Meizu21\n'
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((ptp_ext.KIND_QS_PHONES, 0, len(phone_txt), zlib.crc32(phone_txt) & 0xFFFFFFFF)))
+        self.assertEqual(st['last_resp'], 0x2001)
+        send_chunk(0, phone_txt)
+        call(ptp_ext.ACT_COMMIT, 0, set_cmd(()))
+        self.assertEqual(st['last_resp'], 0x2001)
+        self.assertEqual(bytes(st['files'][r'A:\Z30\PHONE.TXT']), phone_txt)
 
 
 if __name__ == '__main__':

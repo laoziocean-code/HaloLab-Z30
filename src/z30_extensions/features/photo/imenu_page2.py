@@ -101,11 +101,11 @@ EXTENSIONS = (
     dict(key='cloud_cam', code=0x57, label='Cloud Cam', translations=('云创相机', '雲創相機'),
          slot=BLOCKS['fnkey4'][0], placeholder=0x16),
     dict(key='pose', code=0x58, label='Pose guide', translations=('人像姿势框', '人像姿勢框'),
-         slot=BLOCKS['netpr_root'][0], placeholder=0x1B),
+         slot=BLOCKS['pose_root'][0], placeholder=0x1B),
     dict(key='film_cam', code=0x59, label='Film Cam', translations=('胶片相机', '膠片相機'),
-         slot=BLOCKS['fnkey3'][0] + 1, placeholder=0x0E),
+         slot=BLOCKS['imenu_film'][0], placeholder=0x0E),
     dict(key='live_photo', code=0x5A, label='Live Photo', translations=('实况照片', '實況照片'),
-         slot=BLOCKS['fnkey2'][0] + 2, placeholder=0x0E),
+         slot=BLOCKS['live'][0], placeholder=0x0E),
 )
 FIRST_EXTENSION = 0x50
 NO_ROW = 0x2548                         # lookup "no list row" (movie half)

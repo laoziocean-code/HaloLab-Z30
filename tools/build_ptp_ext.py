@@ -34,17 +34,17 @@ def compiler_version() -> str | None:
         return None
 
 
-def _compile_pic(gcc: str, readelf: str, objcopy: str, ld_script: Path, out_bin: Path) -> bytes:
+def _compile_pic(gcc: str, readelf: str, objcopy: str, src_dir: Path, ld_script: Path, out_bin: Path) -> bytes:
     elf = out_bin.with_suffix('.elf')
     flags = [
-        '-mthumb', '-mcpu=cortex-a7', '-mfloat-abi=soft', '-O2', '-std=c11',
+        '-mthumb', '-mcpu=cortex-a7', '-mfloat-abi=soft', '-Os', '-std=c11',
         '-Wall', '-Wextra', '-Werror',
-        '-ffreestanding', '-fno-builtin', '-fPIE', '-fno-common', '-fno-jump-tables',
+        '-ffreestanding', '-fno-builtin', '-fno-tree-loop-distribute-patterns', '-fPIE', '-fno-common', '-fno-jump-tables',
         '-ffunction-sections', '-nostdlib', '-nostartfiles', '-static',
         '-Wl,--no-dynamic-linker', '-I.',
     ]
     subprocess.run([gcc, *flags, f'-Wl,-T,{ld_script}', '-o', str(elf), 'ptp_ext.c', '-lgcc'],
-                   cwd=MOD_DIR, check=True)
+                   cwd=src_dir, check=True)
     relocs = subprocess.run([readelf, '-r', str(elf)], capture_output=True, text=True, check=True).stdout
     if 'R_ARM' in relocs:
         raise RuntimeError('relocations present in compiled payload')
@@ -62,13 +62,14 @@ def build() -> bytes:
     objcopy = find_tool('arm-none-eabi-objcopy')
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
+        shutil.copy2(MOD_DIR / 'ptp_ext.c', tmp_dir / 'ptp_ext.c')
         ld0 = tmp_dir / 'm0.ld'
         ld1 = tmp_dir / 'm1.ld'
         base_ld = (MOD_DIR / 'module.ld').read_text(encoding='utf-8')
         ld0.write_text(base_ld, encoding='utf-8')
         ld1.write_text(base_ld.replace('.text 0x0 :', '.text 0x10000 :'), encoding='utf-8')
-        b0 = _compile_pic(gcc, readelf, objcopy, ld0, tmp_dir / 'm0.bin')
-        b1 = _compile_pic(gcc, readelf, objcopy, ld1, tmp_dir / 'm1.bin')
+        b0 = _compile_pic(gcc, readelf, objcopy, tmp_dir, ld0, tmp_dir / 'm0.bin')
+        b1 = _compile_pic(gcc, readelf, objcopy, tmp_dir, ld1, tmp_dir / 'm1.bin')
         if b0 != b1:
             raise RuntimeError('payload is not position independent')
         code = b0
