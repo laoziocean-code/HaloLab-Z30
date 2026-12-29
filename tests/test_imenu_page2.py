@@ -732,6 +732,61 @@ class PageTest(unittest.TestCase):
         self.assertEqual(fx.word(stamp['color_offset']), 0)
         self.assertEqual(fx.word(state + ip.STRIP_DIRTY) & 16, 16)
 
+    def test_plut_double_row_32_slots_and_10_strengths(self):
+        fx = self.fixture({}, {})
+        u = fx.u
+        fns = {k: int(v, 16) & ~1 for k, v in self.feature['functions'].items()}
+        lut = self.report['features']['photo_lut_control']
+        plut_off = lut['state_offset']
+        code = int(self.items()['plut']['code'], 16)
+        core = int(self.report['features']['photo_lut']['core_address'], 16)
+        name_buf = 0x5000C000
+        u.mem_write(name_buf, b'Portra400\0')
+        written_titles = []
+        text_ascii = int(self.report['features']['menu_framework']['functions']['text_ascii'], 16) & ~1
+
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (fx.log.append(('dim',)), fx.ret(0)),
+                   begin=ip.STRIP_REFRESH_DIM, end=ip.STRIP_REFRESH_DIM)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(1),
+                   begin=core + ip.ENTRY_PREVIEW, end=core + ip.ENTRY_PREVIEW)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(name_buf),
+                   begin=core + ip.ENTRY_NAME, end=core + ip.ENTRY_NAME)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: (
+            written_titles.append((bytes(uc.mem_read(uc.reg_read(UC_ARM_REG_R0), 32)).split(b'\0')[0],
+                                   uc.reg_read(UC_ARM_REG_R1))),
+            fx.ret(0)), begin=text_ascii, end=text_ascii)
+        u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: fx.ret(0),
+                   begin=fns['imenu_strip_title'], end=fns['imenu_strip_title'])
+
+        fx.map(ip.STRIP_TOP, 20 * ip.LUT_SLOTS)
+        state = self.offset
+        fx.set(state + ip.STRIP_EXT, code)
+        fx.set(state + ip.STRIP_CNT, ip.LUT_SLOTS)
+        u.mem_write(fx.state + state + ip.STRIP_VALS, bytes(range(ip.LUT_SLOTS)))
+        u.mem_write(ip.IMENU, bytes([2, 0]))  # State-2 active
+
+        top_dimmed = lambda: fx.call(fns['imenu_strip_cb4'])
+        self.assertEqual(top_dimmed(), 1)
+        # Switch bottom row to slot 32 (last LUT slot).
+        fx.call(fns['imenu_strip_cb0'], (ip.LUT_SLOTS - 1,))
+        self.assertEqual(fx.word(plut_off), ip.LUT_SLOTS - 1)
+        self.assertEqual(top_dimmed(), 0)
+        # Step top row across all 10 strength levels 0..9 (100%..10%), verifying title text and STRIP_TOP sync.
+        for level in range(10):
+            written_titles.clear()
+            fx.call(fns['imenu_strip_cb1'], (ip.LUT_SLOTS - 1, level))
+            self.assertEqual(fx.word(plut_off + 64), level)
+            self.assertEqual([struct.unpack('<I', u.mem_read(ip.STRIP_TOP + 20 * k + 8, 4))[0]
+                              for k in range(ip.LUT_SLOTS)], [level] * ip.LUT_SLOTS)
+            if level > 0:
+                expected_pct = f'{100 - 10 * level}%'.encode()
+                self.assertTrue(any(expected_pct in txt and b'32 Portra400' in txt and slot == ip.PLUT_TITLE_SLOT
+                                    for txt, slot in written_titles), written_titles)
+        # Out-of-range level 10 must be refused.
+        fx.call(fns['imenu_strip_cb1'], (ip.LUT_SLOTS - 1, 10))
+        self.assertEqual(fx.word(plut_off + 64), 9)
+        self.assertEqual(fx.word(state + ip.STRIP_DIRTY) & 1, 1)
+
     # --- photo aspect ---------------------------------------------------------------
 
     def aspect(self):
@@ -812,10 +867,10 @@ class PageTest(unittest.TestCase):
         vkey = int(self.feature['borrows']['grain']['vkey'], 16)
         get = lambda: fx.call(ip.SETTING_GET[0], (vkey,))
         styles = []
-        for style in (1, 2, 0, 3):                                       # 3: beyond, refused
+        for style in (1, 2, 3, 4, 0, ip.GRAIN_STYLES):                   # GRAIN_STYLES (5): beyond, refused
             self.assertEqual(fx.call(ip.SETTING_SET[0], (vkey, style)), 1)
             styles.append((fx.word(grain['state_offset']), get()))
-        self.assertEqual(styles, [(1, 1), (2, 2), (0, 0), (0, 0)])
+        self.assertEqual(styles, [(1, 1), (2, 2), (3, 3), (4, 4), (0, 0), (0, 0)])
         self.assertEqual(fx.word(grain['strength_offset']), 4)          # the strength is not touched
         self.assertIn(CFG_CAMERA_PATH, files)
         self.assertIn(0x31464C57, unpack_config(files[CFG_CAMERA_PATH]))

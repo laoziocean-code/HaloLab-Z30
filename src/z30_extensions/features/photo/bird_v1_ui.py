@@ -12,7 +12,7 @@ birdv1_choice returns:
 
 from ..menu.page import ListPage, Option, Save, own_slots
 
-PAGE_INDEX = 1001
+PAGE_INDEX = 1012
 OFF, ANIMAL_ADD, BIRD_ONLY = range(3)
 LABELS = ('OFF', 'Animal+Bird', 'Bird only')
 DEFAULT = OFF

@@ -298,9 +298,9 @@ def add(plan, sound=True, menu_tab=False, modules=False, mods=False, bitrate=Fal
     native_menus = () if wireless or lut_sd or precapture_probe or cmos_dump else tuple(
         menu for menu in NATIVE_MENUS if any(dict(aspect=aspect, zebra=zebra, portrait=portrait, stamp=stamp, bitrate=bitrate, trk3d=trk3d, afcol=afcol, aftrk=aftrk, birdv1=birdv1, tonemode=tonemode)[key] for key in menu[3]))
     if native_menus or cmos_window or open_gate or tcptst or qshare:
-        sizes.update(row=1280 if (open_gate or cam or halation or pose or tcptst or qshare) else 1024)
+        sizes.update(row=1536 if (open_gate or cam or halation or pose or tcptst or qshare) else 1024)
     if tcptst or qshare:
-        sizes.update(select_playback=128, row=1280)
+        sizes.update(select_playback=128, row=1536)
     if native_menus:
         for name, _, _, keys in native_menus:
             sizes[f'select_{name}'] = 128

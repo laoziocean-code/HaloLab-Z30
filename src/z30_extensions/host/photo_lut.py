@@ -157,14 +157,14 @@ HSL_EF_GAIN_V5 = 1.18    # Single-stage probe calibrated dY gain for EXPEED 6 v5
 # amplifying per-channel TONE_LUT chroma splits while leaving CMAT and pure luma 1.0x.
 STOCK_Y2C_BOOST = 1.8
 
-LUT_SLOTS = 16
+LUT_SLOTS = 32
 SLOTS = ('OFF',) + tuple(f'LUT {i:02d}' for i in range(1, LUT_SLOTS + 1))
-# 1..16 -> A:\Z30\LUT\LUT01.YF4 .. LUT16.YF4 (1..9 fall back to legacy LUT1..LUT9.YF4)
+# 1..32 -> A:\Z30\LUT\LUT01.YF4 .. LUT32.YF4 (1..9 fall back to legacy LUT1..LUT9.YF4)
 LUT_NAME_BYTES = 32
 
 
 def slot_filename(slot):
-    """Canonical .YF4 filename for a 1-based LUT slot (LUT01.YF4 .. LUT16.YF4)."""
+    """Canonical .YF4 filename for a 1-based LUT slot (LUT01.YF4 .. LUT32.YF4)."""
     return f'LUT{int(slot):02d}.YF4'
 
 

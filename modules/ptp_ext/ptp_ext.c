@@ -45,7 +45,8 @@ typedef int32_t i32;
 #define WL_EXT_KIND_CAMS_CFG    7u
 #define WL_EXT_KIND_STA_WIFI    8u
 #define WL_EXT_KIND_QS_PHONES   9u
-#define WL_EXT_CAMS_CFG_BYTES   364u
+#define WL_EXT_CAMS_CFG_BYTES_V1 364u
+#define WL_EXT_CAMS_CFG_BYTES    548u
 #define WL_EXT_TEXT_CONF_MAX_BYTES 4096u
 
 #define WL_EXT_MAX_FILE_BYTES        (80u * 1024u * 1024u)
@@ -268,7 +269,7 @@ static int resolve_target(u32 kind, u32 slot, char dst[48], char tmp[48]) {
     mem_zero(dst, 48u);
     mem_zero(tmp, 48u);
     if (kind == WL_EXT_KIND_NP3) {
-        if (slot < 1u || slot > 16u) return 0;
+        if (slot < 1u || slot > 32u) return 0;
         const char p[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'N', 'P', '3', '\\', 'B', 0};
         const char e[] = {'.', 'Y', 'F', '4', 0};
         const char t[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'N', 'P', '3', '\\', 'W', 'L', '-', 'X', 'F', 'E', 'R', '.', 'T', 'M', 'P', 0};
@@ -281,7 +282,7 @@ static int resolve_target(u32 kind, u32 slot, char dst[48], char tmp[48]) {
         return 1;
     }
     if (kind == WL_EXT_KIND_LUT) {
-        if (slot < 1u || slot > 16u) return 0;
+        if (slot < 1u || slot > 32u) return 0;
         const char p[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'L', 'U', 'T', '\\', 'L', 'U', 'T', 0};
         const char e[] = {'.', 'Y', 'F', '4', 0};
         const char t[] = {'A', ':', '\\', 'Z', '3', '0', '\\', 'L', 'U', 'T', '\\', 'W', 'L', '-', 'X', 'F', 'E', 'R', '.', 'T', 'M', 'P', 0};
@@ -656,7 +657,7 @@ static u32 do_caps(const ptp_ext_env_t *env, const u32 *cmd) {
     static const char p5[] = ",\"pose_active\":";
     static const char p5b[] = ",\"pose_names_active\":";
     static const char p6[] = ",\"pose_reload\":";
-    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true";
+    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true,\"lut_slots\":32";
     static const char p7[] = ",\"kinds\":[1,2,3,4,5,6,7,8,9]}";
     static const char t_true[] = "true";
     static const char t_false[] = "false";
@@ -716,7 +717,7 @@ static u32 do_begin(const ptp_ext_env_t *env, const u32 *cmd) {
         respond(env, cmd, PTP_INVALID_PARAMETER);
         return 0u;
     }
-    if (kind == WL_EXT_KIND_CAMS_CFG && total != WL_EXT_CAMS_CFG_BYTES) {
+    if (kind == WL_EXT_KIND_CAMS_CFG && total != WL_EXT_CAMS_CFG_BYTES && total != WL_EXT_CAMS_CFG_BYTES_V1) {
         respond(env, cmd, PTP_INVALID_PARAMETER);
         return 0u;
     }

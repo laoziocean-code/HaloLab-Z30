@@ -53,9 +53,17 @@ typedef int32_t i32;
 #define HL_CMD_LV_JPEG_GRAB    0x10u
 #define HL_CMD_AF_DRIVE        0x11u
 #define HL_CMD_CAPTURE         0x12u
+#define HL_CMD_PARAM_GET       0x13u
+#define HL_CMD_PARAM_SET       0x14u
+#define HL_CMD_IMENU_GET       0x15u
+#define HL_CMD_IMENU_SET       0x16u
+
+#define HL_LIST_FLAG_MTIME_V2  0x0001u
+#define HL_MOVIE_MODE_RAM      0xC2501718u  /* == 2 表示录像模式 */
+#define HL_FOCUS_MODE_RAM      0xC237C7F9u  /* 1=AF-S, 2=AF-C, 3=AF-A, 4=AF-F, 0=MF */
 
 #define HL_LCD_SRC_W           720u
-#define HL_LCD_H_MIN           360u
+#define HL_LCD_H_MIN           270u
 #define HL_LCD_H_MAX           480u
 
 #define HL_KIND_NP3        1u
@@ -212,6 +220,32 @@ struct sta_env {
     u32 lv_cb_cell;         /* 0xC18CACA0 */
     u32 af_cb_cell;         /* 0xC18CAA00 */
     u32 shutter_cb_cell;    /* 0xC18CA9E4 */
+    u32 fn_setting_get;     /* ROM 0x10465985 (Thumb) */
+    u32 fn_setting_set;     /* ROM 0x10465991 (Thumb) */
+    u32 fn_af_area_set;     /* ROM 0x1042B2D9 (Thumb): r0 = base * 100 + sub */
+    u32 fn_lv_refresh;      /* ROM 0x100AA665 (Thumb): (0, 0xC23469BC) */
+    u32 ptr_plut_state;     /* optional direct photo_lut state ptr */
+    u32 fn_plut_get;        /* plut_get | 1 */
+    u32 fn_plut_save;       /* plut_save | 1 */
+    u32 fn_plut_preview;    /* plut_core + 17 | 1 or 0 */
+    u32 fn_tonemode_get;    /* tonemode_get | 1 (0 if absent) */
+    u32 fn_face_v2_get;     /* face_v2 state getter | 1 (0 if absent) */
+    u32 fn_bird_v1_get;     /* bird_v1 state getter | 1 (0 if absent) */
+    u32 fn_live_photo_get;  /* live_photo state getter | 1 (0 if absent) */
+    u32 fn_cam_state_get;   /* camera_profile state getter | 1 */
+    u32 fn_fn_scene_get;    /* Fn scene state/config getter | 1 */
+    u32 fn_fn_scene_save;   /* Fn scene save function | 1 */
+    u32 fn_fnkey_get;       /* fn_zebra fnkey_get() (+0 zebra, +8 plut, +12 starlight) | 1 */
+    u32 fn_fnkey_save;      /* fn_zebra fnkey_save() | 1 */
+    u32 fn_cam_apply;       /* camera_profile apply(id 0..63, flags) | 1 */
+    u32 fn_cam_pause;       /* camera_profile pause(0, flags) | 1 */
+    u32 fn_live_photo_save; /* live_photo live_save() | 1 */
+    u32 fn_tonemode_save;   /* tone_mode tonemode_save() | 1 */
+    u32 fn_pose_get;        /* pose_guide pose_get() | 1 */
+    u32 fn_pose_save;       /* pose_guide pose_save() | 1 */
+    u32 fn_imenu_state;     /* imenu_page2 imenu_state() (+4 codes, +28 overrides) | 1 */
+    u32 fn_imenu_save;      /* imenu_page2 imenu_save() (WIM2 page 2) | 1 */
+    u32 fn_imenu_save1;     /* imenu_page2 imenu_save1() (WIM1 page 1 overrides) | 1 */
 };
 
 struct sta_state {
@@ -287,6 +321,7 @@ struct sta_state {
     u32 forget[16] CACHE_ALIGNED;
     u32 forgot[16] CACHE_ALIGNED;
     u8 resp_hdr[64] CACHE_ALIGNED;
+    u8 head_buf[2048] CACHE_ALIGNED;
     u8 io_buf[HL_IO_BYTES] CACHE_ALIGNED;
 };
 
@@ -981,7 +1016,7 @@ static int resolve_write_target(u32 kind, u32 slot, char dst[48], char tmp[48]) 
     u32 pd = 0, pt = 0;
     mzero(dst, 48u);
     mzero(tmp, 48u);
-    if (kind == HL_KIND_NP3 && slot >= 1u && slot <= 16u) {
+    if (kind == HL_KIND_NP3 && slot >= 1u && slot <= 32u) {
         sapp_s(dst, 48u, &pd, "A:\\Z30\\NP3\\B");
         sapp_c(dst, 48u, &pd, (char)('0' + slot / 10u));
         sapp_c(dst, 48u, &pd, (char)('0' + slot % 10u));
@@ -989,7 +1024,7 @@ static int resolve_write_target(u32 kind, u32 slot, char dst[48], char tmp[48]) 
         sapp_s(tmp, 48u, &pt, "A:\\Z30\\NP3\\WL-XFER.TMP");
         return 1;
     }
-    if (kind == HL_KIND_LUT && slot >= 1u && slot <= 16u) {
+    if (kind == HL_KIND_LUT && slot >= 1u && slot <= 32u) {
         sapp_s(dst, 48u, &pd, "A:\\Z30\\LUT\\LUT");
         sapp_c(dst, 48u, &pd, (char)('0' + slot / 10u));
         sapp_c(dst, 48u, &pd, (char)('0' + slot % 10u));
@@ -1080,7 +1115,7 @@ static void handle_ping(const struct sta_env *env, struct sta_state *s, int fd) 
     sapp_ip(out, 512u, &pos, s->local_ip);
     sapp_s(out, 512u, &pos, "\",\"ssid\":\"");
     sapp_s(out, 512u, &pos, s->active_ssid);
-    sapp_s(out, 512u, &pos, "\",\"live_reload\":true,\"live_read\":true,\"lv_mirror\":true,\"lv_jpeg\":true,\"remote_ctrl\":true,\"sta_wifi\":true,\"qs_phones\":true,\"kinds\":[1,2,3,4,5,6,7,8,9]}");
+    sapp_s(out, 512u, &pos, "\",\"live_reload\":true,\"live_read\":true,\"lv_mirror\":true,\"lv_jpeg\":true,\"remote_ctrl\":true,\"sta_wifi\":true,\"qs_phones\":true,\"photo_mtime\":true,\"param_ctrl\":true,\"pose_ctrl\":true,\"imenu_ctrl\":true,\"lut_slots\":32,\"fn_scene\":true,\"tone_mode\":true,\"face_v2\":true,\"kinds\":[1,2,3,4,5,6,7,8,9]}");
     out[pos] = 0;
     send_resp(env, s, fd, HL_ST_OK, env->resident_id, s->io_buf, pos);
 }
@@ -1214,8 +1249,115 @@ static void stream_file_slice(const struct sta_env *env, struct sta_state *s, in
     }
 }
 
-static void handle_list_photos(const struct sta_env *env, struct sta_state *s, int fd, u32 cursor, u32 max_count) {
+static u32 parse_2d(const u8 *p) {
+    if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9') return 0xFFFFFFFFu;
+    return (u32)(p[0] - '0') * 10u + (u32)(p[1] - '0');
+}
+
+static u32 ymdhms_to_epoch(u32 y, u32 m, u32 d, u32 hh, u32 mm, u32 ss) {
+    static const u16 MDAYS[12] = { 0u, 31u, 59u, 90u, 120u, 151u, 181u, 212u, 243u, 273u, 304u, 334u };
+    if (y < 2000u || y > 2099u || m < 1u || m > 12u || d < 1u || d > 31u || hh > 23u || mm > 59u || ss > 59u) {
+        return 0u;
+    }
+    u32 days = 0u;
+    for (u32 yr = 1970u; yr < y; ++yr) {
+        int leap = ((yr % 4u == 0u) && (yr % 100u != 0u)) || (yr % 400u == 0u);
+        days += leap ? 366u : 365u;
+    }
+    int cur_leap = ((y % 4u == 0u) && (y % 100u != 0u)) || (y % 400u == 0u);
+    days += (u32)MDAYS[m - 1u] + (d - 1u);
+    if (cur_leap && m > 2u) days += 1u;
+    return days * 86400u + hh * 3600u + mm * 60u + ss;
+}
+
+static u32 scan_exif_mtime(const u8 *buf, u32 got) {
+    u32 first = 0u, second = 0u;
+    if (got < 19u) return 0u;
+    for (u32 i = 0u; i + 19u <= got; ++i) {
+        const u8 *p = buf + i;
+        if (p[4] != ':' || p[7] != ':' || p[10] != ' ' || p[13] != ':' || p[16] != ':') continue;
+        u32 yh = parse_2d(p);
+        u32 yl = parse_2d(p + 2);
+        u32 mo = parse_2d(p + 5);
+        u32 da = parse_2d(p + 8);
+        u32 hh = parse_2d(p + 11);
+        u32 mi = parse_2d(p + 14);
+        u32 se = parse_2d(p + 17);
+        if (yh > 99u || yl > 99u || mo > 12u || da > 31u || hh > 23u || mi > 59u || se > 59u) continue;
+        u32 ts = ymdhms_to_epoch(yh * 100u + yl, mo, da, hh, mi, se);
+        if (!ts) continue;
+        if (!first) {
+            first = ts;
+        } else {
+            second = ts;
+            break;
+        }
+        i += 18u;
+    }
+    return second ? second : first;
+}
+
+static u32 scan_mvhd_mtime(const u8 *buf, u32 got) {
+    if (got < 16u) return 0u;
+    for (u32 i = 0u; i + 12u <= got; ++i) {
+        const u8 *p = buf + i;
+        if (p[0] == 'm' && p[1] == 'v' && p[2] == 'h' && p[3] == 'd' && p[4] == 0u) {
+            u32 qt = ((u32)p[8] << 24) | ((u32)p[9] << 16) | ((u32)p[10] << 8) | (u32)p[11];
+            if (qt > 2082844800u) return qt - 2082844800u;
+            return 0u;
+        }
+    }
+    return 0u;
+}
+
+static void read_file_size_and_mtime(const struct sta_env *env, struct sta_state *s, const char *path,
+                                     u8 kind, u32 *out_size, u32 *out_mtime, int need_mtime) {
+    *out_size = 0u;
+    *out_mtime = 0u;
+    i32 rfd = ((i32 (*)(const char *, u32, u32))(uintptr_t)env->fn_raw_open)(path, 0u, 0u);
+    if (rfd < 0) return;
+    uint64_t end = 0u;
+    (void)((i32 (*)(i32, u32, uint64_t, u32, uint64_t *))(uintptr_t)env->fn_raw_seek)(rfd, 0u, 0u, 2u, &end);
+    *out_size = end > 0xFFFFFFFFu ? 0xFFFFFFFFu : (u32)end;
+    if (need_mtime) {
+        uint64_t zero = 0u;
+        (void)((i32 (*)(i32, u32, uint64_t, u32, uint64_t *))(uintptr_t)env->fn_raw_seek)(rfd, 0u, 0u, 0u, &zero);
+        u32 got = 0u;
+        if (raw_read_cached(env, rfd, s->head_buf, 2048u, &got) >= 0 && got >= 16u) {
+            if (kind == 0u || kind == 1u) *out_mtime = scan_exif_mtime(s->head_buf, got);
+            else if (kind == 2u) *out_mtime = scan_mvhd_mtime(s->head_buf, got);
+        }
+    }
+    ((i32 (*)(i32))(uintptr_t)env->fn_raw_close)(rfd);
+}
+
+static void append_photo_rec(struct sta_state *s, u32 *out_pos, u32 rec_hdr, int v2,
+                             u32 handle, u32 sz, u32 mt, u8 kind, const char *path, u32 plen) {
+    if (plen == 0u || *out_pos + rec_hdr + plen > HL_IO_BYTES) return;
+    u8 *dst = s->io_buf + *out_pos;
+    wr_u32_le(dst + 0, handle);
+    wr_u32_le(dst + 4, sz);
+    if (v2) {
+        wr_u32_le(dst + 8, mt);
+        dst[12] = kind;
+        dst[13] = (u8)plen;
+        dst[14] = 0u;
+        dst[15] = 0u;
+        mcopy(dst + 16, path, plen);
+    } else {
+        dst[8] = kind;
+        dst[9] = (u8)plen;
+        dst[10] = 0u;
+        dst[11] = 0u;
+        mcopy(dst + 12, path, plen);
+    }
+    *out_pos += rec_hdr + plen;
+}
+
+static void handle_list_photos(const struct sta_env *env, struct sta_state *s, int fd, u16 flags, u32 cursor, u32 max_count) {
     if (max_count == 0u || max_count > 64u) max_count = 32u;
+    int v2 = (flags & HL_LIST_FLAG_MTIME_V2) != 0u;
+    u32 rec_hdr = v2 ? 16u : 12u;
     struct { u8 card, r1; u16 folder; char name[8]; u32 kinds; u8 state, r2, every, r3; } filter;
     mzero(&filter, sizeof(filter));
     filter.kinds = 0xEFu;
@@ -1246,19 +1388,56 @@ static void handle_list_photos(const struct sta_env *env, struct sta_state *s, i
                     scopy(path_copy, p, sizeof(path_copy));
                     u32 plen = slen(path_copy);
                     ((void (*)(void *))(uintptr_t)env->fn_photo_release)(rec);
-                    if (plen > 0u && out_pos + 12u + plen <= HL_IO_BYTES) {
-                        u32 sz = raw_file_size(env, path_copy);
-                        u8 *dst = s->io_buf + out_pos;
-                        wr_u32_le(dst + 0, found);
-                        wr_u32_le(dst + 4, sz);
-                        dst[8] = classify_ext(path_copy, plen);
-                        dst[9] = (u8)plen;
-                        dst[10] = 0u;
-                        dst[11] = 0u;
-                        mcopy(dst + 12, path_copy, plen);
-                        out_pos += 12u + plen;
+                    /* Ensure enough room for primary + up to 2 companion files (.NEF + LVP_.JPG) */
+                    if (plen > 0u && out_pos + (rec_hdr + plen) * 3u <= HL_IO_BYTES) {
+                        u8 kind = classify_ext(path_copy, plen);
+                        u32 sz = 0u, mt = 0u;
+                        read_file_size_and_mtime(env, s, path_copy, kind, &sz, &mt, v2);
+                        append_photo_rec(s, &out_pos, rec_hdr, v2, found, sz, mt, kind, path_copy, plen);
                         emitted++;
                         next_cursor = found;
+
+                        /* Probe companion .NEF and LVP_xxxx.JPG alongside DSC_xxxx.JPG (playback DB hides them) */
+                        if (kind == 0u && plen >= 12u) {
+                            u32 slash = plen;
+                            for (u32 k = plen; k > 0u; --k) {
+                                char c = path_copy[k - 1u];
+                                if (c == '\\' || c == '/') { slash = k; break; }
+                            }
+                            if (slash < plen && plen - slash >= 12u &&
+                                path_copy[plen - 4u] == '.' &&
+                                (path_copy[slash] == 'D' || path_copy[slash] == 'd') &&
+                                (path_copy[slash + 1u] == 'S' || path_copy[slash + 1u] == 's') &&
+                                (path_copy[slash + 2u] == 'C' || path_copy[slash + 2u] == 'c') &&
+                                path_copy[slash + 3u] == '_') {
+                                char sib[96];
+                                /* 1) Companion DSC_xxxx.NEF */
+                                mcopy(sib, path_copy, plen + 1u);
+                                sib[plen - 3u] = 'N'; sib[plen - 2u] = 'E'; sib[plen - 1u] = 'F';
+                                u32 ssz = 0u, smt = 0u;
+                                read_file_size_and_mtime(env, s, sib, 1u, &ssz, &smt, v2);
+                                if (ssz > 0u) {
+                                    if (!smt) smt = mt;
+                                    append_photo_rec(s, &out_pos, rec_hdr, v2,
+                                                     (found & 0x3FFFFFFFu) | 0x40000000u,
+                                                     ssz, smt, 1u, sib, plen);
+                                }
+                                /* 2) Companion LVP_xxxx.JPG */
+                                mcopy(sib, path_copy, plen + 1u);
+                                sib[slash] = 'L'; sib[slash + 1u] = 'V'; sib[slash + 2u] = 'P';
+                                ssz = 0u; smt = 0u;
+                                read_file_size_and_mtime(env, s, sib, 0u, &ssz, &smt, v2);
+                                if (ssz > 0u) {
+                                    if (!smt) smt = mt;
+                                    append_photo_rec(s, &out_pos, rec_hdr, v2,
+                                                     (found & 0x3FFFFFFFu) | 0x80000000u,
+                                                     ssz, smt, 0u, sib, plen);
+                                }
+                            }
+                        }
+                    } else if (plen > 0u && emitted > 0u) {
+                        /* Buffer nearly full: stop cleanly and keep previous next_cursor for next page */
+                        break;
                     }
                 } else {
                     ((void (*)(void *))(uintptr_t)env->fn_photo_release)(rec);
@@ -1272,7 +1451,7 @@ static void handle_list_photos(const struct sta_env *env, struct sta_state *s, i
             break;
         }
     }
-    if (emitted < max_count) next_cursor = 0u;
+    if (emitted < max_count && out_pos + 384u < HL_IO_BYTES) next_cursor = 0u;
     send_resp(env, s, fd, HL_ST_OK, next_cursor, s->io_buf, out_pos);
 }
 
@@ -1468,7 +1647,7 @@ static void handle_begin_write(const struct sta_env *env, struct sta_state *s, i
         send_resp(env, s, fd, HL_ST_PARAM, 0u, 0, 0u);
         return;
     }
-    if (kind == HL_KIND_CAMS_CFG && total != 364u) {
+    if (kind == HL_KIND_CAMS_CFG && total != 548u && total != 364u) {
         send_resp(env, s, fd, HL_ST_PARAM, 0u, 0, 0u);
         return;
     }
@@ -1801,6 +1980,12 @@ static void handle_grab_lv(const struct sta_env *env, struct sta_state *s, int f
 }
 
 static void handle_lv_jpeg_start(const struct sta_env *env, struct sta_state *s, int fd) {
+    u32 movie_mode = *(const volatile u32 *)(uintptr_t)HL_MOVIE_MODE_RAM;
+    if (movie_mode == 2u) {
+        stop_lv_jpeg_if_active(env, s);
+        send_resp(env, s, fd, HL_ST_STATE, 0x564944u, 0, 0u); /* 'VID' */
+        return;
+    }
     if (!env->fn_lv_prep || !env->fn_lv_start) {
         send_resp(env, s, fd, HL_ST_STATE, 0u, 0, 0u);
         return;
@@ -1822,6 +2007,12 @@ static void handle_lv_jpeg_stop(const struct sta_env *env, struct sta_state *s, 
 }
 
 static void handle_lv_jpeg_grab(const struct sta_env *env, struct sta_state *s, int fd) {
+    u32 movie_mode = *(const volatile u32 *)(uintptr_t)HL_MOVIE_MODE_RAM;
+    if (movie_mode == 2u) {
+        stop_lv_jpeg_if_active(env, s);
+        send_resp(env, s, fd, HL_ST_STATE, 0x564944u, 0, 0u); /* 'VID' */
+        return;
+    }
     if (!env->fn_lv_get_frame) {
         send_resp(env, s, fd, HL_ST_STATE, 0u, 0, 0u);
         return;
@@ -1908,6 +2099,325 @@ static void handle_capture(const struct sta_env *env, struct sta_state *s, int f
     }
 }
 
+static u32 *get_plut_state(const struct sta_env *env) {
+    if (env->fn_plut_get) {
+        return ((u32 *(*)(void))(uintptr_t)env->fn_plut_get)();
+    }
+    return env->ptr_plut_state ? (u32 *)(uintptr_t)env->ptr_plut_state : 0;
+}
+
+static void handle_param_get(const struct sta_env *env, struct sta_state *s, int fd) {
+    u32 out[16];
+    mzero(out, sizeof(out));
+    out[0] = 1u; /* version */
+    u32 *plut = get_plut_state(env);
+    if (plut) {
+        out[1] = plut[0];
+        out[2] = plut[16]; /* ST_STRENGTH = +64 */
+    }
+    if (env->fn_tonemode_get) {
+        u32 *tm = ((u32 *(*)(void))(uintptr_t)env->fn_tonemode_get)();
+        if (tm) out[3] = tm[0];
+    }
+    if (env->fn_face_v2_get) {
+        u32 *fv = ((u32 *(*)(void))(uintptr_t)env->fn_face_v2_get)();
+        if (fv) out[4] = fv[0];
+    }
+    if (env->fn_bird_v1_get) {
+        u32 *bv = ((u32 *(*)(void))(uintptr_t)env->fn_bird_v1_get)();
+        if (bv) out[5] = bv[0];
+    }
+    if (env->fn_setting_get) {
+        u32 (*sget)(u32) = (u32 (*)(u32))(uintptr_t)env->fn_setting_get;
+        u32 base = sget(0x0C2Bu);
+        u32 sub = 0u;
+        if (base == 6u) sub = sget(0x0C3Du);
+        else if (base == 4u) sub = sget(0x0C3Cu);
+        out[6] = base * 100u + sub;
+    }
+    out[7] = (u32)(*(const volatile u8 *)(uintptr_t)HL_FOCUS_MODE_RAM);
+    if (env->fn_live_photo_get) {
+        u32 *lp = ((u32 *(*)(void))(uintptr_t)env->fn_live_photo_get)();
+        if (lp) out[8] = lp[0];
+    }
+    if (env->fn_cam_state_get) {
+        u32 *cs = ((u32 *(*)(void))(uintptr_t)env->fn_cam_state_get)();
+        if (cs) {
+            u32 ctrl = cs[0];
+            u32 aid = ctrl & 0xFFu;
+            out[9] = ((ctrl & 0x200u) == 0u && aid < 64u) ? (aid + 1u) : 0u;
+            out[13] = cs[300 / 4]; /* CS_LEAK_BYTE = 300 */
+        }
+    }
+    if (env->fn_pose_get) {
+        u32 *pg = ((u32 *(*)(void))(uintptr_t)env->fn_pose_get)();
+        if (pg) out[10] = pg[0] <= 30u ? pg[0] : 0u;
+    }
+    /* Fn1/Fn2 7-mode mapping:
+     * 0=stock/None, 1=Sim Cam 2-row strip (sc[3] byte btn == 1), 2=Live Photo toggle (==2),
+     * 3=Video Tone cycle (==3), 4=Portrait Fn (sc[3] byte0 == btn), 5=Zebra (fk[0]==btn), 6=Starlight (fk[3]==btn) */
+    {
+        u32 *fk = env->fn_fnkey_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fnkey_get)() : 0;
+        u32 *sc = env->fn_fn_scene_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)() : 0;
+        u32 sc3 = sc ? sc[3] : 0u;
+        u32 sc_p = sc3 & 0xFFu;
+        u32 ex1 = (sc3 >> 8) & 0xFFu;
+        u32 ex2 = (sc3 >> 16) & 0xFFu;
+        u32 b1 = 0u, b2 = 0u;
+        if (ex1 >= 1u && ex1 <= 3u) b1 = ex1;
+        else if (sc_p == 1u) b1 = 4u;
+        else if (fk && fk[0] == 1u) b1 = 5u;
+        else if (fk && fk[3] == 1u) b1 = 6u;
+        else if (fk && fk[2] == 1u) b1 = 1u;
+
+        if (ex2 >= 1u && ex2 <= 3u) b2 = ex2;
+        else if (sc_p == 2u) b2 = 4u;
+        else if (fk && fk[0] == 2u) b2 = 5u;
+        else if (fk && fk[3] == 2u) b2 = 6u;
+        else if (fk && fk[2] == 2u) b2 = 1u;
+
+        out[11] = b1;
+        out[12] = b2;
+        if (sc) {
+            out[14] = sc[0];
+            out[15] = sc[1];
+        }
+    }
+    mcopy(s->io_buf, out, sizeof(out));
+    send_resp(env, s, fd, HL_ST_OK, 1u, s->io_buf, sizeof(out));
+}
+
+static void handle_param_set(const struct sta_env *env, struct sta_state *s, int fd, u32 param_id, u32 value, u32 plen) {
+    u32 extra[2] = {0u, 0u};
+    if (plen == 8u) {
+        if (!recv_to_buf(env, s, fd, 8u)) return;
+        extra[0] = rd_u32_le(s->io_buf + 0);
+        extra[1] = rd_u32_le(s->io_buf + 4);
+    } else if (plen > 0u) {
+        send_resp(env, s, fd, HL_ST_PARAM, param_id, 0, 0u);
+        return;
+    }
+
+    int ok = 0;
+    switch (param_id) {
+        case 1u: { /* lut_slot 0..32 */
+            u32 *plut = get_plut_state(env);
+            if (plut && value <= 32u) {
+                plut[0] = value;
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+                if (env->fn_plut_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_plut_preview)(plut, value, 1u);
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                ok = 1;
+            }
+            break;
+        }
+        case 2u: { /* lut_strength_idx 0..9 */
+            u32 *plut = get_plut_state(env);
+            if (plut && value <= 9u) {
+                plut[16] = value;
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+                if (env->fn_plut_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_plut_preview)(plut, plut[0], 1u);
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                ok = 1;
+            }
+            break;
+        }
+        case 3u: { /* tone_mode 0..2 */
+            if (env->fn_tonemode_get && value <= 2u) {
+                u32 *tm = ((u32 *(*)(void))(uintptr_t)env->fn_tonemode_get)();
+                if (tm) {
+                    tm[0] = value;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_tonemode_save) ((void (*)(void))(uintptr_t)env->fn_tonemode_save)();
+                    if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                    ok = 1;
+                }
+            }
+            break;
+        }
+        case 4u: { /* face_v2 0..1 */
+            if (env->fn_face_v2_get && value <= 1u) {
+                u32 *fv = ((u32 *(*)(void))(uintptr_t)env->fn_face_v2_get)();
+                if (fv) { fv[0] = value; ok = 1; }
+            }
+            break;
+        }
+        case 5u: { /* bird_v1 0..2 */
+            if (env->fn_bird_v1_get && value <= 2u) {
+                u32 *bv = ((u32 *(*)(void))(uintptr_t)env->fn_bird_v1_get)();
+                if (bv) { bv[0] = value; ok = 1; }
+            }
+            break;
+        }
+        case 6u: { /* af_area_code */
+            if (env->fn_af_area_set) {
+                ((void (*)(u32))(uintptr_t)env->fn_af_area_set)(value);
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                ok = 1;
+            }
+            break;
+        }
+        case 8u: { /* live_photo 0..1 */
+            if (env->fn_live_photo_get && value <= 1u) {
+                u32 *lp = ((u32 *(*)(void))(uintptr_t)env->fn_live_photo_get)();
+                if (lp) {
+                    lp[0] = value;
+                    lp[3] = 0u; /* clear APPLIED so live_tick applies safely on UI thread */
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_live_photo_save) ((void (*)(void))(uintptr_t)env->fn_live_photo_save)();
+                    ok = 1;
+                }
+            }
+            break;
+        }
+        case 9u: { /* active_cam_id: 0=OFF(pause), 1..32=Cloud C01..C32, 33..64=LUT F01..F32 */
+            if (value == 0u) {
+                if (env->fn_cam_pause) {
+                    (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_pause)(0u, 2u);
+                    if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                    ok = 1;
+                }
+            } else if (value <= 64u && env->fn_cam_apply) {
+                (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_apply)(value - 1u, 2u);
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                ok = 1;
+            }
+            break;
+        }
+        case 10u: { /* pose_id: 0=OFF, 1..30=pose 01..30 (immediate display on camera) */
+            if (env->fn_pose_get && value <= 30u) {
+                u32 *pg = ((u32 *(*)(void))(uintptr_t)env->fn_pose_get)();
+                if (pg) {
+                    pg[0] = value;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_pose_save) ((void (*)(void))(uintptr_t)env->fn_pose_save)();
+                    if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                    ok = 1;
+                }
+            }
+            break;
+        }
+        case 13u: { /* film_leak 0..4 */
+            if (env->fn_cam_state_get && value <= 4u) {
+                u32 *cs = ((u32 *(*)(void))(uintptr_t)env->fn_cam_state_get)();
+                if (cs) { cs[300 / 4] = value; ok = 1; }
+            }
+            break;
+        }
+        case 14u: { /* fn_scene recipe (word0/word1) */
+            if (env->fn_fn_scene_get) {
+                u32 *sc = ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)();
+                if (sc) {
+                    sc[0] = (plen == 8u) ? extra[0] : value;
+                    if (plen == 8u) sc[1] = extra[1];
+                    if (env->fn_fn_scene_save) ((void (*)(void))(uintptr_t)env->fn_fn_scene_save)();
+                    ok = 1;
+                }
+            }
+            break;
+        }
+        case 16u: /* fn1_bind 0..6 */
+        case 17u: /* fn2_bind 0..6 */ {
+            if (value <= 6u && (env->fn_fnkey_get || env->fn_fn_scene_get)) {
+                u32 btn = (param_id == 16u) ? 1u : 2u;
+                u32 key = (param_id == 16u) ? 0x1141u : 0x1144u;
+                u32 *fk = env->fn_fnkey_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fnkey_get)() : 0;
+                u32 *sc = env->fn_fn_scene_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)() : 0;
+                if (fk) {
+                    if (fk[0] == btn) fk[0] = 0u;
+                    if (fk[2] == btn) fk[2] = 0u;
+                    if (fk[3] == btn) fk[3] = 0u;
+                }
+                if (sc) {
+                    u32 sc3 = sc[3];
+                    if ((sc3 & 0xFFu) == btn) sc3 &= ~0xFFu;
+                    if (btn == 1u) sc3 &= ~0xFF00u;
+                    else sc3 &= ~0xFF0000u;
+                    if (value >= 1u && value <= 3u) {
+                        sc3 |= (btn == 1u) ? (value << 8) : (value << 16);
+                    } else if (value == 4u) {
+                        sc3 = (sc3 & ~0xFFu) | btn;
+                    }
+                    sc[3] = sc3;
+                }
+                if (fk) {
+                    if (value == 5u) fk[0] = btn;
+                    else if (value == 6u) fk[3] = btn;
+                }
+                if (env->fn_setting_set) {
+                    ((void (*)(u32, u32))(uintptr_t)env->fn_setting_set)(key, 0u);
+                }
+                __asm__ volatile("dmb ish" ::: "memory");
+                if (fk && env->fn_fnkey_save) ((void (*)(void))(uintptr_t)env->fn_fnkey_save)();
+                if (sc && env->fn_fn_scene_save) ((void (*)(void))(uintptr_t)env->fn_fn_scene_save)();
+                ok = 1;
+            }
+            break;
+        }
+        default:
+            break;
+    }
+    send_resp(env, s, fd, ok ? HL_ST_OK : HL_ST_PARAM, param_id, 0, 0u);
+}
+
+static void handle_imenu_get(const struct sta_env *env, struct sta_state *s, int fd) {
+    u8 out[36];
+    mzero(out, sizeof(out));
+    if (env->fn_setting_get) {
+        u32 (*sget)(u32) = (u32 (*)(u32))(uintptr_t)env->fn_setting_get;
+        for (u32 i = 0u; i < 12u; ++i) {
+            out[i] = (u8)(sget(0x1135u + i) & 0xFFu);
+        }
+    }
+    if (env->fn_imenu_state) {
+        u8 *im = ((u8 *(*)(void))(uintptr_t)env->fn_imenu_state)();
+        if (im) {
+            mcopy(out + 12u, im + 28u, 12u); /* page 1 extension overrides (WIM1) */
+            mcopy(out + 24u, im + 4u, 12u);  /* page 2 codes (WIM2) */
+        }
+    }
+    mcopy(s->io_buf, out, sizeof(out));
+    send_resp(env, s, fd, HL_ST_OK, 36u, s->io_buf, sizeof(out));
+}
+
+static void handle_imenu_set(const struct sta_env *env, struct sta_state *s, int fd, u32 plen) {
+    if (plen != 36u) {
+        send_resp(env, s, fd, HL_ST_PARAM, plen, 0, 0u);
+        return;
+    }
+    if (!recv_to_buf(env, s, fd, 36u)) return;
+    u8 req[36];
+    mcopy(req, s->io_buf, 36u);
+    if (env->fn_setting_set) {
+        void (*sset)(u32, u32) = (void (*)(u32, u32))(uintptr_t)env->fn_setting_set;
+        for (u32 i = 0u; i < 12u; ++i) {
+            u8 v = req[i];
+            if (v != 0xFFu && v < 0x40u) {
+                sset(0x1135u + i, (u32)v);
+            }
+        }
+    }
+    if (env->fn_imenu_state) {
+        u8 *im = ((u8 *(*)(void))(uintptr_t)env->fn_imenu_state)();
+        if (im) {
+            for (u32 i = 0u; i < 12u; ++i) {
+                u8 ov = req[12u + i];
+                im[28u + i] = (ov >= 0x50u && ov <= 0x5Au) ? ov : 0u;
+                u8 c2 = req[24u + i];
+                if (c2 < 0x40u || (c2 >= 0x50u && c2 <= 0x5Au)) {
+                    im[4u + i] = c2;
+                }
+            }
+            __asm__ volatile("dmb ish" ::: "memory");
+            if (env->fn_imenu_save1) ((void (*)(void))(uintptr_t)env->fn_imenu_save1)();
+            if (env->fn_imenu_save) ((void (*)(void))(uintptr_t)env->fn_imenu_save)();
+            send_resp(env, s, fd, HL_ST_OK, 36u, 0, 0u);
+            return;
+        }
+    }
+    send_resp(env, s, fd, HL_ST_STATE, 0u, 0, 0u);
+}
+
 static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) {
     u8 hdr_raw[20];
     u32 cmds = 0u;
@@ -1962,6 +2472,7 @@ static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) 
         u32 magic = rd_u32_le(hdr_raw + 0);
         if (magic != HL_REQ_MAGIC) break;
         u16 cmd = (u16)((u16)hdr_raw[4] | ((u16)hdr_raw[5] << 8));
+        u16 flags = (u16)((u16)hdr_raw[6] | ((u16)hdr_raw[7] << 8));
         u32 p0 = rd_u32_le(hdr_raw + 8);
         u32 p1 = rd_u32_le(hdr_raw + 12);
         u32 plen = rd_u32_le(hdr_raw + 16);
@@ -1969,7 +2480,7 @@ static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) 
 
         switch (cmd) {
             case HL_CMD_PING:            handle_ping(env, s, fd); break;
-            case HL_CMD_LIST_PHOTOS:     handle_list_photos(env, s, fd, p0, p1); break;
+            case HL_CMD_LIST_PHOTOS:     handle_list_photos(env, s, fd, flags, p0, p1); break;
             case HL_CMD_READ_THUMB:      handle_read_thumb(env, s, fd, plen); break;
             case HL_CMD_READ_FILE:       handle_read_file(env, s, fd, plen); break;
             case HL_CMD_BEGIN_WRITE:     handle_begin_write(env, s, fd, plen); break;
@@ -1985,6 +2496,10 @@ static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) 
             case HL_CMD_LV_JPEG_GRAB:    handle_lv_jpeg_grab(env, s, fd); break;
             case HL_CMD_AF_DRIVE:        handle_af_drive(env, s, fd); break;
             case HL_CMD_CAPTURE:         handle_capture(env, s, fd, p0); break;
+            case HL_CMD_PARAM_GET:       handle_param_get(env, s, fd); break;
+            case HL_CMD_PARAM_SET:       handle_param_set(env, s, fd, p0, p1, plen); break;
+            case HL_CMD_IMENU_GET:       handle_imenu_get(env, s, fd); break;
+            case HL_CMD_IMENU_SET:       handle_imenu_set(env, s, fd, plen); break;
             case HL_CMD_SHUTDOWN_STA:
                 send_resp(env, s, fd, HL_ST_OK, 0u, 0, 0u);
                 s->stop_req = 1u;

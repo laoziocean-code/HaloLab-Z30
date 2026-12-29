@@ -187,7 +187,7 @@ class LutMenuTest(unittest.TestCase):
         self.assertEqual(fx.call(int(np['functions']['np3_save'], 16) & ~1), 1)
         self.assertEqual(fx.call(self.fn['plut_select'], (5,)), 1)
         fx = self.fixture(fx.files)
-        self.assertEqual((fx.word(lc), fx.word(nc), fx.word(nc + cm.PREVIOUS)), (5, 0, 20))
+        self.assertEqual((fx.word(lc), fx.word(nc), fx.word(nc + cm.PREVIOUS)), (5, 0, cm.CLOUD_BASE + 4))
         core = struct.unpack('<I', fx.u.mem_read(int(np['core_cell'], 16), 4))[0]
         for entry, result in ((12, 4), (4, 1)):
             fx.u.hook_add(UC_HOOK_CODE, lambda uc, a, size, d, v=result: fx.ret(v),

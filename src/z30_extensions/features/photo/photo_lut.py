@@ -163,7 +163,7 @@ ST_SITE = 48
 ST_BUSY = 52
 ST_LOAD_MS = 56
 ST_SHIFT = 60          # 0 (was the chroma bits a reduced table dropped; only the full table is left)
-ST_STRENGTH = 64       # LUT strength: 0=100%, 1=75%, 2=50%, 3=25%
+ST_STRENGTH = 64       # LUT strength: 0=100%, 1=90%, ..., 9=10%
 # Segment times (ms) of the last main image (previews excluded), written with ST_MS: the table
 # check/load (non-zero only when the table was read from the card), the cache clean+invalidate
 # before the kernel, the kernel itself (lookups + strength blending), and the cache clean after.
@@ -761,6 +761,29 @@ def _blend_out(val, ptr, strength, orig, tmp, zero):
     return f'ldr {orig},[{ptr}];' + mix + f'str {orig},[{ptr}],#4;'
 
 
+def _strength_to_w256_asm(idx_reg, out_reg, tmp_reg='r12', zero_is_zero=False):
+    """Map strength index 0..9 -> WEIGHT_256 = (256,230,205,179,154,128,102,77,51,26).
+    Formula: ((10 - idx) * 256 + 5) // 10 matches all 10 entries bit-for-bit.
+    If zero_is_zero=True, idx==0 yields 0 (fast-path sentinel)."""
+    s = (f'cmp {idx_reg},#9;it hi;movhi {idx_reg},#0;'
+         f'rsb {out_reg},{idx_reg},#10;lsls {out_reg},{out_reg},#8;adds {out_reg},{out_reg},#5;'
+         f'mov {tmp_reg},#10;udiv {out_reg},{out_reg},{tmp_reg};')
+    if zero_is_zero:
+        s += f'cmp {idx_reg},#0;it eq;moveq {out_reg},#0;'
+    return s
+
+
+def _nv16_blend_store(val, ptr):
+    """Store blended word (lut=val) to [ptr]+4 using weight w at [sp,#28] via plut_blend_word.
+    Push {r0-r3,lr} BEFORE loading r2 so next-group pixel index in r2 (step(gb, ga)) is never clobbered."""
+    return (
+        f'mov r12,{val};'
+        'push {r0-r3,lr};'
+        f'ldr r2,[sp,#48];ldr r0,[{ptr}];mov r1,r12;bl plut_blend_word;str r0,[{ptr}],#4;'
+        'pop {r0-r3,lr};'
+    )
+
+
 def _apply_nv16_asm():
     """plut_apply_nv16(r0 = desc {yb, cb, w, h, ys, cs, pool, cached, ..., strength @44}): the
     DLTP NV16 kernel, in place on the planes, every strength bit-exact.
@@ -800,9 +823,8 @@ def _apply_nv16_asm():
             + f'bfi {a0},{a1},#8,#8;bfi {a2},{a3},#8,#8;'
             + _uhadd8('r12', a0, a1) + _uhadd8(a1, a2, a3)
             + _pkh(a0, a0, a2) + _pkh(a3, a1, 'r12', top=True) + f'mvn {a3},{a3};'
-            + ('' if strength in (0, 2) else f'movs {a2},#0;')
-            + _blend_out(a0, 'r4', strength, a1, 'r12', a2)
-            + _blend_out(a3, 'r5', strength, a1, 'r12', a2)
+            + (f'str {a0},[r4],#4;str {a3},[r5],#4;' if strength == 0
+               else _nv16_blend_store(a0, 'r4') + _nv16_blend_store(a3, 'r5'))
         )
 
     ga, gb = ('r0', 'r1', 'r2', 'r3'), ('r6', 'r7', 'r9', 'r10')
@@ -812,7 +834,7 @@ def _apply_nv16_asm():
         + f'subs lr,lr,#1;bne {pfx}_s{k};'
         + step(ga, gb, k, False)
         + f'b {pfx}_tail_chk;'
-        for k in (0, 2, 1, 3)
+        for k in (0, 1)
     )
     return (
         f'plut_apply_nv16:push {{r4-r11,lr}};sub sp,#64;'
@@ -821,10 +843,12 @@ def _apply_nv16_asm():
         'ldr r1,[r0,#12];str r1,[sp,#24];'
         'ldr r1,[r0,#16];str r1,[sp,#0];'
         'ldr r1,[r0,#20];str r1,[sp,#4];'
-        'ldr r1,[r0,#44];uxtb r2,r1;str r2,[sp,#28];'
+        'ldr r1,[r0,#44];uxtb r2,r1;'
+        + _strength_to_w256_asm('r2', 'r3', 'r12', zero_is_zero=True)
+        + 'str r3,[sp,#28];'
         # Fast path: 100 % and every row start word-aligned (LDRD / STRD need it); 2 = with PLD
         # (bit 8 of the strength word, KERNEL_PLD).
-        f'movs r2,#0;tst r1,#0xFF;bne {pfx}_nf;ubfx r12,r1,#8,#1;ldr r1,[r0,#0];ldr r3,[r0,#4];orrs r1,r1,r3;'
+        f'movs r2,#0;cmp r3,#0;bne {pfx}_nf;ubfx r12,r1,#8,#1;ldr r1,[r0,#0];ldr r3,[r0,#4];orrs r1,r1,r3;'
         f'ldr r3,[r0,#16];orrs r1,r1,r3;ldr r3,[r0,#20];orrs r1,r1,r3;tst r1,#3;bne {pfx}_nf;adds r2,r12,#1;'
         f'{pfx}_nf:str r2,[sp,#48];'
         f'ldr r8,[r0,#24];{_q16_base("r8")}movs r1,#0;str r1,[sp,#44];'
@@ -847,7 +871,7 @@ def _apply_nv16_asm():
         f'str r4,[sp,#16];str r5,[sp,#20];ldr r0,[sp,#48];cmp r0,#0;bne.w {pfx}_fr;'
         f'ldr lr,[sp,#8];cmp lr,#12;blo {pfx}_tail;'
         'sub lr,lr,#4;lsr lr,lr,#3;' + prep(ga, 0) +
-        f'ldr r12,[sp,#28];cmp r12,#0;beq {pfx}_s0;cmp r12,#2;beq {pfx}_s2;cmp r12,#1;beq {pfx}_s1;b {pfx}_s3;'
+        f'ldr r12,[sp,#28];cmp r12,#0;beq {pfx}_s0;b {pfx}_s1;'
         + loops + _nv16_fast_asm(pfx) +
         f'{pfx}_tail_chk:ldr r9,[sp,#8];ldr r0,[sp,#16];sub r0,r4,r0;subs r9,r9,r0;beq {pfx}_row_end;b {pfx}_col;'
         f'{pfx}_tail:ldr r9,[sp,#8];'
@@ -993,6 +1017,17 @@ def _nv12_store(val, tmp, ptr, strength):
             + _uhsub8(val, tmp, val) + _usub8(val, tmp, val) + st)
 
 
+def _nv12_blend_store(val, ptr):
+    """Store blended halfword (lut=val) to [ptr]+2 using weight w at [sp,#32] via plut_blend_word.
+    Push {r0-r3,lr} BEFORE loading r2 so caller r2 is never clobbered."""
+    return (
+        f'mov r12,{val};'
+        'push {r0-r3,lr};'
+        f'ldr r2,[sp,#52];ldrh r0,[{ptr}];uxth r1,r12;bl plut_blend_word;strh r0,[{ptr}],#2;'
+        'pop {r0-r3,lr};'
+    )
+
+
 def _apply_nv12_asm():
     """plut_apply_nv12(r0 = desc {yb, cb, w, h, ys, cs, pool, ..., strength @44}): the DLTP NV12
     kernel, in place, every strength bit-exact. A group is one 2x2 block (an UV halfword; Y
@@ -1018,8 +1053,8 @@ def _apply_nv12_asm():
             f'ldr {a2},[r8,{a2},lsl #2];ldr {a3},[r8,{a3},lsl #2];'
             + (prep(nxt, 2) if prep_next else '')
             + _nv12_chroma(a0, a1, a2, a3, 'r12')
-            + _nv12_store(a0, a1, 'r4', strength) + _nv12_store(a2, a1, 'lr', strength)
-            + _nv12_store('r12', a1, 'r5', strength)
+            + (f'strh {a0},[r4],#2;strh {a2},[lr],#2;strh r12,[r5],#2;' if strength == 0
+               else _nv12_blend_store(a0, 'r4') + _nv12_blend_store(a2, 'lr') + _nv12_blend_store('r12', 'r5'))
         )
 
     ga, gb = ('r0', 'r1', 'r2', 'r3'), ('r6', 'r7', 'r9', 'r10')
@@ -1029,7 +1064,7 @@ def _apply_nv12_asm():
         + f'ldr r12,[sp,#24];cmp r5,r12;bne {pfx}_s{k};'
         + step(ga, gb, k, False)
         + f'b {pfx}_tail_chk;'
-        for k in (0, 2, 1, 3)
+        for k in (0, 1)
     )
     return (
         'plut_apply_nv12:push {r4-r11,lr};sub sp,#60;'
@@ -1038,7 +1073,9 @@ def _apply_nv12_asm():
         'ldr r1,[r0,#12];str r1,[sp,#36];'
         'ldr r1,[r0,#16];str r1,[sp,#0];'
         'ldr r1,[r0,#20];str r1,[sp,#4];'
-        'ldr r1,[r0,#44];uxtb r1,r1;str r1,[sp,#32];'
+        'ldr r1,[r0,#44];uxtb r1,r1;'
+        + _strength_to_w256_asm('r1', 'r2', 'r12', zero_is_zero=True)
+        + 'str r2,[sp,#32];'
         f'ldr r8,[r0,#24];{_q16_base("r8")}movs r1,#0;str r1,[sp,#52];'
         f'movw r11,#{Q16_K & 0xFFFF};movt r11,#{Q16_K >> 16};'
         f'{pfx}_tile:ldr r0,[sp,#52];ldr r1,[sp,#48];cmp r0,r1;bhs {pfx}_done;'
@@ -1055,7 +1092,7 @@ def _apply_nv12_asm():
         # Blocks of 2 columns: (w - 2) / 4 loop passes of two, one more block, then the rest.
         f'ldr r9,[sp,#8];cmp r9,#6;blo {pfx}_tail;'
         'subs r9,#2;lsrs r9,r9,#2;add r9,r5,r9,lsl #2;str r9,[sp,#24];' + prep(ga, 0) +
-        f'ldr r12,[sp,#32];cmp r12,#0;beq {pfx}_s0;cmp r12,#2;beq {pfx}_s2;cmp r12,#1;beq {pfx}_s1;b {pfx}_s3;'
+        f'ldr r12,[sp,#32];cmp r12,#0;beq {pfx}_s0;b {pfx}_s1;'
         + loops +
         f'{pfx}_tail_chk:ldr r9,[sp,#8];ldr r0,[sp,#16];sub r0,r4,r0;subs r9,r9,r0;beq {pfx}_row_end;mov r12,lr;b {pfx}_col;'
         f'{pfx}_tail:ldr r9,[sp,#8];mov r12,lr;'
@@ -1085,21 +1122,27 @@ def _apply_nv12_asm():
 
 
 def _blend_asm():
-    """Bit-exact SWAR strength blending between original YUV and LUT-mapped YUV (the kernels' pair tails).
+    """Generic 4-byte fixed-point strength blend between original YUV and LUT-mapped YUV.
 
-    plut_blend_word(r0=orig, r1=lut, r2=strength) -> r0 (leaf; preserves r2):
-      half(a, b) = a - floor((a - b) / 2) == (a + b + 1) >> 1 per byte
-      strength 1 (75%): half(lut, half(orig, lut))
-      strength 2 (50%): half(orig, lut)
-      strength 3 (25%): half(orig, half(orig, lut))
+    plut_blend_word(r0=orig, r1=lut, r2=weight_0_256) -> r0 (preserves r2 and callee-saved regs):
+      out[i] = (orig[i] * (256 - w) + lut[i] * w + 128) >> 8
+    Uses Cortex-A7 uxtb16 to process (byte0, byte2) and (byte1, byte3) cleanly.
     """
     return (
-        'plut_blend_word:'
-        + _uhsub8('r12', 'r0', 'r1') + _usub8('r3', 'r0', 'r12') +
-        'cmp r2,#2;beq pbw_50;'
-        'cmp r2,#1;it eq;moveq r0,r1;'
-        + _uhsub8('r12', 'r0', 'r3') + _usub8('r0', 'r0', 'r12') + 'bx lr;'
-        'pbw_50:mov r0,r3;bx lr;'
+        'plut_blend_word:push {r4-r7};'
+        'rsb r4,r2,#256;'
+        # byte0 & byte2
+        + _uxtab16('r3', None, 'r0', 0) + _uxtab16('r12', None, 'r1', 0)
+        + 'uxtb r5,r3;mul r5,r5,r4;uxtb r6,r12;mla r5,r6,r2,r5;adds r5,#128;lsrs r5,r5,#8;'
+        'lsrs r7,r3,#16;mul r7,r7,r4;lsrs r6,r12,#16;mla r7,r6,r2,r7;adds r7,#128;lsrs r7,r7,#8;'
+        'orr r5,r5,r7,lsl #16;'
+        # byte1 & byte3
+        + _uxtab16('r3', None, 'r0', 8) + _uxtab16('r12', None, 'r1', 8)
+        + 'uxtb r6,r3;mul r6,r6,r4;uxtb r7,r12;mla r6,r7,r2,r6;adds r6,#128;lsrs r6,r6,#8;'
+        'lsrs r3,r3,#16;mul r3,r3,r4;lsrs r12,r12,#16;mla r3,r12,r2,r3;adds r3,#128;lsrs r3,r3,#8;'
+        'orr r6,r6,r3,lsl #16;'
+        'orr r0,r5,r6,lsl #8;'
+        'pop {r4-r7};bx lr;'
     )
 
 
@@ -2071,7 +2114,7 @@ def _hook_asm(get, state_offset, mipu_buf=0, track_failure=False):
 
         # Apply the DLTP table in place: kernel 0 NV16, 1 NV12.
         f'no_pre_ci:{c("r0", MS_CLOCK)}ldr r0,[r0];str r0,[sp,#52];'
-        f'ldr r0,[r7,#{ST_STRENGTH}];cmp r0,#3;it hi;movhi r0,#0;'
+        f'ldr r0,[r7,#{ST_STRENGTH}];cmp r0,#9;it hi;movhi r0,#0;'
         + {'off': '', 'on': 'orr r0,r0,#0x100;',
            'ab': f'ldr r1,[r7,#{ST_COUNT}];and r1,r1,#1;orr r0,r0,r1,lsl #8;'}[KERNEL_PLD] +
         'str r0,[sp,#44];'
@@ -2245,7 +2288,7 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         f'{n(get)}cmp r0,#0;beq still_try_np3;'
         f'{c("r1", state_offset)}add r0,r0,r1;'
         f'ldr r1,[r0,#{ST_SLOT}];cmp r1,#0;beq still_try_np3;cmp r1,#{LUT_SLOTS};bhi still_try_np3;'
-        f'ldr r2,[r0,#{ST_STRENGTH}];cmp r2,#3;it hi;movhi r2,#0;'
+        f'ldr r2,[r0,#{ST_STRENGTH}];cmp r2,#9;it hi;movhi r2,#0;'
         'mov r0,r4;mov r1,r5;orr r3,r7,#1;bl plut_mipu_overlay;b still_ret;'
         # Photo LUT OFF: standalone Cloud Color (np3_mipu_buf) at full strength. The two are
         # exclusive, so a chosen LUT slot never lets Cloud Color through (no stacking on a DLTP LUT).
@@ -2302,7 +2345,7 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         f'{n(get)}cmp r0,#0;beq mipu_chk_off;'
         f'{c("r1", state_offset)}add r0,r0,r1;'
         f'ldr r1,[r0,#{ST_SLOT}];cmp r1,#0;beq mipu_chk_off;cmp r1,#{LUT_SLOTS};bhi mipu_chk_off;'
-        f'ldr r2,[r0,#{ST_STRENGTH}];cmp r2,#3;it hi;movhi r2,#0;'
+        f'ldr r2,[r0,#{ST_STRENGTH}];cmp r2,#9;it hi;movhi r2,#0;'
         'mov r0,r4;mov r1,r5;mov r3,r7;bl plut_mipu_overlay;b mipu_ret;'
         # LUT is OFF: check standalone Cloud Color (np3_mipu_buf) first; else restore stock
         # TONE + Y2C from stock_snap if mipu_gen != applied_gen.
@@ -2423,18 +2466,16 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         # When MIPU_FLAG_DIRECT_ISP is set in mipu_buf+4, uses full strength weight and 1.00x
         # chroma gain (no preview mix / trim) so Live View, Video, and Still Capture match 1:1.
         # When is_still (sp+528) is 1, never reads or mutates Live View's stock_snap block.
-        'plut_mipu_overlay:push {r4-r11,lr};sub sp,#544;'
+        'plut_mipu_overlay:push {r4-r11,lr};sub sp,#560;'
         'mov r4,r0;mov r5,r1;and r0,r3,#1;str r0,[sp,#528];bic r6,r3,#1;'
         f'ldrb r0,[r4,#4];{c("r1", stock_snap)}cmp r0,#1;bne ov_k0;{c("r0", STOCK_SNAP_BYTES)}add r1,r1,r0;'
         'ov_k0:str r1,[sp,#536];'
-        # r3 = params: plut_take's copy of mipu_buf (Photo LUT) or np3_mipu_buf (Cloud Color).
-        # Direct-ISP (.NP3 / 1 KiB .YF4) and 64 MiB RGB65 .YF4 (1024 B header) both use calibrated
-        # full-strength RGB65 + HS01 + 1.00x Y2C in Live View; legacy 512 B .YF4 stays on v0.8.1
-        # MP01+HS01 preview mix. Still capture only runs MIPU when MIPU_FLAG_DIRECT_ISP is set.
+        # Map strength index 0..9 -> w in WEIGHT_256 (256..26).
         f'ldr r0,[r6,#4];and r0,r0,#{MIPU_FLAG_DIRECT_ISP | MIPU_FLAG_RGB65};str r0,[sp,#532];'
-        'rsb r2,r2,#4;cmp r0,#0;bne ov_w_ok;'
+        + _strength_to_w256_asm('r2', 'r3', 'r12')
+        + 'mov r2,r3;cmp r0,#0;bne ov_w_ok;'
         f'movs r3,#{PREVIEW_MIX_QUARTERS};mul r2,r2,r3;adds r2,#2;lsrs r2,r2,#2;'
-        'cmp r2,#1;it lo;movlo r2,#1;'
+        'cmp r2,#26;it lo;movlo r2,#26;'
         'ov_w_ok:str r2,[sp,#524];'
 
         # 1. CMAT (3x3 Q10 left-multiply: out = our_cmat * stock_cmat, blended with stock by w/4)
@@ -2455,9 +2496,9 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'ldrsh r2,[r0,#4];ldrsh r3,[r1,#12];mla r11,r2,r3,r11;'
         'add r11,r11,#512;asrs r11,r11,#10;ssat r11,#13,r11;'
         'add r0,r9,r9,lsl #1;add r0,r0,r10;'
-        'ldr r2,[sp,#524];cmp r2,#4;beq cm_st;'
-        'ldrsh r3,[r7,r0,lsl #1];rsb r1,r2,#4;'
-        'mul r11,r11,r2;mla r11,r3,r1,r11;add r11,r11,#2;asrs r11,r11,#2;ssat r11,#13,r11;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq cm_st;'
+        'ldrsh r3,[r7,r0,lsl #1];rsb r1,r2,#256;'
+        'mul r11,r11,r2;mla r11,r3,r1,r11;add r11,r11,#128;asrs r11,r11,#8;ssat r11,#13,r11;'
         'cm_st:strh r11,[sp,r0,lsl #1];'
         'adds r10,#1;cmp r10,#3;blo cm_col;'
         'adds r9,#1;cmp r9,#3;blo cm_row;'
@@ -2494,9 +2535,9 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'ldrh r0,[r12,r1,lsl #1];adds r1,#1;ldrh r1,[r12,r1,lsl #1];'
         'subs r1,r1,r0;mul r1,r1,r2;asrs r1,r1,#12;add r0,r0,r1;'
         'tn_scale:mul r0,r0,r10;add r0,r0,#2048;lsrs r0,r0,#12;'
-        'ldr r2,[sp,#524];cmp r2,#4;beq tn_clamp;'
-        'ldrh r1,[r9,r3,lsl #1];rsb r12,r2,#4;'
-        'mul r0,r0,r2;mla r0,r1,r12,r0;add r0,r0,#2;lsrs r0,r0,#2;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq tn_clamp;'
+        'ldrh r1,[r9,r3,lsl #1];rsb r12,r2,#256;'
+        'mul r0,r0,r2;mla r0,r1,r12,r0;adds r0,#128;lsrs r0,r0,#8;'
         'tn_clamp:cmp r0,r11;it lo;movlo r0,r11;'
         'cmp r0,r10;it hi;movhi r0,r10;'
         'mov r11,r0;strh r0,[sp,r3,lsl #1];'
@@ -2538,9 +2579,9 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'rg_interp:lsrs r1,r0,#6;and r2,r0,#63;'
         'ldrh r0,[r12,r1,lsl #1];adds r1,#1;ldrh r1,[r12,r1,lsl #1];'
         'subs r1,r1,r0;mul r1,r1,r2;adds r1,#32;asrs r1,r1,#6;add r0,r0,r1;'
-        'rg_blend:ldr r2,[sp,#524];cmp r2,#4;beq rg_clamp;'
-        'ldrh r1,[r9,r3,lsl #1];rsb r12,r2,#4;'
-        'mul r0,r0,r2;mla r0,r1,r12,r0;adds r0,#2;lsrs r0,r0,#2;'
+        'rg_blend:ldr r2,[sp,#524];cmp r2,#256;beq rg_clamp;'
+        'ldrh r1,[r9,r3,lsl #1];rsb r12,r2,#256;'
+        'mul r0,r0,r2;mla r0,r1,r12,r0;adds r0,#128;lsrs r0,r0,#8;'
         'rg_clamp:cmp r0,r11;it lo;movlo r0,r11;'
         'movw r1,#4095;cmp r0,r1;it hi;movhi r0,r1;'
         'mov r11,r0;strh r0,[sp,r3,lsl #1];'
@@ -2562,25 +2603,34 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'ldr r0,[sp,#528];cmp r0,#0;bne ov_hsl;'
         f'{cur("r0")}ldr r1,[r0,#{SNAP_APPLIED}];ldr r2,[r0,#{SNAP_GEN}];cmp r1,r2;beq ov_hsl;'
         f'ldr r1,[r0,#{SNAP_FLAGS}];tst r1,#2;beq ov_hsl;add r7,r0,#{SNAP_Y2C_PTRS};'
-        # sp+540 = the 5 Y2C anchors to use: MP01's (blended with the strength below), or at
-        # 75 / 50 / 25 % the YS01 row for it, fitted for that strength, tagged with bit 0 (as is).
+        # sp+540 = the 5 Y2C anchors to use: MP01's (blended with w/256 below), or for w < 256
+        # linearly interpolated across YS01 anchors (256=MP01, 192=row0, 128=row1, 64=row2, 0=1024)
+        # into [sp,#544..553], tagged with bit 0 (use as-is).
         'y2_have:add r0,r6,#0x82;'
-        'ldr r2,[sp,#524];cmp r2,#4;beq y2_src;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq y2_src;'
         f'ldr r1,[r6,#{YS01_OFF}];{c("r3", YS01_MAGIC)}cmp r1,r3;bne y2_src;'
         f'ldr r1,[r6,#{YS01_OFF + 4}];tst r1,#{YS01_FLAG_VALID};beq y2_src;'
-        'rsb r1,r2,#3;movs r3,#10;mul r1,r1,r3;add r0,r6,r1;'
-        f'addw r0,r0,#{YS01_OFF + 8 + 1};'
+        f'addw r10,r6,#{YS01_OFF + 8};'
+        'cmp r2,#192;blo y2_seg2;mov r8,r10;add r9,r6,#0x82;sub r2,r2,#192;b y2_interp;'
+        'y2_seg2:cmp r2,#128;blo y2_seg3;add r8,r10,#10;mov r9,r10;sub r2,r2,#128;b y2_interp;'
+        'y2_seg3:cmp r2,#64;blo y2_seg4;add r8,r10,#20;add r9,r10,#10;sub r2,r2,#64;b y2_interp;'
+        'y2_seg4:movs r8,#0;add r9,r10,#20;'
+        'y2_interp:rsb r3,r2,#64;movs r11,#0;add r12,sp,#544;'
+        'y2_il:movw r0,#1024;cmp r8,#0;beq y2_il_lo;ldrh r0,[r8,r11,lsl #1];'
+        'y2_il_lo:ldrh r1,[r9,r11,lsl #1];mul r0,r0,r3;mla r0,r1,r2,r0;adds r0,#32;lsrs r0,r0,#6;'
+        'strh r0,[r12,r11,lsl #1];adds r11,#1;cmp r11,#5;blo y2_il;'
+        'add r0,sp,#545;'
         'y2_src:str r0,[sp,#540];'
         'movs r8,#0;'    # r8 = bank (0..1)
         'y2_bank:adds r0,r8,#2;ldr r9,[r7,r0,lsl #2];cmp r9,#0;beq y2_next;'
         'ldr r0,[sp,#540];tst r0,#1;bne y2_color;'
         'ldr r0,[r6,#4];tst r0,#2;beq y2_color;'
-        # B&W mode: at 100% zero all 129 words; at <100% scale stock chroma by (4-w)/4!
-        'ldr r2,[sp,#524];cmp r2,#4;bne y2_bw_blend;'
+        # B&W mode: at 100% (w==256) zero all 129 words; at <100% scale stock chroma by (256-w)/256!
+        'ldr r2,[sp,#524];cmp r2,#256;bne y2_bw_blend;'
         'mov r0,sp;movs r1,#0;movs r2,#129;'
         'y2_z:str r1,[r0],#4;subs r2,#1;bne y2_z;b y2_write;'
-        'y2_bw_blend:rsb r2,r2,#4;movs r3,#0;'
-        'y2_bwl:ldrh r0,[r9,r3,lsl #1];mul r0,r0,r2;add r0,r0,#2;lsrs r0,r0,#2;'
+        'y2_bw_blend:rsb r2,r2,#256;movs r3,#0;'
+        'y2_bwl:ldrh r0,[r9,r3,lsl #1];mul r0,r0,r2;adds r0,#128;lsrs r0,r0,#8;'
         'strh r0,[sp,r3,lsl #1];adds r3,#1;movw r1,#257;cmp r3,r1;blo y2_bwl;'
         'movs r0,#0;strh r0,[sp,#514];b y2_write;'
         'y2_color:ldr r10,[sp,#540];bic r10,r10,#1;movs r3,#0;'   # r10 = y2c[0..4], r3 = i (0..256)
@@ -2592,8 +2642,8 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'y2_s5:ldrh r0,[r10,#8];'
         'y2_mul:ldr r1,[sp,#532];cmp r1,#0;bne y2_notrim;'
         f'movw r1,#{PREVIEW_CHROMA_TRIM_Q10};mul r0,r0,r1;add r0,r0,#512;lsrs r0,r0,#10;'
-        'y2_notrim:ldr r2,[sp,#540];tst r2,#1;bne y2_m2;ldr r2,[sp,#524];cmp r2,#4;beq y2_m2;'
-        'rsb r1,r2,#4;lsls r1,r1,#10;mla r0,r0,r2,r1;add r0,r0,#2;lsrs r0,r0,#2;'
+        'y2_notrim:ldr r2,[sp,#540];tst r2,#1;bne y2_m2;ldr r2,[sp,#524];cmp r2,#256;beq y2_m2;'
+        'rsb r1,r2,#256;lsls r1,r1,#10;mla r0,r0,r2,r1;adds r0,#128;lsrs r0,r0,#8;'
         'y2_m2:ldrh r1,[r9,r3,lsl #1];mul r0,r0,r1;add r0,r0,#512;lsrs r0,r0,#10;'
         f'movw r1,#{MIPU_Y2C_MAX};cmp r0,r1;it hi;movhi r0,r1;'
         'strh r0,[sp,r3,lsl #1];adds r3,#1;movw r1,#257;cmp r3,r1;blo y2_i;'
@@ -2619,9 +2669,9 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'movs r8,#0;'                                       # r8 = sector k (0..31)
         f'add r9,r6,#{MIPU_BLOCK_BYTES + 8};'               # r9 = &hs01.sectors[k]
         'hsl_k:ldrsh r10,[r9,#0];ldrsh r11,[r9,#2];'        # r10 = A, r11 = B
-        'ldr r2,[sp,#524];cmp r2,#4;beq hsl_ab_ok;'
-        'rsb r3,r2,#4;lsls r3,r3,#8;mla r10,r10,r2,r3;add r10,r10,#2;asrs r10,r10,#2;'
-        'mul r11,r11,r2;add r11,r11,#2;asrs r11,r11,#2;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq hsl_ab_ok;'
+        'rsb r3,r2,#256;lsls r3,r3,#8;mla r10,r10,r2,r3;adds r10,#128;asrs r10,r10,#8;'
+        'mul r11,r11,r2;adds r11,#128;asrs r11,r11,#8;'
         'hsl_ab_ok:'
         # a' = ssat12((A*a + B*c + 128) >> 8), c' = ssat12((A*c - B*a + 128) >> 8)
         'ldr r0,[sp,#400];ldrsh r0,[r0,r8,lsl #1];'         # a
@@ -2632,8 +2682,8 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'add r3,sp,#128;strh r2,[r3,r8,lsl #1];'
         # e' = ssat12(e + ((E*a + F*c + 128) >> 8))
         'ldrsh r12,[r9,#4];ldrsh r3,[r9,#6];'               # E, F
-        'ldr r2,[sp,#524];cmp r2,#4;beq hsl_ef1;'
-        'mul r12,r12,r2;add r12,r12,#2;asrs r12,r12,#2;mul r3,r3,r2;add r3,r3,#2;asrs r3,r3,#2;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq hsl_ef1;'
+        'mul r12,r12,r2;adds r12,#128;asrs r12,r12,#8;mul r3,r3,r2;adds r3,#128;asrs r3,r3,#8;'
         'hsl_ef1:mul r2,r12,r0;mla r2,r3,r1,r2;add r2,r2,#128;asrs r2,r2,#8;'
         'ldr r0,[sp,#416];ldrsh r0,[r0,r8,lsl #1];add r2,r2,r0;ssat r2,#12,r2;'
         'add r3,sp,#256;strh r2,[r3,r8,lsl #1];'
@@ -2646,8 +2696,8 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         'add r3,sp,#192;strh r2,[r3,r8,lsl #1];'
         # f' = ssat12(f + ((E*b + F*d + 128) >> 8))
         'ldrsh r12,[r9,#4];ldrsh r3,[r9,#6];'
-        'ldr r2,[sp,#524];cmp r2,#4;beq hsl_ef2;'
-        'mul r12,r12,r2;add r12,r12,#2;asrs r12,r12,#2;mul r3,r3,r2;add r3,r3,#2;asrs r3,r3,#2;'
+        'ldr r2,[sp,#524];cmp r2,#256;beq hsl_ef2;'
+        'mul r12,r12,r2;adds r12,#128;asrs r12,r12,#8;mul r3,r3,r2;adds r3,#128;asrs r3,r3,#8;'
         'hsl_ef2:mul r2,r12,r0;mla r2,r3,r1,r2;add r2,r2,#128;asrs r2,r2,#8;'
         'ldr r0,[sp,#420];ldrsh r0,[r0,r8,lsl #1];add r2,r2,r0;ssat r2,#12,r2;'
         'add r3,sp,#320;strh r2,[r3,r8,lsl #1];'
@@ -2673,7 +2723,7 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         f'{c("r1", SNAP_DIAG + 28)}ldr r2,[r0,r1];adds r2,#1;str r2,[r0,r1];'
         f'ov_mk2:ldr r1,[r0,#{SNAP_FLAGS}];tst r1,#1;beq ov_done;'
         f'{c("r1", SNAP_ACK)}ldr r1,[r0,r1];str r1,[r0,#{SNAP_APPLIED}];dmb sy;'
-        'ov_done:add sp,#544;pop {r4-r11,pc};'
+        'ov_done:add sp,#560;pop {r4-r11,pc};'
     )
 
 
@@ -2901,6 +2951,7 @@ def add(plan, downstream=False):
         popup=hex((core_addr + ENTRY_POPUP) | 1),
         popup_state=hex(popup_state),
         table=f'DLTP v{DLTP_VERSION}',
+        core_address=hex(core_addr),
         core_bytes=len(core_code),
         teardown_site=hex(POOL_TEARDOWN),
         teardown_gate=hex(td_addr | 1) + (' (Core pool listener)' if core_owned else ''),

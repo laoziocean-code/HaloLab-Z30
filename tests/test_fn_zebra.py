@@ -599,7 +599,7 @@ class EndToEndTest(unittest.TestCase):
         # 5. Verify STRIP_SETUP_FLAG / STRIP_SETUP_CBS / STRIP_SETUP_TITLE / STRIP_POST_INIT.
         strip_feat = self.report['features']['fn_lut_strip']
         dial_icon_base = int(strip_feat['dial_icon_base'], 16)
-        # Verify the 17 registered PNGs sit in our image table as valid PNG MASKs.
+        # Verify the LUT_COUNT (33) registered PNGs sit in our image table as valid PNG MASKs.
         img_tbl = int(self.report['features']['images']['table'], 16)
         first_img = int(self.report['features']['images']['first_image'], 16)
         for i in range(fls.LUT_COUNT):
@@ -654,14 +654,14 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual((cnt, mode_b, sel, wrap, texts_p, sub_p), (3, 1, 0, 1, 0, expected_sub_p))
         self.assertEqual(struct.unpack('<3H', fixture.u.mem_read(icons_p, 6)),
                          (dial_icon_base, dial_icon_base + 2, dial_icon_base + 5))
-        # Sub-strip 0 (OFF) is hidden (count=0); sub-strips 1..2 show 4 strength levels ("100%".."25%").
+        # Sub-strip 0 (OFF) is hidden (count=0); sub-strips 1..2 show 10 strength levels ("100%".."10%").
         self.assertEqual(struct.unpack('<5I', fixture.u.mem_read(sub_p, 20)), (0, 3, 0, 0, 0))
         for idx in (1, 2):
             scnt, smode, ssel, swrap, sptr = struct.unpack('<5I', fixture.u.mem_read(sub_p + idx * 20, 20))
-            self.assertEqual((scnt, smode, ssel, swrap), (4, 3, 0, 1))
-            ptrs = struct.unpack('<4I', fixture.u.mem_read(sptr, 16))
+            self.assertEqual((scnt, smode, ssel, swrap), (fls.STR_COUNT, 3, 0, 1))
+            ptrs = struct.unpack(f'<{fls.STR_COUNT}I', fixture.u.mem_read(sptr, 4 * fls.STR_COUNT))
             labels = [bytes(fixture.u.mem_read(p, 8)).split(b'\0')[0].decode() for p in ptrs]
-            self.assertEqual(labels, ['100%', '75%', '50%', '25%'])
+            self.assertEqual(labels, [f'{100 - 10 * i}%' for i in range(10)])
         # Wire STRIP_FLAG_ADDR pointers the way 0x1030BE84..0x1030BE92 does, so real 0x1030C750 can run!
         fixture.u.mem_write(fls.STRIP_FLAG_ADDR, bytes([0]))
         fixture.u.mem_write(fls.STRIP_FLAG_ADDR + 0xC, struct.pack('<2I', fls.STRIP_CBS_DST, fls.STRIP_DESC))
@@ -739,52 +739,33 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(fixture.word(plut_state), 2)
         self.assertEqual(events, [('anim', 0x45), ('show_ascii', 1, '02 Fuji Velvia'), ('strip_draw',), ('commit_osd',)])
 
-        # Front dial (Strength, Row 1) while slot 2 is active:
-        # 0x47 (Sub+): 0 (100%) -> 1 (75%), syncs sub[1].sel and sub[2].sel, sets [STRIP_STATE] = 2.
-        events.clear()
-        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x47, 0)), 0xBB)
+        # Front dial (Strength, Row 1, 10 levels 0..9 = 100%..10%) while slot 2 is active:
+        # 0x47 (Sub+): 0 (100%) -> 1 (90%), syncs sub[1].sel and sub[2].sel, sets [STRIP_STATE] = 2.
+        def strength_step(call, args, ret, expected, anim, label):
+            events.clear()
+            self.assertEqual(fixture.call(call, args), ret)
+            self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), expected)
+            self.assertEqual(events, [('anim', anim), ('show_ascii', 1, f'Strength: {label}'),
+                                      ('strip_draw',), ('commit_osd',)])
+            for idx in (1, 2):
+                self.assertEqual(struct.unpack('<I', fixture.u.mem_read(sub_p + idx * 20 + 8, 4))[0], expected)
+
+        strength_step(fz.DIAL_MAP_FN, (0x47, 0), 0xBB, 1, 0x47, '90%')
         self.assertEqual(fixture.word(plut_state), 2)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 1)
-        self.assertEqual(events, [('anim', 0x47), ('show_ascii', 1, 'Strength: 75%'), ('strip_draw',), ('commit_osd',)])
         self.assertEqual(fixture.u.mem_read(fls.STRIP_STATE, 1)[0], 2)
-        self.assertEqual(struct.unpack('<I', fixture.u.mem_read(sub_p + 1 * 20 + 8, 4))[0], 1)
-        self.assertEqual(struct.unpack('<I', fixture.u.mem_read(sub_p + 2 * 20 + 8, 4))[0], 1)
-
-        # Fn2 + Sub+ (0x8C via ACTION_FILTER): 1 (75%) -> 2 (50%).
-        events.clear()
-        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x8C,)), 0)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 2)
-        self.assertEqual(events, [('anim', 0x47), ('show_ascii', 1, 'Strength: 50%'), ('strip_draw',), ('commit_osd',)])
-
-        # Fn1 + Sub+ (0x85 via ACTION_FILTER): 2 (50%) -> 3 (25%).
-        events.clear()
-        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x85,)), 0)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 3)
-        self.assertEqual(events, [('anim', 0x47), ('show_ascii', 1, 'Strength: 25%'), ('strip_draw',), ('commit_osd',)])
-
-        # Fn2 + Sub+ (wrap forward 0x8C): 3 (25%) -> 0 (100%).
-        events.clear()
-        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x8C,)), 0)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 0)
-        self.assertEqual(events, [('anim', 0x47), ('show_ascii', 1, 'Strength: 100%'), ('strip_draw',), ('commit_osd',)])
-
-        # Fn2 + Sub- (wrap backward 0x8D): 0 (100%) -> 3 (25%).
-        events.clear()
-        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x8D,)), 0)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 3)
-        self.assertEqual(events, [('anim', 0x48), ('show_ascii', 1, 'Strength: 25%'), ('strip_draw',), ('commit_osd',)])
-        self.assertEqual(struct.unpack('<I', fixture.u.mem_read(sub_p + 1 * 20 + 8, 4))[0], 3)
-        self.assertEqual(struct.unpack('<I', fixture.u.mem_read(sub_p + 2 * 20 + 8, 4))[0], 3)
-
-        # Fn1 + Sub- (0x86): 3 (25%) -> 2 (50%); plain Sub- (0x48): 2 -> 1 (75%).
-        events.clear()
-        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x86,)), 0)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 2)
-        self.assertEqual(events, [('anim', 0x48), ('show_ascii', 1, 'Strength: 50%'), ('strip_draw',), ('commit_osd',)])
-        events.clear()
-        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x48, 0)), 0xBB)
-        self.assertEqual(fixture.word(plut_state + fls.PLUT_STRENGTH_OFF), 1)
-        self.assertEqual(events, [('anim', 0x48), ('show_ascii', 1, 'Strength: 75%'), ('strip_draw',), ('commit_osd',)])
+        strength_step(fz.ACTION_FILTER, (0x8C,), 0, 2, 0x47, '80%')     # Fn2 + Sub+
+        strength_step(fz.ACTION_FILTER, (0x85,), 0, 3, 0x47, '70%')     # Fn1 + Sub+
+        strength_step(fz.ACTION_FILTER, (0x8D,), 0, 2, 0x48, '80%')     # Fn2 + Sub-
+        strength_step(fz.ACTION_FILTER, (0x86,), 0, 1, 0x48, '90%')     # Fn1 + Sub-
+        strength_step(fz.DIAL_MAP_FN, (0x48, 0), 0xBB, 0, 0x48, '100%')  # plain Sub-
+        # Wrap by compare, never by bit mask: 0 - 1 -> 9 (10%), 9 + 1 -> 0 (100%).
+        strength_step(fz.ACTION_FILTER, (0x8D,), 0, 9, 0x48, '10%')
+        strength_step(fz.ACTION_FILTER, (0x8C,), 0, 0, 0x47, '100%')
+        # Walk every level forward once (no index ever leaves 0..9), then come back to 1 (90%).
+        for level in range(1, 10):
+            strength_step(fz.ACTION_FILTER, (0x8C,), 0, level, 0x47, f'{100 - 10 * level}%')
+        strength_step(fz.ACTION_FILTER, (0x8C,), 0, 0, 0x47, '100%')
+        strength_step(fz.DIAL_MAP_FN, (0x47, 0), 0xBB, 1, 0x47, '90%')
 
         # State 9 combo rear-dial codes via ACTION_FILTER (Fn2 + Main+/Main-, Fn1 + Main+/Main-):
         # Fn2 + Main+ (0x8B) -> slot 5; Fn2 + Main- (0x8A) -> slot 2.
@@ -823,6 +804,129 @@ class EndToEndTest(unittest.TestCase):
         events.clear()
         self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x46, 0)), 0xBB)
         self.assertEqual(events, [('show_ascii', 1, 'OFF'), ('commit_osd',)])
+
+    def test_dial_strip_with_32_luts_stays_inside_the_fnkey_state(self):
+        """A card with every slot LUT01..LUT32 filled: strip_init lays out 33 Row 0 items, 33 icons and
+        33 sub-strips (10 strength tiles each) inside fnkey_get()+16..+STATE_END-1, writes nothing past
+        it, and both dials wrap (LUT 32 <-> OFF, strength 9 <-> 0) without leaving their ranges."""
+        from unicorn.arm_const import UC_ARM_REG_R4
+        from z30_extensions.features.photo import fn_lut_strip as fls, photo_lut as pl
+        from z30_extensions.host.photo_lut import (LUT_SLOTS, MIPU_BLOCK_OFFSET, MIPU_MAGIC, YF4_HEADER_BYTES,
+                                                   YF4_MAGIC, slot_filename)
+        self.assertEqual((fls.LUT_COUNT, fls.STR_COUNT), (LUT_SLOTS + 1, 10))
+        self.assertGreaterEqual(fls.ST_ICONS - fls.ST_SLOTS, fls.LUT_COUNT)
+        self.assertGreaterEqual(fls.ST_SUBS - fls.ST_ICONS, fls.LUT_COUNT * 2)
+        self.assertGreaterEqual(fls.STATE_END, fls.ST_SUBS + fls.LUT_COUNT * 20)
+        self.assertGreaterEqual(fz.PAGE.state_bytes, fls.STATE_END)
+
+        hdr = bytearray(YF4_HEADER_BYTES)
+        struct.pack_into('<4I', hdr, 0, YF4_MAGIC, pl.DLTP_VERSION, YF4_HEADER_BYTES, pl.DLTP_PAYLOAD_BYTES)
+        struct.pack_into('<I', hdr, MIPU_BLOCK_OFFSET, MIPU_MAGIC)
+        files = {f'A:\\Z30\\LUT\\{slot_filename(s)}': bytes(hdr) for s in range(1, LUT_SLOTS + 1)}
+        fixture = self.fixture(files, {0x1144: 9, 0x1141: 9, pl.PICTURE_CONTROL_KEY: 1})
+        fixture.map(0xC18EB000, 0x1000)                  # MS_CLOCK
+        fixture.map(fz.FN1_HOLD_ADDR & ~0xFFF, 0x1000)   # key-hold struct
+        fixture.map(fls.STRIP_DESC & ~0xFFF, 0x1000)     # 0xC2019000..0xC2019FFF
+        fixture.map(0x20006000, 0x3000)
+        for addr in (pl.VG_TARGET, pl.VG_VIEW_KIND, pl.VG_UI_PHASE):
+            fixture.map(addr & ~0xFFF, 0x1000)
+        fixture.u.mem_write(pl.VG_TARGET, bytes([pl.VG_OSD_TARGET]))
+        fixture.u.mem_write(pl.VG_VIEW_KIND, bytes([0]))
+        fixture.u.mem_write(pl.VG_UI_PHASE, bytes([1]))
+        raw_fds = {}
+        def raw_open(u, a, s, d):
+            p = bytes(u.mem_read(u.reg_read(UC_ARM_REG_R0), 32)).split(b'\0')[0].decode()
+            raw_fds[9] = files.get(p)
+            fixture.ret(9 if p in files else 0xFFFFFFFF)
+        def raw_read(u, a, s, d):
+            fd, buf, n, got = (u.reg_read(r) for r in (UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3))
+            data = raw_fds[fd][:n]
+            u.mem_write(buf, data)
+            u.mem_write(got, struct.pack('<I', len(data)))
+            fixture.ret(0)
+        fixture.u.hook_add(UC_HOOK_CODE, raw_open, begin=pl.FS_OPEN, end=pl.FS_OPEN)
+        fixture.u.hook_add(UC_HOOK_CODE, raw_read, begin=pl.FS_READ, end=pl.FS_READ)
+        for addr in (pl.FS_CLOSE, pl.CACHE_CLEAN_INVALIDATE, pl.CACHE_CLEAN, pl.RTOS_SLEEP):
+            fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: fixture.ret(0), begin=addr, end=addr)
+        fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: fixture.ret(1), begin=0x1044FC20, end=0x1044FC20)
+        fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: fixture.ret(u.reg_read(UC_ARM_REG_R0)),
+                           begin=fz.KEY_MAP_FN, end=fz.KEY_MAP_FN)
+        fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: fixture.ret(9), begin=fz.UI_STATE_FN, end=fz.UI_STATE_FN)
+        ticks = []
+        for addr in (fls.STRIP_TICK_FN, fls.STRIP_COMMIT_OSD):
+            fixture.u.hook_add(UC_HOOK_CODE, lambda u, a, s, d: (ticks.append(a), fixture.ret(0)), begin=addr, end=addr)
+
+        feature = self.report['features']['fn_zebra']
+        fixture.call(int(next(r for r in feature['rows'] if r['key'] == 'plut' and r['button'] == 'Fn2')['choose'], 16))
+        hud_tick = int(self.report['features']['photo_lut']['hud_tick'], 16)
+        plut_list = int(self.report['features']['photo_lut_control']['functions']['plut_list'], 16)
+        listed = 0
+        for k in range(64):
+            fixture.u.mem_write(pl.MS_CLOCK, struct.pack('<I', 5000 + 1000 * k))
+            fixture.call(hud_tick)
+            listed = fixture.call(plut_list, (0x20008000,))
+            if listed == fls.LUT_COUNT:
+                break
+        self.assertEqual(listed, fls.LUT_COUNT)
+        self.assertEqual(bytes(fixture.u.mem_read(0x20008000, listed)), bytes(range(fls.LUT_COUNT)))
+
+        plut_state = self.report['features']['photo_lut_control']['state_offset']
+        block = struct.unpack('<I', fixture.u.mem_read(pl.MENU_BLOCK_CELL, 4))[0]
+        base = block + self.report['features']['fn_zebra_control']['state_offset']
+        # Current LUT = slot 32 at 10 % (strength index 9): the last Row 0 / Row 1 entries.
+        plut_abs = block + plut_state
+        fixture.u.mem_write(plut_abs, struct.pack('<I', LUT_SLOTS))
+        fixture.u.mem_write(plut_abs + fls.PLUT_STRENGTH_OFF, struct.pack('<I', 9))
+        head = bytes(fixture.u.mem_read(base, 16))
+        tail = bytes(fixture.u.mem_read(base + fls.STATE_END, 512))
+        fixture.u.mem_write(base + 16, b'\xEE' * (fls.STATE_END - 16))   # stale garbage from older builds
+
+        u = fixture.u
+        u.reg_write(UC_ARM_REG_SP, 0x20007000)
+        u.reg_write(UC_ARM_REG_LR, 0x1030BEC6 | 1)
+        u.reg_write(UC_ARM_REG_R4, fls.STRIP_STATE)
+        h = u.hook_add(UC_HOOK_CODE, lambda uc, a, s, d: uc.emu_stop(), begin=0x1030BEC6, end=0x1030BEC6)
+        try:
+            u.mem_write(fls.STRIP_STATE + 1, bytes([fls.STRIP_TYPE]))
+            u.emu_start(0x1030BEA4 | 1, 0x1030BEC6, count=50000)
+            self.assertEqual(u.reg_read(UC_ARM_REG_PC), 0x1030BEC6)
+        finally:
+            u.hook_del(h)
+
+        self.assertEqual(bytes(u.mem_read(base, 16)), head)
+        self.assertEqual(bytes(u.mem_read(base + fls.STATE_END, 512)), tail)
+        word = lambda off: struct.unpack('<I', u.mem_read(base + off, 4))[0]
+        self.assertEqual((word(fls.ST_COUNT), word(fls.ST_LAST_IDX), word(fls.ST_LAST_STR)), (fls.LUT_COUNT, LUT_SLOTS, 9))
+        self.assertEqual(bytes(u.mem_read(base + fls.ST_SLOTS, fls.LUT_COUNT)), bytes(range(fls.LUT_COUNT)))
+        dial_icon_base = int(self.report['features']['fn_lut_strip']['dial_icon_base'], 16)
+        self.assertEqual(struct.unpack(f'<{fls.LUT_COUNT}H', u.mem_read(base + fls.ST_ICONS, 2 * fls.LUT_COUNT)),
+                         tuple(dial_icon_base + i for i in range(fls.LUT_COUNT)))
+        subs = [struct.unpack('<5I', u.mem_read(base + fls.ST_SUBS + i * 20, 20)) for i in range(fls.LUT_COUNT)]
+        self.assertEqual(subs[0], (0, 3, 0, 0, 0))
+        tiles = subs[1][4]
+        self.assertTrue(all(s == (fls.STR_COUNT, 3, 9, 1, tiles) for s in subs[1:]), subs)
+        cnt, mode_b, sel, wrap, _, icons_p, sub_p = struct.unpack('<I B 3x I I I I I', u.mem_read(fls.STRIP_DESC, 28))
+        self.assertEqual((cnt, mode_b, sel, wrap, icons_p, sub_p),
+                         (fls.LUT_COUNT, 1, LUT_SLOTS, 1, base + fls.ST_ICONS, base + fls.ST_SUBS))
+
+        # Dials in UI State 9 (strip tick / OSD commit are UI frontiers here).
+        fixture.u.mem_write(fz.FN1_HOLD_ADDR, struct.pack('<H', 0))
+        fixture.u.mem_write(fz.FN2_HOLD_ADDR, struct.pack('<H', 0))
+        strength = lambda: fixture.word(plut_state + fls.PLUT_STRENGTH_OFF)
+        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x47, 0)), 0xBB)    # 9 (10%) -> 0 (100%)
+        self.assertEqual((fixture.word(plut_state), strength()), (LUT_SLOTS, 0))
+        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x8D,)), 0)       # 0 -> 9
+        self.assertEqual(strength(), 9)
+        self.assertEqual(fixture.call(fz.ACTION_FILTER, (0x8D,)), 0)       # 9 -> 8
+        self.assertEqual(strength(), 8)
+        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x46, 0)), 0xBB)    # LUT 32 -> OFF (wrap)
+        self.assertEqual(fixture.word(plut_state), 0)
+        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x45, 0)), 0xBB)    # OFF -> LUT 32 (wrap)
+        self.assertEqual(fixture.word(plut_state), LUT_SLOTS)
+        self.assertEqual(fixture.call(fz.DIAL_MAP_FN, (0x45, 0)), 0xBB)    # LUT 32 -> LUT 31
+        self.assertEqual(fixture.word(plut_state), LUT_SLOTS - 1)
+        self.assertEqual(bytes(u.mem_read(base + fls.STATE_END, 512)), tail)
+        self.assertIn(fls.STRIP_TICK_FN, ticks)
 
 
 if __name__ == '__main__':

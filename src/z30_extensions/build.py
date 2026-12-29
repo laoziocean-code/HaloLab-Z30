@@ -35,7 +35,7 @@ FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                       if name not in NEF_FIXED_FEATURES + EXPERIMENTAL_FEATURES + SUPERSEDED_FEATURES)
 # Full flagship bundle: everything in upstream full + HaloLab halation & 15+1 film camera system (without legacy date-stamp).
 HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
-                              if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority', 'date-stamp') + SUPERSEDED_FEATURES)
+                              if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority', 'date-stamp', 'face-v2', 'bird-v1') + SUPERSEDED_FEATURES)
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
@@ -355,8 +355,11 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         if shot_timing:
             from .features.photo import shot_timing as timing
             timing.add(plan)
+    if 'photo-lut' in features and 'halolab-sta' in features:
+        from .features.photo import fn_scene as fn_scene_mod
+        fn_scene_mod.add(plan)
     if any(k in features for k in ('photo-zebra', 'photo-lut', 'starlight')):
-        # Adds "Highlight display" (photo-zebra) and/or "Photo LUT" (Fn+dial) to stock f2 Fn1 / Fn2 lists.
+        # Adds "Highlight display" (photo-zebra), "Photo LUT" (Fn+dial), and/or "Portrait Fn" (fn_scene).
         from .features.photo.fn_zebra import add as add_fn_zebra
         add_fn_zebra(plan)
     if 'film-grain' in features:

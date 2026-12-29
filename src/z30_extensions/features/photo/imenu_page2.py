@@ -102,7 +102,7 @@ EXTENSIONS = (
          slot=BLOCKS['fnkey4'][0], placeholder=0x16),
     dict(key='pose', code=0x58, label='Pose guide', translations=('人像姿势框', '人像姿勢框'),
          slot=BLOCKS['pose_root'][0], placeholder=0x1B),
-    dict(key='film_cam', code=0x59, label='Film Cam', translations=('胶片相机', '膠片相機'),
+    dict(key='film_cam', code=0x59, label='LUT Cam', translations=('LUT 模拟', 'LUT 模擬'),
          slot=BLOCKS['imenu_film'][0], placeholder=0x0E),
     dict(key='live_photo', code=0x5A, label='Live Photo', translations=('实况照片', '實況照片'),
          slot=BLOCKS['live'][0], placeholder=0x0E),
@@ -178,19 +178,19 @@ BORROWS = dict(
     grain=dict(carrier=0x21, kind=0x2E, setting=0x57B, index=0x1D, vkey=0xFE03,
                images=('0', '1', '2', '3', '4')),
     plut=dict(carrier=0x09, kind=0x35, setting=0x1126, index=0x23, vkey=0xFE04,
-              images=tuple(str(k) for k in range(17))),
+              images=tuple(str(k) for k in range(33))),
     soft=dict(carrier=0x06, kind=0x16, setting=0x527, index=0x0B, vkey=0xFE05,
               images=('0', '1', '2', '3', '4', '5', '6')),
     skin=dict(carrier=0x13, kind=0x1A, setting=0x52A, index=0x0E, vkey=0xFE06,
               images=('0', '1', '2', '3')),
     np3=dict(carrier=0x0F, kind=0x21, setting=0x56C, index=0x14, vkey=0xFE07,
-             images=tuple(str(k) for k in range(17))),
+             images=tuple(str(k) for k in range(33))),
     cloud_cam=dict(carrier=0x16, kind=0x06, setting=0x0505, index=0x02, vkey=0xFE08,
-                   images=tuple(str(k) for k in range(17))),
+                   images=tuple(str(k) for k in range(33))),
     pose=dict(carrier=0x00, kind=0x17, setting=0x0528, index=0x0C, vkey=0xFE09,
               images=tuple(str(k) for k in range(7))),
     film_cam=dict(carrier=0x1B, kind=0x1B, setting=0x052F, index=0x0F, vkey=0xFE0A,
-                  images=tuple(str(k) for k in range(17))),
+                  images=tuple(str(k) for k in range(33))),
     live_photo=dict(carrier=0x0E, kind=0x1F, setting=0x0566, index=0x12, vkey=0xFE0B,
                     images=('0', '1')),
 )
@@ -226,7 +226,7 @@ STRIP_CONT_REPAINT = 0x10454218               # (cont, 0x10453AFD) repaint strip
 STRIP_REPAINT_CB = 0x10453AFD
 STRIP_CONSUME = 0x103DFF9E                    # (action: 0 = show, 0x45..0x48 = dial step)
 STRIP_ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3', 'cloud_cam', 'pose', 'film_cam', 'live_photo')
-CAM_PROFILES = 17                             # 0=OFF + 1..16 (Cloud or Film)
+CAM_PROFILES = 33                             # 0=OFF + 1..32 (Cloud or Film; 4 groups x 8 in double-row strip)
 STEPPED = ()                                  # all 6 items use native State-2 dial strips (single or double row)
 GRAIN_STYLES = 5                              # host/film_grain.py STYLES: OFF, FUJI400, HP5, TRIX400, CINE500
 SOFT_MODES = 7                                # 0 OFF, 1..3 White L/M/S, 4..6 Black L/M/S
@@ -335,10 +335,10 @@ LENT_CARRIER, STRIP_EXT, EXT_DESCS = 44, 52, 56
 BADGE_BOX = 56 + len(EXTENSIONS) * 48          # 440: 4 x s16 physical box of last drawn badge
 STRIP_DIRTY = BADGE_BOX + 8                   # dirty bits (0=plut, 1=grain, 2=soft, 3=skin, 4=stamp, 5=np3, 6=cam, 7=pose) flushed on State-2 exit
 STRIP_TW = STRIP_DIRTY + 4                    # widest strip title width since strip opened (space-padding)
-STRIP_CNT = STRIP_TW + 4                      # active bottom-row count in LUT/NP3/CAM strip (1..17)
-STRIP_VALS = STRIP_CNT + 4                    # u8[17] slot numbers in strip (padded to 20 bytes)
-STRIP_BOT_IDS = STRIP_VALS + 20               # u16[17] image IDs in strip (padded to 36 bytes)
-BADGE_PAGE = STRIP_BOT_IDS + 36               # last drawn page (0/1, or 0xFFFFFFFF after in-grid CLEAR)
+STRIP_CNT = STRIP_TW + 4                      # active bottom-row count in LUT/NP3/CAM strip (1..33)
+STRIP_VALS = STRIP_CNT + 4                    # u8[36] slot numbers in strip
+STRIP_BOT_IDS = STRIP_VALS + 36               # u16[36] image IDs in strip
+BADGE_PAGE = STRIP_BOT_IDS + 72               # last drawn page (0/1, or 0xFFFFFFFF after in-grid CLEAR)
 BADGE_TIME = BADGE_PAGE + 4                   # MS_CLOCK of last badge draw
 STRIP_CAM_SEL = BADGE_TIME + 4                # pending Film Camera profile id chosen in State-2 strip
 STATE_BYTES = STRIP_CAM_SEL + 4
@@ -353,13 +353,13 @@ SIZES = dict(imenu_get=128, imenu_build=160, imenu_lookup=64, imenu_labels=512,
              imenu_avail=128, imenu_avail_stock=32, imenu_left=320, imenu_right=320,
              imenu_left_stock=32, imenu_right_stock=48, imenu_badge=416,
              imenu_badge_erase=256, imenu_badge_clear=256, imenu_strip_title=320,
-             imenu_plut_title=96, imenu_plut_text=416,
+             imenu_plut_title=96, imenu_plut_text=576,
              imenu_np3_title=96, imenu_np3_text=416,
              imenu_cam_title=128, imenu_cam_text=512,
              imenu_pose_title=256,
-             imenu_strip_dispatch=3584, imenu_strip_move=512, imenu_strip_exit=640,
-             imenu_strip_dial_step=512,
-             imenu_strip_cb0=2048, imenu_strip_cb1=896, imenu_strip_cb3=256, imenu_strip_cb4=256)
+             imenu_strip_dispatch=4096, imenu_strip_move=768, imenu_strip_exit=768,
+             imenu_strip_dial_step=640,
+             imenu_strip_cb0=2304, imenu_strip_cb1=1408, imenu_strip_cb3=384, imenu_strip_cb4=256)
 # The page badge (card builds with the overlay hook): "1/2" / "2/2" right of the i-menu title
 # (title clear 88..632 x 228..272), drawn after the stock images while the photo grid shows.
 BADGE_X, BADGE_Y, BADGE_W, BADGE_H = 644, 234, 64, 32
@@ -594,6 +594,7 @@ def add(plan):
     carrier_by_code = {cr['code']: cr for cr in carriers}
 
     borrows = []
+    cam_idx_ids_addr = 0
     ext_recs = [struct.pack('<8I', 0, 0, 0, 0, 0, 0, 0, 0)] * len(EXTENSIONS)
     for item in (item for item in items if item['key'] in BORROWS and providers[item['key']]):
         ext_idx = item['code'] - FIRST_EXTENSION
@@ -626,9 +627,17 @@ def add(plan):
             b['top_ids'] = plan.alloc(struct.pack('<3H', *(st_first + k for k in range(3))))
             b['bot_ids'] = plan.alloc(struct.pack('<3H', *(lv_first + k for k in range(3))))
         elif item['key'] == 'plut':
-            str_first = images.register(plan, [(icon_file(f'plut_str_{k}'), images.MASK) for k in range(4)])
-            b['top_ids'] = plan.alloc(struct.pack('<4H', *(str_first + k for k in range(4))))
-            b['bot_ids'] = b['strip_ids']  # OFF, 1..16
+            str_first = images.register(plan, [(icon_file(f'plut_str_{k}'), images.MASK) for k in range(10)])
+            b['top_ids'] = plan.alloc(struct.pack('<10H', *(str_first + k for k in range(10))))
+            b['bot_ids'] = b['strip_ids']  # OFF, 1..32
+        elif item['key'] in ('cloud_cam', 'film_cam'):
+            grp_prefix = 'ccam_grp' if item['key'] == 'cloud_cam' else 'fcam_grp'
+            grp_first = images.register(plan, [(icon_file(f'{grp_prefix}_{k}'), images.MASK) for k in range(5)])
+            b['top_ids'] = plan.alloc(struct.pack('<5H', *(grp_first + k for k in range(5))))
+            if not cam_idx_ids_addr:
+                idx_first = images.register(plan, [(icon_file(f'cam_idx_{k}'), images.MASK) for k in range(8)])
+                cam_idx_ids_addr = plan.alloc(struct.pack('<8H', *(idx_first + k for k in range(8))))
+            b['bot_ids'] = cam_idx_ids_addr  # 1..8 within active group
         elif item['key'] == 'pose':
             pose_top_first = images.register(plan, [(icon_file(f'pose_p{k:02d}'), images.MASK) for k in range(1, 31)])
             groups = []
@@ -973,23 +982,23 @@ def add(plan):
     if 'cloud_cam' in by_key:
         get_cases += f'''movw r12,#{by_key['cloud_cam']['vkey']};cmp r0,r12;bne g_ccam;
             {n(fns['cam']['cam_get'])}cmp r0,#0;beq g_ccam_z;ldr r0,[r0];
-            tst r0,#0x200;bne g_ccam_z;and r0,r0,#0xFF;cmp r0,#15;bhi g_ccam_z;adds r0,#1;pop {{r4,pc}};
+            tst r0,#0x200;bne g_ccam_z;and r0,r0,#0xFF;cmp r0,#31;bhi g_ccam_z;adds r0,#1;pop {{r4,pc}};
             g_ccam_z:movs r0,#0;pop {{r4,pc}};g_ccam:'''
         set_cases += f'''movw r12,#{by_key['cloud_cam']['vkey']};cmp r2,r12;bne s_ccam;
-            push {{r4,lr}};mov r4,r1;cmp r4,#16;bhi s_ccam_ok;
+            push {{r4,lr}};mov r4,r1;cmp r4,#32;bhi s_ccam_ok;
             {n(ensure)}cmp r4,#0;bne s_ccam_on;movs r0,#0;movs r1,#0;{n(fns['cam']['cam_pause'])}b s_ccam_t;
             s_ccam_on:subs r0,r4,#1;movs r1,#0;{n(fns['cam']['cam_apply'])}
             s_ccam_t:mov r0,r4;{fn('imenu_cam_title')}s_ccam_ok:movs r0,#1;pop {{r4,pc}};s_ccam:'''
     if 'film_cam' in by_key:
         get_cases += f'''movw r12,#{by_key['film_cam']['vkey']};cmp r0,r12;bne g_fcam;
             {n(fns['cam']['cam_get'])}cmp r0,#0;beq g_fcam_z;ldr r0,[r0];
-            tst r0,#0x200;bne g_fcam_z;and r0,r0,#0xFF;subs r0,#16;cmp r0,#15;bhi g_fcam_z;adds r0,#1;pop {{r4,pc}};
+            tst r0,#0x200;bne g_fcam_z;and r0,r0,#0xFF;subs r0,#32;cmp r0,#31;bhi g_fcam_z;adds r0,#1;pop {{r4,pc}};
             g_fcam_z:movs r0,#0;pop {{r4,pc}};g_fcam:'''
         set_cases += f'''movw r12,#{by_key['film_cam']['vkey']};cmp r2,r12;bne s_fcam;
-            push {{r4,lr}};mov r4,r1;cmp r4,#16;bhi s_fcam_ok;
+            push {{r4,lr}};mov r4,r1;cmp r4,#32;bhi s_fcam_ok;
             {n(ensure)}cmp r4,#0;bne s_fcam_on;movs r0,#0;movs r1,#0;{n(fns['cam']['cam_pause'])}b s_fcam_t;
-            s_fcam_on:adds r0,r4,#15;movs r1,#0;{n(fns['cam']['cam_apply'])}
-            s_fcam_t:cmp r4,#0;it ne;addne r0,r4,#16;cmp r4,#0;it eq;moveq r0,#0;{fn('imenu_cam_title')}s_fcam_ok:movs r0,#1;pop {{r4,pc}};s_fcam:'''
+            s_fcam_on:adds r0,r4,#31;movs r1,#0;{n(fns['cam']['cam_apply'])}
+            s_fcam_t:cmp r4,#0;it ne;addne r0,r4,#32;cmp r4,#0;it eq;moveq r0,#0;{fn('imenu_cam_title')}s_fcam_ok:movs r0,#1;pop {{r4,pc}};s_fcam:'''
     if 'pose' in by_key:
         get_cases += f'''movw r12,#{by_key['pose']['vkey']};cmp r0,r12;bne g_pose;
             {n(fns['pose']['pose_get'])}cmp r0,#0;beq g_pose_got;ldr r0,[r0];
@@ -1162,8 +1171,17 @@ def add(plan):
                 mov r0,r4;add r12,r5,#{ENTRY_NAME + 1};blx r12;
                 add r1,sp,#3;movs r2,#0;
                 pt_cp:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq pt_len;
-                adds r2,#1;cmp r2,#16;blo pt_cp;movs r3,#0;strb r3,[r1,r2];
+                adds r2,#1;cmp r2,#12;blo pt_cp;movs r3,#0;strb r3,[r1,r2];
                 pt_len:adds r6,r2,#3;
+                {n(fns['plut']['plut_get'])}movs r5,#0;cmp r0,#0;beq pt_pct;
+                ldr r5,[r0,#64];cmp r5,#9;it hi;movhi r5,#0;
+                pt_pct:add r1,sp,r6;rsb r5,r5,#10;movs r2,#10;mul r5,r5,r2;
+                movs r2,#32;strb r2,[r1],#1;adds r6,#1;
+                cmp r5,#100;blo pt_p2;
+                movs r2,#49;strb r2,[r1],#1;movs r2,#48;strb r2,[r1],#1;strb r2,[r1],#1;adds r6,#3;b pt_ps;
+                pt_p2:movs r2,#10;udiv r3,r5,r2;mls r5,r3,r2,r5;
+                adds r3,#48;strb r3,[r1],#1;adds r5,#48;strb r5,[r1],#1;adds r6,#2;
+                pt_ps:movs r2,#37;strb r2,[r1],#1;movs r2,#0;strb r2,[r1];adds r6,#1;
                 pt_pad:mov r0,sp;
                 {c('r1', IMENU)}ldrb r1,[r1,#0];cmp r1,#2;bne pt_put;
                 {fn('imenu_state')}cmp r0,#0;beq pt_raw;mov r7,r0;
@@ -1240,25 +1258,26 @@ def add(plan):
         from ...host import camera_profiles as cp_host
         cam_fallback_slot = by_key['cloud_cam']['slot'] if 'cloud_cam' in by_key else by_key['film_cam']['slot']
         cam_off_ascii = plan.alloc(b'OFF\0')
-        # imenu_cam_title(r0=0..32: 0=OFF, 1..16=Cloud 0..15, 17..32=Film 16..31)
+        # imenu_cam_title(r0=0..64: 0=OFF, 1..32=Cloud 0..31 [C01..C32], 33..64=Film 32..63 [F01..F32])
         codes['imenu_cam_title'] = f'''push {{r4,lr}};mov r4,r0;{fn('imenu_cam_text')}
             cmp r0,#0;beq ct_fb;movw r0,#{PLUT_TITLE_SLOT};{fn('imenu_strip_title')}pop {{r4,pc}};
             ct_fb:movw r0,#{cam_fallback_slot};{fn('imenu_strip_title')}pop {{r4,pc}};'''
         codes['imenu_cam_text'] = f'''push {{r4-r8,lr}};sub sp,#64;mov r4,r0;
             cmp r4,#0;bne ct_on;
-            {c('r0', cam_off_ascii)}mov r1,sp;ldm r0,{{r2}};str r2,[r1];movs r6,#3;b ct_len;
-            ct_on:cmp r4,#32;it hi;movhi r4,#1;subs r4,#1;
-            mov r1,sp;cmp r4,#16;blo ct_num;subs r5,r4,#15;b ct_fmt;
-            ct_num:adds r5,r4,#1;
+            {c('r0', cam_off_ascii)}mov r1,sp;ldm r0,{{r2}};str r2,[r1];movs r2,#3;b ct_len;
+            ct_on:cmp r4,#64;it hi;movhi r4,#1;subs r4,#1;
+            mov r1,sp;cmp r4,#32;blo ct_num;
+            movs r7,#70;strb r7,[r1,#0];subs r5,r4,#31;b ct_fmt;
+            ct_num:movs r7,#67;strb r7,[r1,#0];adds r5,r4,#1;
             ct_fmt:movs r6,#10;udiv r7,r5,r6;mls r8,r7,r6,r5;
-            adds r7,#48;strb r7,[r1,#0];adds r8,#48;strb r8,[r1,#1];movs r7,#32;strb r7,[r1,#2];
+            adds r7,#48;strb r7,[r1,#1];adds r8,#48;strb r8,[r1,#2];movs r7,#32;strb r7,[r1,#3];
             {n(fns['cam']['cam_get'])}cmp r0,#0;beq ct_empty;
             addw r0,r0,#324;movs r6,#{cp_host.CUSTOM_NAME_STRIDE};mla r0,r4,r6,r0;b ct_src;
-            ct_empty:add r1,sp,#3;movs r3,#0;strb r3,[r1,#0];movs r2,#3;b ct_len;
-            ct_src:add r1,sp,#3;movs r2,#0;
+            ct_empty:add r1,sp,#4;movs r3,#0;strb r3,[r1,#0];movs r2,#4;b ct_len;
+            ct_src:add r1,sp,#4;movs r2,#0;
             ct_cp:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq ct_cp_end;
             adds r2,#1;cmp r2,#16;blo ct_cp;movs r3,#0;strb r3,[r1,r2];
-            ct_cp_end:adds r2,#3;
+            ct_cp_end:adds r2,#4;
             ct_len:mov r6,r2;mov r0,sp;
             {c('r1', IMENU)}ldrb r1,[r1,#0];cmp r1,#2;bne ct_put;
             {fn('imenu_state')}cmp r0,#0;beq ct_raw;mov r7,r0;
@@ -1318,9 +1337,13 @@ def add(plan):
     if 'np3' in by_key:
         ds_cases += f"cmp r5,#{by_key['np3']['code']};beq ds_ok;"
     if 'cloud_cam' in by_key:
-        ds_cases += f"cmp r5,#{by_key['cloud_cam']['code']};beq ds_ok;"
+        ds_cases += (f"cmp r5,#{by_key['cloud_cam']['code']};bne ds_ncc;"
+                     f"cmp r4,#0x47;beq ds_ok;cmp r4,#0x48;beq ds_ok;"
+                     f"ldr r0,[r7,#{STRIP_CAM_SEL}];cmp r0,#0;bne ds_ok;b ds_no;ds_ncc:")
     if 'film_cam' in by_key:
-        ds_cases += f"cmp r5,#{by_key['film_cam']['code']};beq ds_ok;"
+        ds_cases += (f"cmp r5,#{by_key['film_cam']['code']};bne ds_nfc;"
+                     f"cmp r4,#0x47;beq ds_ok;cmp r4,#0x48;beq ds_ok;"
+                     f"ldr r0,[r7,#{STRIP_CAM_SEL}];cmp r0,#0;bne ds_ok;b ds_no;ds_nfc:")
     if 'live_photo' in by_key:
         ds_cases += f"cmp r5,#{by_key['live_photo']['code']};beq ds_ok;"
     if 'pose' in by_key:
@@ -1432,18 +1455,21 @@ def add(plan):
                       f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#32;str r0,[r7,#{STRIP_DIRTY}];"
                       f"c0_n_title:mov r0,r4;{fn('imenu_np3_title')}b c0_out;c0_nn:")
     if 'cloud_cam' in by_key:
+        # Bottom row (rear dial / left-right): camera 1..8 (bot_idx r4=0..7) inside active group (top_idx r8=1..4).
         cb0_cases += (f"cmp r6,#{by_key['cloud_cam']['code']};bne c0_ncc;"
-                      f"cmp r4,#16;bhi c0_out;"
-                      f"str r4,[r7,#{STRIP_CAM_SEL}];"
+                      f"cmp r4,#7;bhi c0_out;cmp r8,#0;beq c0_out;cmp r8,#4;bhi c0_out;"
+                      f"subs r1,r8,#1;add r5,r4,r1,lsl #3;adds r5,r5,#1;"
+                      f"str r5,[r7,#{STRIP_CAM_SEL}];"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];bic r0,r0,#256;orr r0,r0,#64;str r0,[r7,#{STRIP_DIRTY}];"
-                      f"mov r0,r4;{fn('imenu_cam_title')}b c0_out;c0_ncc:")
+                      f"mov r0,r5;{fn('imenu_cam_title')}b c0_out;c0_ncc:")
     if 'film_cam' in by_key:
+        # Bottom row (rear dial / left-right): camera 1..8 (bot_idx r4=0..7) inside active group (top_idx r8=1..4).
         cb0_cases += (f"cmp r6,#{by_key['film_cam']['code']};bne c0_nfc;"
-                      f"cmp r4,#16;bhi c0_out;"
-                      f"str r4,[r7,#{STRIP_CAM_SEL}];"
+                      f"cmp r4,#7;bhi c0_out;cmp r8,#0;beq c0_out;cmp r8,#4;bhi c0_out;"
+                      f"subs r1,r8,#1;add r5,r4,r1,lsl #3;adds r5,r5,#1;"
+                      f"str r5,[r7,#{STRIP_CAM_SEL}];"
                       f"ldr r0,[r7,#{STRIP_DIRTY}];bic r0,r0,#64;orr r0,r0,#256;str r0,[r7,#{STRIP_DIRTY}];"
-                      f"cmp r4,#0;it ne;addne r0,r4,#16;cmp r4,#0;it eq;moveq r0,#0;"
-                      f"{fn('imenu_cam_title')}b c0_out;c0_nfc:")
+                      f"adds r0,r5,#32;{fn('imenu_cam_title')}b c0_out;c0_nfc:")
     if 'pose' in by_key:
         # bot_idx 0=OFF, 1..6=category; top_idx r8=0..4=pose inside category.
         cb0_cases += (f"cmp r6,#{by_key['pose']['code']};bne c0_npg;"
@@ -1497,12 +1523,37 @@ def add(plan):
             if plut_core_cell else ''
         )
         cb1_cases += (f"cmp r6,#{by_key['plut']['code']};bne c1_np;"
-                      f"cmp r4,#3;bhi c1_out;{n(fns['plut']['plut_get'])}cmp r0,#0;beq c1_out;mov r5,r0;"
+                      f"cmp r4,#9;bhi c1_out;{n(fns['plut']['plut_get'])}cmp r0,#0;beq c1_out;mov r5,r0;"
                       f"ldr r2,[r7,#{STRIP_CNT}];cmp r2,#0;beq c1_out;{c('r1', STRIP_TOP)}"
                       f"c1_pl:str r4,[r1,#8];adds r1,#20;subs r2,#1;bne c1_pl;"
                       f"ldr r1,[r5,#64];cmp r1,r4;beq c1_out;"
                       f"str r4,[r5,#64];dmb ish;{plut_prev_cb1}"
-                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#1;str r0,[r7,#{STRIP_DIRTY}];b c1_out;c1_np:")
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];orr r0,r0,#1;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"ldr r0,[r5];{fn('imenu_plut_title')}b c1_out;c1_np:")
+    if 'cloud_cam' in by_key:
+        # Top row (front dial / up-down): OFF + 4 groups (r4=0..4), synced across all 8 bottom columns.
+        cb1_cases += (f"cmp r6,#{by_key['cloud_cam']['code']};bne c1_ncc;"
+                      f"cmp r4,#4;bhi c1_out;"
+                      f"{c('r1', STRIP_TOP)}movs r2,#8;"
+                      f"c1_ccl:str r4,[r1,#8];adds r1,#20;subs r2,#1;bne c1_ccl;"
+                      f"movs r5,#0;cmp r4,#0;beq c1_cc_go;"
+                      f"and r2,r8,#7;subs r1,r4,#1;add r5,r2,r1,lsl #3;adds r5,r5,#1;"
+                      f"c1_cc_go:str r5,[r7,#{STRIP_CAM_SEL}];"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];bic r0,r0,#256;orr r0,r0,#64;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"{n(STRIP_REFRESH_DIM)}"
+                      f"mov r0,r5;{fn('imenu_cam_title')}b c1_out;c1_ncc:")
+    if 'film_cam' in by_key:
+        # Top row (front dial / up-down): OFF + 4 groups (r4=0..4), synced across all 8 bottom columns.
+        cb1_cases += (f"cmp r6,#{by_key['film_cam']['code']};bne c1_nfc;"
+                      f"cmp r4,#4;bhi c1_out;"
+                      f"{c('r1', STRIP_TOP)}movs r2,#8;"
+                      f"c1_fcl:str r4,[r1,#8];adds r1,#20;subs r2,#1;bne c1_fcl;"
+                      f"movs r5,#0;cmp r4,#0;beq c1_fc_go;"
+                      f"and r2,r8,#7;subs r1,r4,#1;add r5,r2,r1,lsl #3;adds r5,r5,#1;"
+                      f"c1_fc_go:str r5,[r7,#{STRIP_CAM_SEL}];"
+                      f"ldr r0,[r7,#{STRIP_DIRTY}];bic r0,r0,#64;orr r0,r0,#256;str r0,[r7,#{STRIP_DIRTY}];"
+                      f"{n(STRIP_REFRESH_DIM)}"
+                      f"mov r0,r5;cmp r0,#0;it ne;addne r0,r0,#32;{fn('imenu_cam_title')}b c1_out;c1_nfc:")
     if 'pose' in by_key:
         # Top row: pose 0..4 inside active category (bot_idx r8 in 1..6).
         cb1_cases += (f"cmp r6,#{by_key['pose']['code']};bne c1_npg;"
@@ -1529,10 +1580,16 @@ def add(plan):
     if 'soft' in by_key:
         cb3_cases += (f"cmp r4,#{by_key['soft']['code']};bne c3_ns;"
                       f"{n(fns['soft']['soft_get'])}cmp r0,#0;beq c3_dim;ldr r0,[r0];cmp r0,#0;beq c3_dim;b c3_ok;c3_ns:")
-    codes['imenu_strip_cb3'] = f'''push {{r4,lr}};{fn('imenu_state')}cmp r0,#0;beq c3_ok;ldr r4,[r0,#{STRIP_EXT}];
+    if 'cloud_cam' in by_key:
+        cb3_cases += (f"cmp r4,#{by_key['cloud_cam']['code']};bne c3_ncc;"
+                      f"ldr r0,[r5,#{STRIP_CAM_SEL}];cmp r0,#0;beq c3_dim;b c3_ok;c3_ncc:")
+    if 'film_cam' in by_key:
+        cb3_cases += (f"cmp r4,#{by_key['film_cam']['code']};bne c3_nfc;"
+                      f"ldr r0,[r5,#{STRIP_CAM_SEL}];cmp r0,#0;beq c3_dim;b c3_ok;c3_nfc:")
+    codes['imenu_strip_cb3'] = f'''push {{r4,r5,lr}};{fn('imenu_state')}cmp r0,#0;beq c3_ok;mov r5,r0;ldr r4,[r5,#{STRIP_EXT}];
         {cb3_cases}
-        c3_ok:movs r0,#0;pop {{r4,pc}};
-        c3_dim:movs r0,#1;pop {{r4,pc}};'''
+        c3_ok:movs r0,#0;pop {{r4,r5,pc}};
+        c3_dim:movs r0,#1;pop {{r4,r5,pc}};'''
 
     # imenu_strip_cb4() -> 1 when top row should be dimmed (plut OFF), else 0.
     cb4_cases = ''
@@ -1628,12 +1685,12 @@ def add(plan):
             movs r7,#{b['slot']};b sd_finish;sd_ns:'''
     if 'plut' in by_key:
         b = by_key['plut']
-        # Top: strength 100/75/50/25% (clamp=0); Bottom: OFF + installed LUTs on card (wrap=1,
-        # built from RAM cache via plut_list with zero SD I/O, matching Z5).
+        # Top: strength 100%..10% (10 levels, clamp=0); Bottom: OFF + installed LUTs on card (1..32,
+        # wrap=1, built from RAM cache via plut_list with zero SD I/O, matching Z5).
         sd_branches += f'''cmp r6,#{b['code']};bne sd_np;
             movs r7,#0;movs r8,#0;{n(fns['plut']['plut_get'])}cmp r0,#0;beq sd_p_ls;
             ldr r8,[r0];cmp r8,#{LUT_SLOTS - 1};it hi;movhi r8,#0;
-            ldr r7,[r0,#64];cmp r7,#3;it hi;movhi r7,#0;
+            ldr r7,[r0,#64];cmp r7,#9;it hi;movhi r7,#0;
             sd_p_ls:add r0,r9,#{STRIP_VALS};{n(fns['plut']['plut_list'])}
             cmp r0,#0;bne sd_p_cnt;movs r0,#1;movs r1,#0;strb r1,[r9,#{STRIP_VALS}];
             sd_p_cnt:str r0,[r9,#{STRIP_CNT}];mov r5,r0;
@@ -1646,7 +1703,7 @@ def add(plan):
             movs r0,#3;{n(STRIP_SET_TYPE)}
             {c('r0', f['imenu_strip_cb4'] | 1)}str r0,[sp];
             {c('r0', f['imenu_strip_cb0'] | 1)}{c('r1', f['imenu_strip_cb1'] | 1)}{c('r2', STRIP_CB2_STOCK)}{c('r3', f['imenu_strip_cb3'] | 1)}{n(STRIP_SET_CBS)}
-            {c('r0', STRIP_TOP)}mov r1,r5;movs r2,#4;movs r3,#1;movs r10,#0;{c('r8', b['top_ids'])}
+            {c('r0', STRIP_TOP)}mov r1,r5;movs r2,#10;movs r3,#1;movs r10,#0;{c('r8', b['top_ids'])}
             sd_pl:str r2,[r0,#0];strb r3,[r0,#4];str r7,[r0,#8];str r10,[r0,#12];str r8,[r0,#16];adds r0,#20;subs r1,#1;bne sd_pl;
             movs r0,#0;str r0,[sp];mov r0,r5;movs r1,#1;add r2,r9,#{STRIP_BOT_IDS};{c('r3', STRIP_TOP)}{n(STRIP_SET_ITEMS_2ROW)}
             movs r7,#{b['slot']};b sd_finish;sd_np:'''
@@ -1670,27 +1727,37 @@ def add(plan):
             movw r7,#{b['slot']};b sd_finish;sd_nn:'''
     if 'cloud_cam' in by_key:
         b = by_key['cloud_cam']
+        # Double-row Plan A: Top = OFF + 4 groups (wrap=1, front dial / up-down), Bottom = 1..8 (wrap=1, rear dial / left-right).
         sd_branches += f'''cmp r6,#{b['code']};bne sd_ncc;
-            {n(fns['cam']['cam_get'])}movs r1,#0;cmp r0,#0;beq sd_cc_go;
-            ldr r0,[r0];tst r0,#0x200;bne sd_cc_go;and r0,r0,#0xFF;cmp r0,#15;it ls;addls r1,r0,#1;
-            sd_cc_go:str r1,[r9,#{STRIP_CAM_SEL}];str r1,[sp,#4];
-            movs r0,#{CAM_PROFILES};str r0,[r9,#{STRIP_CNT}];
-            {c('r0', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r1,r2,[r0,#4];str r3,[r0,#12];
-            movs r0,#4;{n(STRIP_SET_TYPE)}
-            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
-            movs r0,#{CAM_PROFILES};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movs r7,#0;movs r8,#0;movs r5,#0;{n(fns['cam']['cam_get'])}cmp r0,#0;beq sd_cc_go;
+            ldr r0,[r0];tst r0,#0x200;bne sd_cc_go;and r0,r0,#0xFF;cmp r0,#31;bhi sd_cc_go;
+            lsrs r7,r0,#3;adds r7,r7,#1;and r8,r0,#7;adds r5,r0,#1;
+            sd_cc_go:str r5,[r9,#{STRIP_CAM_SEL}];str r5,[sp,#4];
+            movs r0,#8;str r0,[r9,#{STRIP_CNT}];
+            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#1;strd r8,r2,[r1,#4];str r3,[r1,#12];
+            movs r0,#3;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb4'] | 1)}str r0,[sp];
+            {c('r0', f['imenu_strip_cb0'] | 1)}{c('r1', f['imenu_strip_cb1'] | 1)}{c('r2', STRIP_CB2_STOCK)}{c('r3', f['imenu_strip_cb3'] | 1)}{n(STRIP_SET_CBS)}
+            {c('r0', STRIP_TOP)}movs r1,#8;movs r2,#5;movs r3,#1;{c('r8', b['top_ids'])}
+            sd_ccl:str r2,[r0,#0];strb r3,[r0,#4];str r7,[r0,#8];str r3,[r0,#12];str r8,[r0,#16];adds r0,#20;subs r1,#1;bne sd_ccl;
+            movs r0,#0;str r0,[sp];movs r0,#8;movs r1,#1;{c('r2', b['bot_ids'])}{c('r3', STRIP_TOP)}{n(STRIP_SET_ITEMS_2ROW)}
             movw r7,#{b['slot']};b sd_finish;sd_ncc:'''
     if 'film_cam' in by_key:
         b = by_key['film_cam']
+        # Double-row Plan A: Top = OFF + 4 groups (wrap=1, front dial / up-down), Bottom = 1..8 (wrap=1, rear dial / left-right).
         sd_branches += f'''cmp r6,#{b['code']};bne sd_nfc;
-            {n(fns['cam']['cam_get'])}movs r1,#0;cmp r0,#0;beq sd_fc_go;
-            ldr r0,[r0];tst r0,#0x200;bne sd_fc_go;and r0,r0,#0xFF;subs r0,#16;cmp r0,#15;it ls;addls r1,r0,#1;
-            sd_fc_go:str r1,[r9,#{STRIP_CAM_SEL}];str r1,[sp,#4];
-            movs r0,#{CAM_PROFILES};str r0,[r9,#{STRIP_CNT}];
-            {c('r0', IMENU + 0x80)}movs r2,#1;movs r3,#0;strd r1,r2,[r0,#4];str r3,[r0,#12];
-            movs r0,#4;{n(STRIP_SET_TYPE)}
-            {c('r0', f['imenu_strip_cb0'] | 1)}movs r1,#0;movs r2,#0;movs r3,#0;str r1,[sp];{n(STRIP_SET_CBS)}
-            movs r0,#{CAM_PROFILES};{c('r1', b['strip_ids'])}movs r2,#0;movs r3,#0;{n(STRIP_SET_ITEMS)}
+            movs r7,#0;movs r8,#0;movs r5,#0;{n(fns['cam']['cam_get'])}cmp r0,#0;beq sd_fc_go;
+            ldr r0,[r0];tst r0,#0x200;bne sd_fc_go;and r0,r0,#0xFF;subs r0,#32;cmp r0,#31;bhi sd_fc_go;
+            lsrs r7,r0,#3;adds r7,r7,#1;and r8,r0,#7;adds r5,r0,#1;
+            sd_fc_go:str r5,[r9,#{STRIP_CAM_SEL}];str r5,[sp,#4];
+            movs r0,#8;str r0,[r9,#{STRIP_CNT}];
+            {c('r1', IMENU + 0x80)}movs r2,#1;movs r3,#1;strd r8,r2,[r1,#4];str r3,[r1,#12];
+            movs r0,#3;{n(STRIP_SET_TYPE)}
+            {c('r0', f['imenu_strip_cb4'] | 1)}str r0,[sp];
+            {c('r0', f['imenu_strip_cb0'] | 1)}{c('r1', f['imenu_strip_cb1'] | 1)}{c('r2', STRIP_CB2_STOCK)}{c('r3', f['imenu_strip_cb3'] | 1)}{n(STRIP_SET_CBS)}
+            {c('r0', STRIP_TOP)}movs r1,#8;movs r2,#5;movs r3,#1;{c('r8', b['top_ids'])}
+            sd_fcl:str r2,[r0,#0];strb r3,[r0,#4];str r7,[r0,#8];str r3,[r0,#12];str r8,[r0,#16];adds r0,#20;subs r1,#1;bne sd_fcl;
+            movs r0,#0;str r0,[sp];movs r0,#8;movs r1,#1;{c('r2', b['bot_ids'])}{c('r3', STRIP_TOP)}{n(STRIP_SET_ITEMS_2ROW)}
             movw r7,#{b['slot']};b sd_finish;sd_nfc:'''
     if 'pose' in by_key:
         b = by_key['pose']
@@ -1716,7 +1783,7 @@ def add(plan):
            if 'np3' in by_key else 'sd_t_cam:')
         + (f"cmp r6,#{by_key['cloud_cam']['code']};bne sd_t_fcam;ldr r0,[sp,#4];{fn('imenu_cam_title')}b sd_t_done;sd_t_fcam:"
            if 'cloud_cam' in by_key else 'sd_t_fcam:')
-        + (f"cmp r6,#{by_key['film_cam']['code']};bne sd_t_pose;ldr r0,[sp,#4];cmp r0,#0;it ne;addne r0,r0,#16;{fn('imenu_cam_title')}b sd_t_done;sd_t_pose:"
+        + (f"cmp r6,#{by_key['film_cam']['code']};bne sd_t_pose;ldr r0,[sp,#4];cmp r0,#0;it ne;addne r0,r0,#32;{fn('imenu_cam_title')}b sd_t_done;sd_t_pose:"
            if 'film_cam' in by_key else 'sd_t_pose:')
         + (f"cmp r6,#{by_key['pose']['code']};bne sd_t_std;ldr r0,[sp,#4];{fn('imenu_pose_title')}b sd_t_done;sd_t_std:"
            if 'pose' in by_key else 'sd_t_std:')
@@ -1768,11 +1835,15 @@ def add(plan):
         )
         sm_cam = (
             (f"cmp r1,#{by_key['cloud_cam']['code']};bne sm_chk_fcam;"
-             f"mov r0,r7;cmp r0,#16;it hi;movhi r0,#0;{fn('imenu_cam_title')}"
+             f"movs r0,#0;cmp r6,#0;beq sm_cc_go;cmp r6,#4;bhi sm_cc_go;"
+             f"and r2,r7,#7;subs r3,r6,#1;add r0,r2,r3,lsl #3;adds r0,r0,#1;"
+             f"sm_cc_go:{fn('imenu_cam_title')}"
              f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}sm_chk_fcam:"
              if 'cloud_cam' in by_key else 'sm_chk_fcam:')
             + (f"cmp r1,#{by_key['film_cam']['code']};bne sm_chk_pose;"
-               f"mov r0,r7;cmp r0,#16;it hi;movhi r0,#0;cmp r0,#0;it ne;addne r0,r0,#16;{fn('imenu_cam_title')}"
+               f"movs r0,#0;cmp r6,#0;beq sm_fc_go;cmp r6,#4;bhi sm_fc_go;"
+               f"and r2,r7,#7;subs r3,r6,#1;add r0,r2,r3,lsl #3;adds r0,r0,#33;"
+               f"sm_fc_go:{fn('imenu_cam_title')}"
                f"pop {{r0-r3,lr}};{back(STRIP_MOVE_DONE)}sm_chk_pose:"
                if 'film_cam' in by_key else 'sm_chk_pose:')
             + (f"cmp r1,#{by_key['pose']['code']};bne sm_done;"
@@ -1819,15 +1890,15 @@ def add(plan):
         flush_cases += (
             f"tst r5,#64;beq se_ncc;ldr r0,[r4,#{STRIP_CAM_SEL}];cmp r0,#0;bne se_cc_on;"
             f"{n(fns['cam']['cam_get'])}cmp r0,#0;beq se_ncc;ldr r1,[r0];tst r1,#0x200;bne se_ncc;"
-            f"and r1,r1,#0xFF;cmp r1,#15;bhi se_ncc;movs r0,#0;movs r1,#2;{n(fns['cam']['cam_pause'])}b se_ncc;"
+            f"and r1,r1,#0xFF;cmp r1,#31;bhi se_ncc;movs r0,#0;movs r1,#2;{n(fns['cam']['cam_pause'])}b se_ncc;"
             f"se_cc_on:subs r0,r0,#1;movs r1,#2;{n(fns['cam']['cam_apply'])}se_ncc:"
         )
     if 'film_cam' in by_key:
         flush_cases += (
             f"tst r5,#256;beq se_nfc;ldr r0,[r4,#{STRIP_CAM_SEL}];cmp r0,#0;bne se_fc_on;"
             f"{n(fns['cam']['cam_get'])}cmp r0,#0;beq se_nfc;ldr r1,[r0];tst r1,#0x200;bne se_nfc;"
-            f"and r1,r1,#0xFF;subs r1,#16;cmp r1,#15;bhi se_nfc;movs r0,#0;movs r1,#2;{n(fns['cam']['cam_pause'])}b se_nfc;"
-            f"se_fc_on:adds r0,r0,#15;movs r1,#2;{n(fns['cam']['cam_apply'])}se_nfc:"
+            f"and r1,r1,#0xFF;subs r1,#32;cmp r1,#31;bhi se_nfc;movs r0,#0;movs r1,#2;{n(fns['cam']['cam_pause'])}b se_nfc;"
+            f"se_fc_on:adds r0,r0,#31;movs r1,#2;{n(fns['cam']['cam_apply'])}se_nfc:"
         )
     if 'pose' in by_key:
         flush_cases += f"tst r5,#128;beq se_npg;{n(fns['pose']['pose_save'])}se_npg:"
@@ -1924,6 +1995,6 @@ def add(plan):
         flip='up on the top row / down on the bottom row of the photo i menu and the f1 grid',
         page1_items='extension items on page 1 too (WIM1), the stock setting keeps its item',
         always_available=hex(AVAIL[0]), lut_picker=False,
-        double_row_strips=['grain', 'soft', 'plut', 'stamp'],
+        double_row_strips=['grain', 'soft', 'plut', 'stamp', 'cloud_cam', 'film_cam', 'pose'],
         badge=(dict(box=[BADGE_X, BADGE_Y, BADGE_W, BADGE_H], text=['1/2', '2/2']) if overlay else None),
         stock_setting_written=False, camera_verified=False)

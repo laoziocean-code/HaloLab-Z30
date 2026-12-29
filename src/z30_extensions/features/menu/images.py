@@ -62,7 +62,7 @@ def install(plan):
         ldr.w r12,={IMAGE_CLAMP | 1}; blx r12;
         ldr r1,[r5]; {remap}
         ldr r2,={RESOURCES}; ldr r2,[r2,#0x28];
-        movw r3,#{FIRST_IMAGE}; subs r0,r1,r3; blo lookup; cmp r0,#{len(images)}; bhs lookup;
+        movw r3,#{FIRST_IMAGE}; subs r0,r1,r3; blo lookup; movw r3,#{len(images)}; cmp r0,r3; bhs lookup;
         mov r1,r0; ldr r2,={table};
         lookup: add.w r1,r1,r1,lsl #2; add.w r2,r2,r1,lsl #2;
         ldrb r1,[r2]; strb r1,[r4]; ldrb r1,[r2,#1]; strb r1,[r4,#1];

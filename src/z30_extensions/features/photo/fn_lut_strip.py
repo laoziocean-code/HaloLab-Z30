@@ -12,22 +12,24 @@ Picture Control) using dedicated unused IDs so no stock Fn function is borrowed 
   - STRIP_TYPE = 0x19 (stock 0x00..0x18, mapped in 0x10310120 when entering UI State 9)
 
 Two-row layout & dial controls while Fn1/Fn2 (assigned to Photo LUT) is active:
-  - Top row (Row 0, rear-dial icon 0x1082): active SD-card Photo LUTs (OFF + 01..16, 64x32 MASK
+  - Top row (Row 0, rear-dial icon 0x1082): active SD-card Photo LUTs (OFF + 01..32, 64x32 MASK
     icons), scrolled by the rear / main command dial (0x45/0x46, 0x83/0x84, 0x8A/0x8B, ...).
-  - Bottom row (Row 1, front-dial icon 0x1081): LUT strength ("100%", "75%", "50%", "25%", native
+  - Bottom row (Row 1, front-dial icon 0x1081): LUT strength ("100%", "90%", ..., "10%", native
     mode-3 ASCII tiles; hidden when LUT is OFF), scrolled by the front / sub-command dial
-    (0x47/0x48, 0x85/0x86, 0x8C/0x8D, ...).
+    (0x47/0x48, 0x85/0x86, 0x8C/0x8D, ...), wrapping 0 <-> 9 by compare (never a bit mask).
   - Bottom caption bar: starts on centered "Photo LUT" (widget 0x100, style 101); turning either
     dial hides widget 0x100 and displays the LUT name ("OFF" / "01 <name>" / "LUT NN") or
     "Strength: 100%" via 0x1030CEAC.
 
-Mutable runtime state lives in writable heap RAM at fnkey_get() + 16..+431 (reserved by
-fn_zebra.prepare()), so both flash (ROM) builds and card (WL.PATCH) builds are ROM-write-free.
+Mutable runtime state lives in writable heap RAM at fnkey_get() + 16..+STATE_END-1 (reserved by
+fn_zebra.prepare() via state_bytes=STATE_END), so both flash (ROM) builds and card (WL.PATCH)
+builds are ROM-write-free.
 """
 from importlib.resources import files
 import struct
 
 from ...assembly import assemble, constant as c, invoke as n, jump
+from ...host.photo_lut import LUT_SLOTS
 from ..menu import images
 
 # Dedicated unused IDs across the Fn+dial -> 0x1A0B -> UI State 9 pipeline.
@@ -35,19 +37,41 @@ BIND_MODE = 0x19
 UI_MODE = 0x18
 STRIP_1A0B = 0x17
 STRIP_TYPE = 0x19
-LUT_COUNT = 17  # OFF (slot 0) + LUT01..LUT16
-STR_COUNT = 4   # 100%, 75%, 50%, 25%
+LUT_COUNT = LUT_SLOTS + 1  # OFF (slot 0) + LUT01..LUT32 = 33 (plut_list writes up to this many bytes)
+# photo_lut ST_STRENGTH 0..9 = 100%, 90%, ..., 10%. NOT a power of two: step with compare + wrap.
+STR_LABELS = tuple(f'{100 - 10 * i}%' for i in range(10))
+STR_COUNT = len(STR_LABELS)
 PLUT_STRENGTH_OFF = 64  # photo_lut_ui.STRENGTH offset inside plut_get()
 
-# Writable RAM layout relative to fnkey_get() (432 bytes total: +16..+431, reserved +448).
-ST_COUNT = 16     # u32: number of items currently on Row 0 (1..17)
+
+def _align4(value):
+    return (value + 3) & ~3
+
+
+# Writable RAM layout relative to fnkey_get() (+0..+15 belong to fn_zebra's WL-FNKEY.CFG record:
+# +0 zebra, +4 fd, +8 plut, +12 starlight). Every array is sized from LUT_COUNT so a fully loaded
+# card (32 LUTs) can never spill out of the reserved state block.
+ST_COUNT = 16     # u32: number of items currently on Row 0 (1..LUT_COUNT)
 ST_LAST_IDX = 20  # u32: last Row 0 (LUT) index pushed to the strip widget
 ST_LAST_DIR = 24  # s32: +1 or -1 from the most recent LUT dial step (0 = none)
-ST_LAST_STR = 28  # u32: last Row 1 (Strength) index pushed to the strip widget (0..3)
+ST_LAST_STR = 28  # u32: last Row 1 (Strength) index pushed to the strip widget (0..STR_COUNT-1)
 ST_STR_DIR = 32   # s32: +1 or -1 from the most recent Strength dial step (0 = none)
-ST_SLOTS = 36     # u8[20]: slot numbers filled by plut_list (slots[0] == 0)
-ST_ICONS = 56     # u16[18]: registered image IDs (dial_icon_base + slots[i])
-ST_SUBS = 92      # 17 * 20 = 340 bytes: native sub-strip descriptors (ends at 432)
+ST_SLOTS = 36                                    # u8[LUT_COUNT]: slots from plut_list (slots[0] == 0)
+ST_ICONS = ST_SLOTS + _align4(LUT_COUNT)         # u16[LUT_COUNT]: dial_icon_base + slots[i]
+ST_SUBS = ST_ICONS + _align4(LUT_COUNT * 2)      # LUT_COUNT * 20: native sub-strip descriptors
+ST_CAM_MODE = ST_SUBS + LUT_COUNT * 20           # u32: 0 = Photo LUT strip, 1 = Unified Sim Cam strip
+ST_CAM_LATCHED = ST_CAM_MODE + 4                 # u32: 1 = opened by single Fn click (stays open until OK/half-press/Fn)
+ST_CAM_GRP = ST_CAM_MODE + 8                     # u32: 0 = OFF, 1..4 = Cloud groups, 5..8 = LUT groups
+ST_CAM_IDX = ST_CAM_MODE + 12                    # u32: 0..7 = camera 1..8 inside active group
+ST_CAM_DIRTY = ST_CAM_MODE + 16                  # u32: 1 = selection changed while strip open
+STATE_END = ST_CAM_MODE + 20                     # first byte past the strip state (820 for 33)
+
+CAM_GRP_COUNT = 9                                # OFF + 4 Cloud groups + 4 LUT groups
+CAM_IDX_COUNT = 8                                # 01..08 inside each group
+CAM_IDX_LABELS = tuple(f'{i:02d}' for i in range(1, 9))
+CAM_NAMES_OFFSET = 324                           # CS_NAMES_BUF byte offset inside cam_state
+CAM_NAME_STRIDE = 20                             # CUSTOM_NAME_STRIDE
+SHUTTER_HALF_RAM = 0xC237F680                    # byte == 1 while shutter half-pressed
 
 # Stock RAM / ROM addresses (Nikon Z30 C 1.20).
 UI_MODES_STATE = 0xC2588E6C   # +2 = active ui_mode byte
@@ -98,12 +122,14 @@ HOOKS = dict(
 )
 
 SIZES = dict(
-    strip_init=480,
-    strip_update=320,
-    strip_name_cb=320,
-    strip_str_name_cb=192,
+    strip_init=768,
+    strip_update=480,
+    strip_name_cb=512,
+    strip_str_name_cb=320,
+    open_cam_strip=128,
+    close_cam_strip=256,
     h_mode_to_ui=64,
-    h_ui_notify=96,
+    h_ui_notify=160,
     h_ui_apply_1a0b=96,
     h_strip_map_1a0b=96,
     h_strip_setup_flag=80,
@@ -122,8 +148,13 @@ def check_stock(im):
             raise ValueError(f'Unexpected stock code at Photo LUT dial strip hook {name} ({site:#x})')
 
 
-def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_slot):
-    """Install the 17 dial strip icons, 2-row strip callbacks, and 11 UI State 9 hooks."""
+def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_slot,
+        cam_ctrl=None):
+    """Install the LUT_COUNT dial strip icons, 2-row strip callbacks, and 11 UI State 9 hooks.
+
+    When cam_ctrl (camera_profile_control) is present, also supports single-click Fn launching
+    a latched unified Sim-Cam 2-row strip (Row 0 = OFF + 4 Cloud + 4 LUT groups, Row 1 = 01..08).
+    """
     im = plan.image
     check_stock(im)
 
@@ -133,9 +164,29 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
     dial_icon_base = images.register(plan, dial_pngs)
     fallback_icon = plan.alloc(struct.pack('<H', dial_icon_base))
     fallback_sub = plan.alloc(struct.pack('<5I', 0, 3, 0, 0, 0))
-    str_tile_ptrs = plan.alloc(struct.pack('<4I', *(plan.alloc(s) for s in (b'100%\0', b'75%\0', b'50%\0', b'25%\0'))))
-    str_cap_ptrs = plan.alloc(struct.pack('<4I', *(plan.alloc(s) for s in (
-        b'Strength: 100%\0', b'Strength: 75%\0', b'Strength: 50%\0', b'Strength: 25%\0'))))
+    str_tile_ptrs = plan.alloc(struct.pack(f'<{STR_COUNT}I', *(plan.alloc(f'{s}\0'.encode()) for s in STR_LABELS)))
+    str_cap_ptrs = plan.alloc(struct.pack(f'<{STR_COUNT}I', *(plan.alloc(f'Strength: {s}\0'.encode())
+                                                              for s in STR_LABELS)))
+
+    has_cam = bool(cam_ctrl and 'functions' in cam_ctrl and 'cam_get' in cam_ctrl['functions'] and 'ops_cell' in cam_ctrl)
+    cam_grp_icon_base = 0
+    cam_idx_tile_ptrs = 0
+    cam_get_fn = 0
+    cam_ops_cell = 0
+    if has_cam:
+        cam_grp_pngs = [
+            (platform_dir.joinpath(f'imenu_icon_ccam_grp_{i}.png').read_bytes(), images.MASK)
+            for i in range(5)
+        ] + [
+            (platform_dir.joinpath(f'imenu_icon_fcam_grp_{i}.png').read_bytes(), images.MASK)
+            for i in range(1, 5)
+        ]
+        cam_grp_icon_base = images.register(plan, cam_grp_pngs)
+        cam_idx_tile_ptrs = plan.alloc(
+            struct.pack(f'<{CAM_IDX_COUNT}I', *(plan.alloc(f'{s}\0'.encode()) for s in CAM_IDX_LABELS))
+        )
+        cam_get_fn = int(cam_ctrl['functions']['cam_get'], 16) & ~1
+        cam_ops_cell = int(cam_ctrl['ops_cell'], 16)
 
     f = {name: plan.alloc(bytes(size)) for name, size in SIZES.items()}
     ext = lambda table, name: n(int(table[name], 16))
@@ -144,13 +195,44 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
 
     codes = {}
 
-    # strip_init(): keep stock Row 0 / Row 1 dial icons (rear/main dial = LUT on top, front/sub dial
-    # = Strength on bottom, matching stock Fn strips and i-menu), populate RAM strip_state & STRIP_DESC.
+    cam_init_branch = ''
+    if has_cam:
+        cam_init_branch = f'''ldr r0,[r4,#{ST_CAM_MODE}];cmp r0,#1;bne si_plut_mode;
+            {c('r0', STRIP_ROW0_GEO)}movw r1,#{DIAL_ICON_REAR};strh r1,[r0,#0xc];
+            {c('r0', STRIP_ROW1_GEO)}movw r1,#{DIAL_ICON_FRONT};strh r1,[r0,#0xc];
+            movs r8,#0;movs r9,#0;{n(cam_get_fn)}cmp r0,#0;beq si_cam_got;
+            ldr r1,[r0];tst r1,#0x200;bne si_cam_got;
+            and r1,r1,#0xff;cmp r1,#63;bhi si_cam_got;
+            lsrs r8,r1,#3;adds r8,r8,#1;and r9,r1,#7;
+            si_cam_got:
+            movs r5,#{CAM_GRP_COUNT};add r7,r4,#{ST_ICONS};movs r6,#0;{c('r2', cam_grp_icon_base)}
+            si_cic:add r0,r2,r6;strh r0,[r7,r6,lsl #1];adds r6,#1;cmp r6,r5;blo si_cic;
+            add r0,r4,#{ST_SUBS};movs r6,#0;{c('r3', cam_idx_tile_ptrs)}
+            si_csub:cmp r6,#0;bne si_csact;
+            movs r1,#0;movs r2,#3;str r1,[r0,#0];str r2,[r0,#4];str r1,[r0,#8];str r1,[r0,#12];str r1,[r0,#16];
+            b si_csnx;
+            si_csact:movs r1,#{CAM_IDX_COUNT};movs r2,#3;str r1,[r0,#0];str r2,[r0,#4];str r9,[r0,#8];
+            movs r1,#1;str r1,[r0,#12];str r3,[r0,#16];
+            si_csnx:adds r0,#20;adds r6,#1;cmp r6,r5;blo si_csub;
+            str r5,[r4,#{ST_COUNT}];str r8,[r4,#{ST_LAST_IDX}];str r9,[r4,#{ST_LAST_STR}];
+            str r8,[r4,#{ST_CAM_GRP}];str r9,[r4,#{ST_CAM_IDX}];
+            movs r0,#0;str r0,[r4,#{ST_LAST_DIR}];str r0,[r4,#{ST_STR_DIR}];str r0,[r4,#{ST_CAM_DIRTY}];
+            {c('r0', STRIP_DESC)}
+            str r5,[r0,#0];movs r1,#1;strb r1,[r0,#4];str r8,[r0,#8];
+            movs r1,#1;str r1,[r0,#0xc];movs r1,#0;str r1,[r0,#0x10];
+            add r2,r4,#{ST_ICONS};str r2,[r0,#0x14];
+            add r2,r4,#{ST_SUBS};str r2,[r0,#0x18];
+            add sp,#4;pop {{r4-r9,pc}};
+            si_plut_mode:movs r0,#0;str r0,[r4,#{ST_CAM_MODE}];str r0,[r4,#{ST_CAM_LATCHED}];'''
+
+    # strip_init(): keep stock Row 0 / Row 1 dial icons (or front=Group / rear=Cam in Sim-Cam mode),
+    # populate RAM strip_state & STRIP_DESC.
     codes['strip_init'] = f'''push {{r4-r9,lr}};sub sp,#4;
-        {c('r0', STRIP_ROW0_GEO)}movw r1,#{DIAL_ICON_REAR};strh r1,[r0,#0xc];
-        {c('r0', STRIP_ROW1_GEO)}movw r1,#{DIAL_ICON_FRONT};strh r1,[r0,#0xc];
         {ext(menu, 'ensure')}
         {ext(control, 'fnkey_get')}mov r4,r0;cmp r4,#0;beq si_fallback;
+        {cam_init_branch}
+        {c('r0', STRIP_ROW0_GEO)}movw r1,#{DIAL_ICON_REAR};strh r1,[r0,#0xc];
+        {c('r0', STRIP_ROW1_GEO)}movw r1,#{DIAL_ICON_FRONT};strh r1,[r0,#0xc];
         add r0,r4,#{ST_SLOTS};{ext(plut_fns, 'plut_list')}mov r5,r0;
         cmp r5,#0;bne si_hi;movs r0,#0;strb r0,[r4,#{ST_SLOTS}];movs r5,#1;
         si_hi:cmp r5,#{LUT_COUNT};it hi;movhi r5,#{LUT_COUNT};
@@ -187,10 +269,29 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
         {c('r2', fallback_sub)}str r2,[r0,#0x18];
         add sp,#4;pop {{r4-r9,pc}};'''
 
-    # strip_update(r0 = info_buf) -> 1 if Row 0 (LUT) or Row 1 (Strength) changed, else 0.
-    # Clears the unused dial delta word so stale prop 5/6 values never interfere.
+    cam_upd_branch = ''
+    if has_cam:
+        cam_upd_branch = f'''ldr r0,[r5,#{ST_CAM_MODE}];cmp r0,#1;bne su_plut_mode;
+            ldr r7,[r5,#{ST_CAM_GRP}];ldr r2,[r5,#{ST_LAST_IDX}];cmp r2,r7;beq su_cidx;
+            ldr r3,[r5,#{ST_LAST_DIR}];str r3,[r4,#0];
+            movs r0,#0;str r0,[r4,#4];str r0,[r5,#{ST_LAST_DIR}];
+            movs r0,#1;strb r0,[r4,#8];
+            strb r2,[r4,#0x1c];strb r7,[r4,#0x1e];movs r0,#{CAM_GRP_COUNT};strb r0,[r4,#0x20];
+            str r7,[r5,#{ST_LAST_IDX}];
+            movs r0,#1;pop {{r4-r8,pc}};
+            su_cidx:ldr r2,[r5,#{ST_CAM_GRP}];cmp r2,#0;beq su_no;
+            ldr r7,[r5,#{ST_CAM_IDX}];ldr r2,[r5,#{ST_LAST_STR}];cmp r2,r7;beq su_no;
+            ldr r3,[r5,#{ST_STR_DIR}];movs r0,#0;str r0,[r4,#0];str r3,[r4,#4];str r0,[r5,#{ST_STR_DIR}];
+            movs r0,#2;strb r0,[r4,#8];
+            strb r2,[r4,#0x1c];strb r7,[r4,#0x1e];movs r0,#{CAM_IDX_COUNT};strb r0,[r4,#0x20];
+            str r7,[r5,#{ST_LAST_STR}];
+            movs r0,#1;pop {{r4-r8,pc}};
+            su_plut_mode:'''
+
+    # strip_update(r0 = info_buf) -> 1 if Row 0 or Row 1 changed, else 0.
     codes['strip_update'] = f'''push {{r4-r8,lr}};mov r4,r0;
         {ext(control, 'fnkey_get')}mov r5,r0;cmp r5,#0;beq su_no;
+        {cam_upd_branch}
         ldr r6,[r5,#{ST_COUNT}];cmp r6,#0;beq su_no;
         {ext(plut_fns, 'plut_get')}mov r8,r0;cmp r8,#0;beq su_no;
         cmp r6,#1;bls su_chk_str;
@@ -213,10 +314,31 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
         movs r0,#1;pop {{r4-r8,pc}};
         su_no:movs r0,#0;pop {{r4-r8,pc}};'''
 
-    # strip_name_cb(r0 = idx, r1 = sub): format "OFF" / "NN <name>" / "LUT NN" into stack buffer,
-    # display via 0x1030CEAC(1, buf), and mark subtitle mode [0xC1828BE4] = 1.
+    cam_name_branch = ''
+    if has_cam:
+        cam_name_branch = f'''ldr r2,[r0,#{ST_CAM_MODE}];cmp r2,#1;bne nc_plut_mode;
+            ldr r4,[r0,#{ST_CAM_GRP}];ldr r5,[r0,#{ST_CAM_IDX}];
+            cmp r4,#0;bne nc_cam_on;
+            {c('r0', int.from_bytes(b'OFF', 'little'))}str r0,[sp,#0];b nc_show;
+            nc_cam_on:subs r2,r4,#1;lsls r2,r2,#3;add r5,r5,r2;
+            cmp r5,#32;blo nc_cam_c;
+            movs r0,#70;subs r2,r5,#31;b nc_cam_fmt;
+            nc_cam_c:movs r0,#67;adds r2,r5,#1;
+            nc_cam_fmt:strb r0,[sp,#0];
+            movs r1,#10;udiv r3,r2,r1;mls r1,r3,r1,r2;
+            adds r3,#48;adds r1,#48;strb r3,[sp,#1];strb r1,[sp,#2];
+            movs r0,#32;strb r0,[sp,#3];movs r0,#0;strb r0,[sp,#4];
+            {n(cam_get_fn)}cmp r0,#0;beq nc_show;
+            movs r1,#{CAM_NAME_STRIDE};mul r2,r5,r1;add r6,r0,r2;add r6,r6,#{CAM_NAMES_OFFSET};
+            add r1,sp,#4;movs r2,#0;
+            nc_ccp:ldrb r3,[r6,r2];strb r3,[r1,r2];cmp r3,#0;beq nc_show;
+            adds r2,#1;cmp r2,#19;blo nc_ccp;movs r3,#0;strb r3,[r1,r2];b nc_show;
+            nc_plut_mode:'''
+
+    # strip_name_cb(r0 = idx, r1 = sub): format "OFF" / "C01 <name>" / "F01 <name>" or LUT name
     codes['strip_name_cb'] = f'''push {{r4-r7,lr}};sub sp,#52;mov r4,r0;movs r5,#0;
         {ext(control, 'fnkey_get')}cmp r0,#0;beq nc_slot;
+        {cam_name_branch}
         ldr r1,[r0,#{ST_COUNT}];cmp r4,r1;bhs nc_slot;
         add r0,r0,#{ST_SLOTS};ldrb r5,[r0,r4];
         nc_slot:cmp r5,#0;bne nc_lut;
@@ -240,16 +362,52 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
         {c('r0', STRIP_STATE)}movs r1,#1;strb r1,[r0];
         add sp,#52;pop {{r4-r7,pc}};'''
 
-    # strip_str_name_cb(r0 = main_idx, r1 = sub_idx): display "Strength: 100%".."25%" via 0x1030CEAC,
-    # sync sub[1..count-1].sel = sub_idx (global strength), and mark subtitle mode [0xC1828BE4] = 2.
+    cam_str_branch = ''
+    if has_cam:
+        cam_str_branch = f'''ldr r2,[r0,#{ST_CAM_MODE}];cmp r2,#1;bne sn_plut_mode;
+            ldr r4,[r0,#{ST_CAM_IDX}];cmp r4,#{CAM_IDX_COUNT - 1};it hi;movhi r4,#0;
+            add r6,r0,#{ST_SUBS + 20};movs r2,#1;
+            sn_csync:str r4,[r6,#8];adds r6,#20;adds r2,#1;cmp r2,#{CAM_GRP_COUNT};blo sn_csync;
+            ldr r0,[r0,#{ST_CAM_GRP}];mov r1,r4;{n(f['strip_name_cb'])}
+            pop {{r4-r6,pc}};
+            sn_plut_mode:'''
+
+    # strip_str_name_cb(r0 = main_idx, r1 = sub_idx)
     codes['strip_str_name_cb'] = f'''push {{r4-r6,lr}};mov r4,r1;cmp r4,#{STR_COUNT - 1};it hi;movhi r4,#0;
         {ext(control, 'fnkey_get')}cmp r0,#0;beq sn_show;
+        {cam_str_branch}
         ldr r5,[r0,#{ST_COUNT}];cmp r5,#1;bls sn_show;
         add r6,r0,#{ST_SUBS + 20};movs r2,#1;
         sn_sync:str r4,[r6,#8];adds r6,#20;adds r2,#1;cmp r2,r5;blo sn_sync;
         sn_show:{c('r2', str_cap_ptrs)}ldr r1,[r2,r4,lsl #2];movs r0,#1;{n(STRIP_SHOW_ASCII)}
         {c('r0', STRIP_STATE)}movs r1,#2;strb r1,[r0];
         pop {{r4-r6,pc}};'''
+
+    if has_cam:
+        # open_cam_strip(): launch latched unified Sim-Cam 2-row strip in UI State 9.
+        codes['open_cam_strip'] = f'''push {{r4,lr}};
+            {ext(menu, 'ensure')}{ext(control, 'fnkey_get')}cmp r0,#0;beq oc_ret;
+            movs r1,#1;str r1,[r0,#{ST_CAM_MODE}];str r1,[r0,#{ST_CAM_LATCHED}];
+            movs r1,#0;str r1,[r0,#{ST_CAM_DIRTY}];
+            {c('r1', UI_MODES_STATE)}movs r2,#{UI_MODE};strb r2,[r1,#2];
+            {c('r0', UI_MODES_EVENT)}movs r1,#0x20;{n(UI_POST_EVENT)}
+            oc_ret:pop {{r4,pc}};'''
+        # close_cam_strip(r0 = apply_flag): clear latch, exit State 9, and commit pending camera profile.
+        codes['close_cam_strip'] = f'''push {{r4-r7,lr}};mov r5,r0;
+            {ext(control, 'fnkey_get')}mov r4,r0;cmp r4,#0;beq cc_exit;
+            ldr r6,[r4,#{ST_CAM_DIRTY}];ldr r7,[r4,#{ST_CAM_GRP}];ldr r3,[r4,#{ST_CAM_IDX}];
+            movs r1,#0;str r1,[r4,#{ST_CAM_LATCHED}];str r1,[r4,#{ST_CAM_MODE}];str r1,[r4,#{ST_CAM_DIRTY}];
+            push {{r3}};movs r0,#0;{n(f['h_ui_notify'])}pop {{r3}};
+            cmp r5,#0;beq cc_exit;cmp r6,#0;beq cc_exit;
+            {c('r2', cam_ops_cell)}cmp r7,#0;beq cc_pause;
+            ldr r2,[r2,#0];cmp r2,#0;beq cc_exit;
+            subs r0,r7,#1;lsls r0,r0,#3;add r0,r0,r3;movs r1,#2;blx r2;b cc_exit;
+            cc_pause:ldr r2,[r2,#4];cmp r2,#0;beq cc_exit;
+            movs r0,#0;movs r1,#2;blx r2;
+            cc_exit:pop {{r4-r7,pc}};'''
+    else:
+        codes['open_cam_strip'] = 'bx lr;'
+        codes['close_cam_strip'] = 'bx lr;'
 
     # --- Layer 1 hooks: dial_mode (0x19) -> ui_mode (0x18) -> prop 0x1A0B (0x17) ---
 
@@ -260,11 +418,19 @@ def add(plan, control, plut_ctrl, plut_feat, menu, plut_ascii_label, plut_title_
         ldr.w pc,={0x10080910 | 1};
         m_ret:bx lr;'''
 
-    # 2. UI_NOTIFY @ 0x1052E242 (skips out-of-bounds 0xC2589178[0x18] write)
-    codes['h_ui_notify'] = f'''cmp r0,#{UI_MODE};bne un_stock;
+    # 2. UI_NOTIFY @ 0x1052E242 (skips out-of-bounds 0xC2589178[0x18] write; holds open while ST_CAM_LATCHED)
+    latch_guard = ''
+    if has_cam:
+        latch_guard = f'''cmp r0,#0;bne un_stock;
+            push {{r0-r3,lr}};{ext(control, 'fnkey_get')}cmp r0,#0;beq un_nol;
+            ldr r1,[r0,#{ST_CAM_LATCHED}];cmp r1,#1;bne un_nol;
+            pop {{r0-r3,pc}};
+            un_nol:pop {{r0-r3,lr}};'''
+    codes['h_ui_notify'] = f'''cmp r0,#{UI_MODE};bne un_chk0;
         {c('r1', UI_MODES_STATE)}strb r0,[r1,#2];
         {c('r0', UI_MODES_EVENT)}movs r1,#0x20;
         ldr.w pc,={UI_POST_EVENT | 1};
+        un_chk0:{latch_guard}
         un_stock:push.w {{r4-r8,lr}};{c('r6', UI_MODES_STATE)}mov r4,r0;movs r5,#1;
         ldr.w pc,={0x1052E24C | 1};'''
 

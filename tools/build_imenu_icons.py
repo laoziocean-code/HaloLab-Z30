@@ -27,6 +27,10 @@ ITEMS = ('aspect', 'grain', 'plut', 'stamp', 'soft', 'skin', 'np3')
 # OFF and its slots; Cloud Color (np3) has the same values with its own symbol.
 GRAINS = ('OFF', 'FUJI', 'HP5', 'TRIX', 'CINE')
 LUTS = ('OFF', *(str(k) for k in range(1, 17)))
+PLUT_LUTS = ('OFF', *(str(k) for k in range(1, 33)))
+PLUT_STRENGTHS = tuple(f'{100 - 10 * i}%' for i in range(10))
+CCAM_GROUPS = ('OFF', 'FILM', 'JP', 'CINE', 'STRT')
+FCAM_GROUPS = ('OFF', 'PORT', 'FILM', 'CITY', 'CINE')
 SOFTS = ('OFF', 'W1', 'W2', 'W3', 'B1', 'B2', 'B3')
 SKINS = ('OFF', 'L', 'M', 'H')
 # Date stamp, one per format (date_stamp_ui FORMAT_LABELS; hm = hour:minute).
@@ -171,6 +175,14 @@ def cloud_symbol(d):
         d.rectangle((8 * S, 16 * S, 24 * S, 26 * S - inset), fill=fill)
 
 
+def cam_symbol(d):
+    """Classic rangefinder camera outline for Virtual Film Cameras."""
+    d.rectangle((2 * S, 8 * S, 29 * S, 26 * S), outline=255, width=2 * S)
+    d.rectangle((9 * S, 4 * S, 20 * S, 9 * S), outline=255, width=2 * S)
+    d.ellipse((10 * S, 12 * S, 21 * S, 23 * S), outline=255, width=2 * S)
+    d.ellipse((14 * S, 16 * S, 17 * S, 19 * S), fill=255)
+
+
 def draw_dial_plut(label):
     """64x32 Fn+dial horizontal strip tile matching Nikon's Picture Control tiles (64x32 MASK)."""
     dw, dh = 64, 32
@@ -233,8 +245,12 @@ def main():
     icons = {item: draw(item) for item in ITEMS}
     icons.update({f'aspect_{n}': draw_aspect(label, ratio) for n, (label, ratio) in enumerate(ASPECTS)})
     icons.update({f'grain_{n}': draw_labelled(grain_symbol, label) for n, label in enumerate(GRAINS)})
-    icons.update({f'plut_{n}': draw_labelled(lut_symbol, label) for n, label in enumerate(LUTS)})
-    icons.update({f'np3_{n}': draw_labelled(cloud_symbol, label) for n, label in enumerate(LUTS)})
+    icons.update({f'plut_{n}': draw_labelled(lut_symbol, label) for n, label in enumerate(PLUT_LUTS)})
+    icons.update({f'np3_{n}': draw_labelled(cloud_symbol, label) for n, label in enumerate(PLUT_LUTS)})
+    icons.update({f'cam_{n}': draw_labelled(cam_symbol, label) for n, label in enumerate(PLUT_LUTS)})
+    icons.update({f'ccam_grp_{n}': draw_labelled(cloud_symbol, label) for n, label in enumerate(CCAM_GROUPS)})
+    icons.update({f'fcam_grp_{n}': draw_labelled(cam_symbol, label) for n, label in enumerate(FCAM_GROUPS)})
+    icons.update({f'cam_idx_{n}': draw_badge(str(n + 1)) for n in range(8)})
     icons.update({f'soft_{n}': draw_labelled(soft_symbol, label) for n, label in enumerate(SOFTS)})
     icons.update({f'skin_{n}': draw_labelled(skin_symbol, label) for n, label in enumerate(SKINS)})
     icons.update({f'stamp_{n}': draw_labelled(stamp_symbol, label) for n, label in enumerate(STAMPS)})
@@ -243,8 +259,9 @@ def main():
     icons.update({f'grain_lv_{n}': draw_badge(str(n + 1)) for n in range(6)})
     icons.update({f'soft_st_{n}': draw_labelled(soft_symbol, label) for n, label in enumerate(('OFF', 'W', 'B'))})
     icons.update({f'soft_lv_{n}': draw_badge(label) for n, label in enumerate(('L', 'M', 'S'))})
-    icons.update({f'plut_str_{n}': draw_badge(label) for n, label in enumerate(('100%', '75%', '50%', '25%'))})
-    dial_plut = {n: draw_dial_plut('OFF' if n == 0 else f'{n:02d}') for n in range(17)}
+    icons.update({f'plut_str_{n}': draw_badge(label) for n, label in enumerate(PLUT_STRENGTHS)})
+    # Fn+dial strip tiles: OFF + LUT01..LUT32 (host/photo_lut.py LUT_SLOTS, fn_lut_strip.LUT_COUNT).
+    dial_plut = {n: draw_dial_plut('OFF' if n == 0 else f'{n:02d}') for n in range(33)}
     for item, image in icons.items():
         out = io.BytesIO()
         image.save(out, 'PNG', optimize=True)

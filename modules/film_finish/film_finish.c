@@ -380,10 +380,49 @@ struct leak_job {
     s32 half_ext;
     u32 inv_half_w;
     u32 maintain;
+    u32 phase;
+    u32 wave_span;
     const u16 *w_lut;
     const u8 *cb_lut;
     const u8 *cr_lut;
 };
+
+static u32 leak_wave(u32 u, u32 phase)
+{
+    static const s32 SIN16[16] = {
+        0, 98, 181, 237, 256, 237, 181, 98,
+        0, -98, -181, -237, -256, -237, -181, -98
+    };
+    s32 w = 200 + ((SIN16[(u >> 4) & 15u] * 38 + SIN16[((u >> 3) + phase) & 15u] * 18) >> 8);
+    if (w < 144) w = 144;
+    if (w > 256) w = 256;
+    return (u32)w;
+}
+
+static void build_burn_luts(u32 span, u16 *w_lut, u8 *cb_lut, u8 *cr_lut)
+{
+    for (u32 d = 0u; d < span; ++d) {
+        u32 t = ((span - d) * 256u) / span;
+        u32 t2 = (t * t) >> 8;
+        u32 w = (t2 * (t + 64u)) >> 8;
+        if (w > 256u) w = 256u;
+        w_lut[d] = (u16)w;
+        if (t < 96u) {
+            cb_lut[d] = (u8)(92u - (t * 28u) / 96u);
+            cr_lut[d] = (u8)(158u + (t * 38u) / 96u);
+        } else if (t < 192u) {
+            u32 p = t - 96u;
+            cb_lut[d] = (u8)(64u - (p * 18u) / 96u);
+            cr_lut[d] = (u8)(196u + (p * 32u) / 96u);
+        } else {
+            u32 p = t - 192u;
+            u32 crv = 228u + (p * 18u) / 64u;
+            if (crv > 246u) crv = 246u;
+            cb_lut[d] = (u8)(46u + (p * 10u) / 64u);
+            cr_lut[d] = (u8)crv;
+        }
+    }
+}
 
 static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
 {
@@ -396,6 +435,7 @@ static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
     const u8 *cb_lut = j->cb_lut, *cr_lut = j->cr_lut;
     u32 y_start = j->ay0 + begin;
     u32 y_end = j->ay0 + end;
+    u32 wave_span = j->wave_span ? j->wave_span : 1u;
 
     if (j->horiz) {
         u32 ax0 = j->ax0, ax1 = j->ax1, x0 = j->x0, x1 = j->x1;
@@ -410,6 +450,8 @@ static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
             u32 v_w = (vy >= half_h) ? 48u : (48u + (u32)(((half_h - vy) * 208) / half_h));
             u32 row_pk = (v_w * peak) >> 8;
             if (!row_pk) continue;
+            u32 u = (y * 255u) / wave_span;
+            u32 wave = leak_wave(u, j->phase);
             u8 *yr = yb + y * pitch_y;
             u32 do_c = !is_420 || ((y & 1u) == 0u);
             u32 cy_row = is_420 ? (y >> 1) : y;
@@ -420,13 +462,15 @@ static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
             }
             for (u32 x = ax0; x < ax1; ++x) {
                 u32 dist = is_left ? (x - x0) : (x1 - 1u - x);
-                u32 a = ((u32)w_lut[dist] * row_pk) >> 8;
+                u32 a = ((u32)w_lut[dist] * row_pk * wave) >> 16;
+                if (a > 255u) a = 255u;
                 if (!a) continue;
                 u32 yv = yr[x];
-                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
+                u32 fog = (a * 28u) >> 8;
+                u32 y_lift = ((255u - yv) * a * 200u) >> 16;
+                yr[x] = clamp_u8((s32)(yv + fog + y_lift));
                 if (do_c && ((x & 1u) == 0u)) {
-                    u32 ac = a;
-                    if (ac > 224u) ac = 224u;
+                    u32 ac = (a > 230u) ? 230u : a;
                     u32 inv = 256u - ac;
                     cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + (u32)cb_lut[dist] * ac) >> 8));
                     cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + (u32)cr_lut[dist] * ac) >> 8));
@@ -460,13 +504,17 @@ static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
                 s32 vx = (s32)x - cx;
                 if (vx < 0) vx = -vx;
                 u32 v_w = (vx >= half_w) ? 48u : (48u + (((u32)(half_w - vx) * inv_half_w) >> 16));
-                u32 a = (wy * v_w) >> 8;
+                u32 u = (x * 255u) / wave_span;
+                u32 wave = leak_wave(u, j->phase);
+                u32 a = (wy * v_w * wave) >> 16;
+                if (a > 255u) a = 255u;
                 if (!a) continue;
                 u32 yv = yr[x];
-                yr[x] = clamp_u8((s32)yv + (s32)(((255u - yv) * a * 3u) >> 10));
+                u32 fog = (a * 28u) >> 8;
+                u32 y_lift = ((255u - yv) * a * 200u) >> 16;
+                yr[x] = clamp_u8((s32)(yv + fog + y_lift));
                 if (do_c && ((x & 1u) == 0u)) {
-                    u32 ac = a;
-                    if (ac > 224u) ac = 224u;
+                    u32 ac = (a > 230u) ? 230u : a;
                     u32 inv = 256u - ac;
                     cr[x] = clamp_u8((s32)(((u32)cr[x] * inv + (u32)cb_lut[dist] * ac) >> 8));
                     cr[x + 1u] = clamp_u8((s32)(((u32)cr[x + 1u] * inv + (u32)cr_lut[dist] * ac) >> 8));
@@ -483,6 +531,7 @@ static u32 leak_worker(void *arg, u32 begin, u32 end, u32 who)
 
 static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 pitch_c,
                             u32 fmt, u32 edge, u32 ori, u32 span_div, u32 peak, u32 cy_third,
+                            u32 phase,
                             u32 fx_lo, u32 fx_hi, u32 fy_lo, u32 fy_hi, u32 maintain,
                             ff_par_for_fn par_for)
 {
@@ -506,6 +555,8 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
     job.mapped = mapped;
     job.peak = peak;
     job.maintain = maintain;
+    job.phase = phase;
+    job.wave_span = 1u;
     job.w_lut = w_lut; job.cb_lut = cb_lut; job.cr_lut = cr_lut;
     job.inv_half_w = 0u;
 
@@ -514,13 +565,7 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
         u32 span = (width / span_div) & ~1u;
         if (span < 2u) span = 2u;
         if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
-        for (u32 d = 0u; d < span; ++d) {
-            u32 t = ((span - d) * 256u) / span;
-            u32 t2 = (t * t) >> 8;
-            w_lut[d] = (u16)((t2 * t) >> 8);
-            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
-            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
-        }
+        build_burn_luts(span, w_lut, cb_lut, cr_lut);
         u32 x0 = (mapped == 0u) ? 0u : (width - span);
         u32 x1 = x0 + span;
         u32 ax0 = (x0 < fx_lo) ? fx_lo : x0;
@@ -533,18 +578,13 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
         job.y0 = 0u; job.y1 = 0u; job.ay0 = fy_lo;
         job.c_mid = (s32)((height * cy_third) / 6u);
         job.half_ext = half_h;
+        job.wave_span = height ? height : 1u;
         count = fy_hi - fy_lo;
     } else {
         u32 span = (height / span_div) & ~1u;
         if (span < 2u) span = 2u;
         if (span > LEAK_LUT_MAX) span = LEAK_LUT_MAX;
-        for (u32 d = 0u; d < span; ++d) {
-            u32 t = ((span - d) * 256u) / span;
-            u32 t2 = (t * t) >> 8;
-            w_lut[d] = (u16)((t2 * t) >> 8);
-            cb_lut[d] = (u8)(78u - ((32u * t) >> 8));
-            cr_lut[d] = (u8)(178u + ((44u * t) >> 8));
-        }
+        build_burn_luts(span, w_lut, cb_lut, cr_lut);
         u32 y0 = (mapped == 2u) ? 0u : (height - span);
         u32 y1 = y0 + span;
         u32 ay0 = (y0 < fy_lo) ? fy_lo : y0;
@@ -558,6 +598,7 @@ static void apply_leak_edge(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, 
         job.c_mid = (s32)((width * cy_third) / 6u);
         job.half_ext = half_w;
         job.inv_half_w = ((u32)(208u << 16)) / (u32)half_w;
+        job.wave_span = width ? width : 1u;
         count = ay1 - ay0;
     }
 
@@ -575,19 +616,28 @@ static void apply_leak(u8 *yb, u8 *cb, u32 width, u32 height, u32 pitch_y, u32 p
                        ff_par_for_fn par_for)
 {
     if (fx_lo >= fx_hi || fy_lo >= fy_hi) return;
+    u32 phase = seed & 15u;
     if (mode == 1u) {
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 10u, 92u, 2u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 14u, 60u, 4u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        /* 柔光暖晕 */
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 9u, 110u, 2u, phase, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     } else if (mode == 2u) {
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 8u, 152u, 3u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 11u, 84u, 1u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        /* 炽红焦边 */
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 6u, 210u, 3u, phase, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 12u, 75u, 5u, (phase + 5u) & 15u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     } else if (mode == 3u) {
+        /* 双角漏光 */
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 1u, ori, 7u, 175u, 1u, phase, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, 0u, ori, 8u, 145u, 5u, (phase + 7u) & 15u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+    } else if (mode == 4u) {
+        /* 随机胶片 */
         u32 e1 = seed & 3u;
-        u32 e2 = e1 ^ 1u;
+        u32 e2 = (e1 + 1u + ((seed >> 2) & 1u)) & 3u;
+        u32 span_div = 6u + ((seed >> 3) & 3u);
+        u32 peak = 135u + ((seed >> 5) & 63u);
         u32 c1 = (seed & 4u) ? 2u : 4u;
-        u32 c2 = (seed & 4u) ? 4u : 2u;
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e1, ori, 9u, 136u, c1, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
-        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e2, ori, 12u, 72u, c2, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        u32 c2 = (seed & 4u) ? 5u : 1u;
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e1, ori, span_div, peak, c1, phase, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
+        apply_leak_edge(yb, cb, width, height, pitch_y, pitch_c, fmt, e2, ori, span_div + 2u, (peak * 3u) >> 2, c2, (phase + 6u) & 15u, fx_lo, fx_hi, fy_lo, fy_hi, maintain, par_for);
     }
 }
 
@@ -599,7 +649,7 @@ ENTRY_ATTR u32 film_finish(const struct ff_call *c)
     u32 leak = c->cam_state[CS_LEAK];
     u32 frame = c->cam_state[CS_FRAME];
     if (vig > 3u) vig = 0u;
-    if (leak > 3u) leak = 0u;
+    if (leak > 4u) leak = 0u;
     if (frame > 4u) frame = 0u;
     if (!vig && !leak && !frame)
         return 0u;

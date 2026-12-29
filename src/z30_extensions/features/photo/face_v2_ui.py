@@ -11,7 +11,7 @@ detection command (0x9100).
 
 from ..menu.page import ListPage, Option, Save, own_slots
 
-PAGE_INDEX = 1000
+PAGE_INDEX = 1011
 OFF, ON = range(2)
 LABELS = ('OFF', 'ON')
 DEFAULT = ON

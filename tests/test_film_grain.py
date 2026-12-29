@@ -137,8 +137,11 @@ class BuildTest(unittest.TestCase):
         from z30_extensions.build import build
         from z30_extensions.features.menu import cjk_fonts
         from z30_extensions.features.photo import film_grain_ui
-        # One unified CJK font (4a959bd): the title's non-stock glyphs join it only with the page.
-        title = set(''.join(film_grain_ui.TITLE)) - set('片')
+        # One unified CJK font (4a959bd): '片' is stock, and HaloLab's Film Camera label in
+        # text.py already brings '胶'/'膠' into the base font; the remaining grain glyphs
+        # ('颗'/'粒'/'顆') must still join only when the film-grain page is enabled.
+        title = set(''.join(film_grain_ui.TITLE)) - set('片胶膠')
+        self.assertEqual(title, set('颗粒顆'))
         self.assertFalse(title & cjk_fonts.unified_chars())
         self.assertTrue(title <= cjk_fonts.unified_chars([film_grain_ui.TITLE]))
         _, plain = build(self.stock, 'date-stamp')

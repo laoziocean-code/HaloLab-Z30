@@ -27,6 +27,7 @@ from ...assembly import assemble, constant as c, invoke as n, jump
 from ..menu.layout import EMPTY_SLOT
 from ..menu.page import ListPage, Option, Save
 from ..menu.slots import BLOCKS
+from . import fn_lut_strip
 
 PAGE_INDEX = 977   # 970-973 categories, 974 status, 975 film grain, 976 photo LUT / Free Wi-Fi
 ROWS = 3           # OFF, Fn1, Fn2: the row number is the button number
@@ -34,7 +35,7 @@ MAGIC = 0x4B464C57  # WLFK
 TITLE = ('Fn zebra key', ('Fn键切换高光', 'Fn鍵切換高光'))
 # Never shown: no menu row opens it. It holds the state and its record.
 PAGE = ListPage('fnkey', PAGE_INDEX, TITLE, map(Option, ('OFF', 'Fn1', 'Fn2')), slots=(EMPTY_SLOT, EMPTY_SLOT),
-                state_bytes=448, save=Save(MAGIC, 'WL-FNKEY.CFG', enabled_max=2, options=dict(restore_enabled=True)))
+                state_bytes=fn_lut_strip.STATE_END, save=Save(MAGIC, 'WL-FNKEY.CFG', enabled_max=2, options=dict(restore_enabled=True)))
 
 
 def prepare(plan, f, resources, allocation_size, star=False):
@@ -58,7 +59,9 @@ HIGHLIGHT_TEXT = 0x3F9     # stock "Highlight display" (custom setting g, movie 
 HIGHLIGHT_ICON = 0x111D    # its icon in the movie i-menu item list
 PSEUDO = 0x60              # function code the overview sees for a shadow zebra assignment
 PLUT_TITLE_SLOT = BLOCKS['fn_plut'][0]  # dedicated ASCII text slot 288 ("Photo LUT", all languages)
+SCENE_TITLE_SLOT = BLOCKS['fn_scene'][0]  # dedicated ASCII text slot 49 ("Portrait Fn", all languages)
 STAR_PSEUDO, STAR_TEXT = 0x62, 0xFFFE
+SCENE_PSEUDO, SCENE_TEXT = 0x63, 0xFFFD
 PLUT_TEXT = 0xFFFF         # sentinel in NAMES table -> rendered via PLUT_TITLE_SLOT in f2 overview
 PLUT_PSEUDO = 0x61         # function code the overview sees for a shadow Photo LUT assignment
 # Shooting loop upstream action filter (0x102F763E -> 0x103598AE(action)): hook the call-free
@@ -142,11 +145,11 @@ OVERVIEW_NAME = (0x103D32B0, bytes.fromhex('0490042104aa3046'))          # call-
 POST = (0x103D8D30, bytes.fromhex('10b540f24d1468b1'))              # push {r4,lr}; movw r4,#0x14d; cbz r0,...
 POST_ZERO = 0x103D8D54
 PRESS_BYTES = 12
-SIZES_HOOK = dict(fn_shadow=160, fn_plut_shadow=160, fn_key_shadow=96, fn_take=160, fn_toggle=192, fn_clear=160,
+SIZES_HOOK = dict(fn_shadow=160, fn_plut_shadow=160, fn_key_shadow=96, fn_take=448, fn_toggle=192, fn_clear=256,
                   fn_choose1=96, fn_choose2=96, fn_choose_plut1=96, fn_choose_plut2=96,
                   fn_tail1=144, fn_tail2=144, fn_icon=144, fn_name=112, fn_name_set=128,
                   fn_post=96, fn_press1=64, fn_press2=64, fn_screen1=48, fn_screen2=48,
-                  fn_dial_try=576, fn_dial_filter=112, fn_dial_map=128,
+                  fn_dial_try=864, fn_dial_filter=224, fn_dial_map=128,
                   fn_lut_mode=96, fn_bind_scan=96, fn_step_down1=48)
 
 
@@ -211,7 +214,12 @@ def add(plan):
     plut_feat = plan.features.get('photo_lut')
     has_plut = bool(plut_ctrl and plut_feat)
     star = plan.features.get('starlight')
-    if not zebra and not has_plut and not star:
+    scene = plan.features.get('fn_scene_control')
+    cam_ctrl = plan.features.get('camera_profile_control')
+    live_ctrl = plan.features.get('live_photo_control')
+    tm_get = getattr(plan, 'tonemode_get', 0)
+    tm_ctrl = plan.features.get('tone_mode_control')
+    if not zebra and not has_plut and not star and not scene:
         return
     control = plan.features['fn_zebra_control']['functions']
     ext = lambda table, name: n(int(table[name], 16))
@@ -241,6 +249,20 @@ def add(plan):
                                state_off=12, choose_prefix='fn_choose_star', shadow_fn='fn_star_shadow'))
         sizes.update(fn_star_shadow=160, fn_choose_star1=96, fn_choose_star2=96,
                      fn_key_shadow=160, fn_tail1=224, fn_tail2=224, fn_name_set=192)
+    scene_label = None
+    if scene:
+        if any(im.words(NAMES + i * 12, 1)[0] == SCENE_PSEUDO for i in range(NAME_ROWS)):
+            raise ValueError('Portrait Fn code already used')
+        scene_label = plan.alloc(b'Portrait Fn\0')
+        extra_defs.append(dict(key='scene', pseudo=SCENE_PSEUDO, text=SCENE_TEXT, row_text=SCENE_TITLE_SLOT,
+                               row_flags=ROW_ENTRY_DYNAMIC, icon=HIGHLIGHT_ICON,
+                               state_off=None, choose_prefix='fn_choose_scene', shadow_fn='fn_scene_shadow'))
+        sizes.update(fn_scene_shadow=160, fn_choose_scene1=112, fn_choose_scene2=112,
+                     fn_key_shadow=max(sizes.get('fn_key_shadow', 96), 192),
+                     fn_take=max(sizes.get('fn_take', 448), 448), fn_clear=max(sizes.get('fn_clear', 256), 256),
+                     fn_tail1=max(sizes.get('fn_tail1', 144), 288),
+                     fn_tail2=max(sizes.get('fn_tail2', 144), 288),
+                     fn_name_set=max(sizes.get('fn_name_set', 128), 256))
     n_extra = len(extra_defs)
     total_rows = STOCK_ROWS + n_extra
     all_ids = free_ids(plan, len(BUTTONS) * n_extra)
@@ -251,9 +273,8 @@ def add(plan):
     plut_ascii_label = plan.alloc(b'Photo LUT\0') if has_plut else 0
     strip_info = None
     if has_plut:
-        from . import fn_lut_strip
         strip_info = fn_lut_strip.add(plan, control, plut_ctrl, plut_feat, menu,
-                                      plut_ascii_label, PLUT_TITLE_SLOT)
+                                      plut_ascii_label, PLUT_TITLE_SLOT, cam_ctrl=cam_ctrl)
     fn = lambda name: n(f[name])
     codes = {}
     # fn_shadow(button): 1 while stock function is None and zebra record (offset 0) names the button.
@@ -287,6 +308,15 @@ def add(plan):
             ldr r0,[r0,#12];cmp r0,r4;bne no;movs r0,#1;pop {{r4,pc}};
             no:movs r0,#0;pop {{r4,pc}};'''
         key_checks = f"mov r0,r4;{fn('fn_star_shadow')}cmp r0,#0;beq other;movs r0,#{STAR_PSEUDO};pop {{r4,pc}};other:" + key_checks
+    if scene:
+        sc_fns = scene['functions']
+        codes['fn_scene_shadow'] = f'''push {{r4,lr}};mov r4,r0;
+            cmp r4,#1;bne fn2;{c('r0',BUTTONS[0]['key'])}b read;fn2:{c('r0',BUTTONS[1]['key'])}
+            read:{n(GET)}uxtb r0,r0;cmp r0,#0;bne no;
+            {ext(sc_fns,'load')}{ext(sc_fns,'get')}cmp r0,#0;beq no;
+            ldrb r0,[r0,#12];cmp r0,r4;bne no;movs r0,#1;pop {{r4,pc}};
+            no:movs r0,#0;pop {{r4,pc}};'''
+        key_checks = f"mov r0,r4;{fn('fn_scene_shadow')}cmp r0,#0;beq chk_sc;movs r0,#{SCENE_PSEUDO};pop {{r4,pc}};chk_sc:" + key_checks
     codes['fn_key_shadow'] = f'''push {{r4,lr}};
         {c('r1',BUTTONS[0]['key'])}cmp r0,r1;bne k2;movs r4,#1;b go;
         k2:{c('r1',BUTTONS[1]['key'])}cmp r0,r1;bne no;movs r4,#2;
@@ -304,28 +334,78 @@ def add(plan):
         done:pop {{r4-r6,pc}};'''
         if zebra else 'bx lr;'
     )
-    # fn_take(button): photo mode and a zebra shadow assignment -> toggle; 1 when taken.
-    codes['fn_take'] = (
-        f'''push {{r4,lr}};mov r4,r0;
-        {c('r0',MODE)}ldrb r0,[r0,#0x44];cmp r0,#0;bne no;
-        mov r0,r4;{fn('fn_shadow')}cmp r0,#0;beq no;
-        {fn('fn_toggle')}movs r0,#1;pop {{r4,pc}};
-        no:movs r0,#0;pop {{r4,pc}};'''
-        if zebra else 'movs r0,#0;bx lr;'
-    )
-    clear_star = ''
+    # fn_take(button): photo mode and a shadow press assignment -> execute action; 1 when taken.
+    # Supports extra Fn bindings stored in fn_scene sc[3] byte 1 (Fn1) / byte 2 (Fn2):
+    #   1 = open latched unified Sim-Cam 2-row strip (Cloud + LUT)
+    #   2 = toggle Live Photo
+    #   3 = cycle Video Tone (SDR -> HLG -> N-Log)
+    take_checks = ''
+    if scene:
+        sc_fns = scene['functions']
+        ex_act1 = ''
+        if strip_info and cam_ctrl:
+            open_cam_fn = int(strip_info['functions']['open_cam_strip'], 16) & ~1
+            ex_act1 = f"cmp r5,#1;bne tk_ex2;{n(open_cam_fn)}b taken;"
+        ex_act2 = ''
+        if live_ctrl and 'functions' in live_ctrl and 'live_get' in live_ctrl['functions']:
+            lp_fns = live_ctrl['functions']
+            lp_apply = ext(lp_fns, 'live_apply') if 'live_apply' in lp_fns else ''
+            lp_save = ext(lp_fns, 'live_save') if 'live_save' in lp_fns else ''
+            ex_act2 = (f"tk_ex2:cmp r5,#2;bne tk_ex3;"
+                       f"{ext(lp_fns, 'live_get')}cmp r0,#0;beq taken;"
+                       f"ldr r1,[r0];eors r1,r1,#1;ands r1,r1,#1;str r1,[r0];"
+                       f"movs r1,#0;str r1,[r0,#12];dmb ish;{lp_apply}{lp_save}"
+                       f"movs r0,#0;{c('r1', 0xC23469BC)}{n(0x100AA664)}b taken;")
+        else:
+            ex_act2 = 'tk_ex2:'
+        ex_act3 = ''
+        if tm_get:
+            tm_save = ''
+            if tm_ctrl and 'functions' in tm_ctrl and 'tonemode_save' in tm_ctrl['functions']:
+                tm_save = ext(tm_ctrl['functions'], 'tonemode_save')
+            ex_act3 = (f"tk_ex3:cmp r5,#3;bne tk_ex_end;"
+                       f"{n(int(tm_get) & ~1)}cmp r0,#0;beq taken;"
+                       f"ldr r1,[r0];adds r1,r1,#1;cmp r1,#2;it hi;movhi r1,#0;str r1,[r0];"
+                       f"dmb ish;{tm_save}"
+                       f"movs r0,#0;{c('r1', 0xC23469BC)}{n(0x100AA664)}b taken;")
+        else:
+            ex_act3 = 'tk_ex3:'
+        take_checks += (
+            f"cmp r4,#1;bne tk_ek2;{c('r0', BUTTONS[0]['key'])}b tk_erd;"
+            f"tk_ek2:{c('r0', BUTTONS[1]['key'])}"
+            f"tk_erd:{n(GET)}uxtb r0,r0;cmp r0,#0;bne tk_ex_end;"
+            f"{ext(sc_fns, 'load')}{ext(sc_fns, 'get')}cmp r0,#0;beq tk_ex_end;"
+            f"cmp r4,#1;ite eq;ldrbeq r5,[r0,#13];ldrbne r5,[r0,#14];"
+            f"{ex_act1}{ex_act2}{ex_act3}tk_ex_end:"
+        )
+        take_checks += f"mov r0,r4;{fn('fn_scene_shadow')}cmp r0,#0;beq tk_nsc;{ext(scene['functions'],'toggle')}b taken;tk_nsc:"
     if star:
-        fallback = (f"mov r0,r4;{fn('fn_shadow')}cmp r0,#0;beq no;{fn('fn_toggle')}b taken;"
-                    if zebra else 'b no;')
-        codes['fn_take'] = f'''push {{r4,lr}};mov r4,r0;
-            {c('r0',MODE)}ldrb r0,[r0,#0x44];cmp r0,#0;bne no;
-            mov r0,r4;{fn('fn_star_shadow')}cmp r0,#0;beq other;
-            {ext(star['functions'],'star_toggle')}
-            taken:movs r0,#1;pop {{r4,pc}};
-            other:{fallback}no:movs r0,#0;pop {{r4,pc}};'''
-        clear_star = 'ldr r1,[r0,#12];cmp r1,r4;bne chk0;movs r1,#0;str r1,[r0,#12];movs r5,#1;chk0:'
+        take_checks += f"mov r0,r4;{fn('fn_star_shadow')}cmp r0,#0;beq tk_nst;{ext(star['functions'],'star_toggle')}b taken;tk_nst:"
+    if zebra:
+        take_checks += f"mov r0,r4;{fn('fn_shadow')}cmp r0,#0;beq tk_nzb;{fn('fn_toggle')}b taken;tk_nzb:"
+    codes['fn_take'] = (
+        f'''push {{r4,r5,lr}};mov r4,r0;
+        {c('r0',MODE)}ldrb r0,[r0,#0x44];cmp r0,#0;bne no;
+        {take_checks}
+        no:movs r0,#0;pop {{r4,r5,pc}};
+        taken:movs r0,#1;pop {{r4,r5,pc}};'''
+        if take_checks else 'movs r0,#0;bx lr;'
+    )
+    clear_star = 'ldr r1,[r0,#12];cmp r1,r4;bne chk0;movs r1,#0;str r1,[r0,#12];movs r5,#1;chk0:' if star else ''
+    clear_scene = (
+        f'''{ext(scene['functions'],'load')}{ext(scene['functions'],'get')}cmp r0,#0;beq cl_sc_done;
+        movs r2,#0;ldrb r1,[r0,#12];cmp r1,r4;bne cl_sc_ex;
+        movs r1,#0;strb r1,[r0,#12];movs r2,#1;
+        cl_sc_ex:cmp r4,#1;bne cl_sc_ex2;
+        ldrb r1,[r0,#13];cmp r1,#0;beq cl_sc_sv;movs r1,#0;strb r1,[r0,#13];movs r2,#1;b cl_sc_sv;
+        cl_sc_ex2:cmp r4,#2;bne cl_sc_sv;
+        ldrb r1,[r0,#14];cmp r1,#0;beq cl_sc_sv;movs r1,#0;strb r1,[r0,#14];movs r2,#1;
+        cl_sc_sv:cmp r2,#0;beq cl_sc_done;dmb ish;{ext(scene['functions'],'save')}cl_sc_done:'''
+        if scene else ''
+    )
     # fn_clear(button): a stock function was chosen for it; drop any shadow record pointing to it.
     codes['fn_clear'] = f'''push {{r4-r5,lr}};mov r4,r0;movs r5,#0;
+        {clear_scene}
         {ext(menu,'ensure')}{ext(control,'fnkey_get')}cmp r0,#0;beq done;
         {clear_star}ldr r1,[r0];cmp r1,r4;bne chk8;movs r1,#0;str r1,[r0];movs r5,#1;
         chk8:ldr r1,[r0,#8];cmp r1,r4;bne maybe_save;movs r1,#0;str r1,[r0,#8];movs r5,#1;
@@ -349,7 +429,10 @@ def add(plan):
         ldrh r0,[r7,#14];{fn('fn_key_shadow')}
         done:str r0,[sp,#16];movs r1,#4;add r2,sp,#16;mov r0,r6;
         ldr.w pc,={OVERVIEW_NAME[0] + len(OVERVIEW_NAME[1]) | 1};'''
-    # Overview name widget: PLUT_TEXT (0xFFFF) renders dynamic ASCII slot PLUT_TITLE_SLOT ("Photo LUT").
+    # Overview name widget: PLUT_TEXT / STAR_TEXT / SCENE_TEXT render dynamic ASCII slots in f2 overview.
+    scene_name = (f'''movw r12,#{SCENE_TEXT};cmp sl,r12;bne ns_nsc;
+        push {{r0,r1}};{c('r0',scene_label)}movs r1,#{SCENE_TITLE_SLOT};movs r2,#0;{n(TEXT_SLOT_ASCII)}pop {{r0,r1}};
+        movs r1,#{SCENE_TITLE_SLOT};movs r2,#2;b ns_go;ns_nsc:''' if scene else '')
     star_name = (f'''movw r12,#{STAR_TEXT};cmp sl,r12;bne ns_other;
         push {{r0,r1}};{c('r0',star_label)}movs r1,#{FN_SLOT};movs r2,#0;{n(TEXT_SLOT_ASCII)}pop {{r0,r1}};
         movs r1,#{FN_SLOT};movs r2,#2;b ns_go;ns_other:''' if star else '')
@@ -357,10 +440,10 @@ def add(plan):
         push {{r0}};{c('r0',plut_ascii_label)}{c('r1',PLUT_TITLE_SLOT)}movs r2,#0;{n(TEXT_SLOT_ASCII)}pop {{r0}};
         {c('r1',PLUT_TITLE_SLOT)}movs r2,#2;b ns_go;''' if has_plut else '')
     codes['fn_name_set'] = (
-        f'''ldr r1,[r4,#0xc];movw r0,#0x840;{n(FIND_CONTROL)}{star_name}{plut_name}
+        f'''ldr r1,[r4,#0xc];movw r0,#0x840;{n(FIND_CONTROL)}{scene_name}{star_name}{plut_name}
         ns_stock:mov r1,sl;movs r2,#1;
         ns_go:{n(WIDGET_SET)}ldr.w pc,={OVERVIEW_NAME_SET_RESUME | 1};'''
-        if has_plut or star else f'''ldr r1,[r4,#0xc];movw r0,#0x840;{n(FIND_CONTROL)}mov r1,sl;{n(0x104546C6)}ldr.w pc,={OVERVIEW_NAME_SET_RESUME | 1};'''
+        if has_plut or star or scene else f'''ldr r1,[r4,#0xc];movw r0,#0x840;{n(FIND_CONTROL)}mov r1,sl;{n(0x104546C6)}ldr.w pc,={OVERVIEW_NAME_SET_RESUME | 1};'''
     )
     for bi, b in enumerate(BUTTONS):
         k = b['button']
@@ -386,6 +469,13 @@ def add(plan):
                 movs r1,#{k};str r1,[r0,#12];dmb ish;{ext(control,'fnkey_save')}
                 done:mov r0,r4;pop {{r4,pc}};'''
             plut_lbl_init += f"{c('r0',star_label)}movs r1,#{FN_SLOT};movs r2,#0;{n(TEXT_SLOT_ASCII)}"
+        if scene:
+            sc_fns = scene['functions']
+            codes[f'fn_choose_scene{k}'] = f'''push {{r4,lr}};{n(b['none'])}mov r4,r0;
+                {ext(sc_fns,'load')}{ext(sc_fns,'get')}cmp r0,#0;beq done;
+                movs r1,#{k};str r1,[r0,#12];dmb ish;{ext(sc_fns,'save')}
+                done:mov r0,r4;pop {{r4,pc}};'''
+            plut_lbl_init += f"{c('r0',scene_label)}movs r1,#{SCENE_TITLE_SLOT};movs r2,#0;{n(TEXT_SLOT_ASCII)}"
         tail_checks = ''
         for ei, edef in enumerate(extra_defs):
             ident = ids_by_btn[bi][ei]
@@ -434,6 +524,24 @@ def add(plan):
             d_state9:{c('r0',fn_lut_strip.STRIP_STATE)}ldrb r0,[r0,#1];
             cmp r0,#{fn_lut_strip.STRIP_TYPE};bne d_no;
             {ext(control,'fnkey_get')}mov r7,r0;cmp r7,#0;beq d_yes;
+            ldr r0,[r7,#{fn_lut_strip.ST_CAM_MODE}];cmp r0,#1;bne d_s9_plut;
+            cmp r9,#0;beq d_s9_cgrp;
+            ldr r1,[r7,#{fn_lut_strip.ST_CAM_GRP}];cmp r1,#0;beq d_yes;
+            ldr r2,[r7,#{fn_lut_strip.ST_CAM_IDX}];adds r2,r2,r5;
+            cmp r2,#0;bge d_s9_cihi;movs r2,#{fn_lut_strip.CAM_IDX_COUNT - 1};b d_s9_ciok;
+            d_s9_cihi:cmp r2,#{fn_lut_strip.CAM_IDX_COUNT};it hs;movhs r2,#0;
+            d_s9_ciok:str r2,[r7,#{fn_lut_strip.ST_CAM_IDX}];str r5,[r7,#{fn_lut_strip.ST_STR_DIR}];
+            movs r0,#1;str r0,[r7,#{fn_lut_strip.ST_CAM_DIRTY}];
+            {n(fn_lut_strip.STRIP_TICK_FN)}{n(fn_lut_strip.STRIP_COMMIT_OSD)}
+            b d_yes;
+            d_s9_cgrp:ldr r2,[r7,#{fn_lut_strip.ST_CAM_GRP}];adds r2,r2,r5;
+            cmp r2,#0;bge d_s9_cghi;movs r2,#{fn_lut_strip.CAM_GRP_COUNT - 1};b d_s9_cgok;
+            d_s9_cghi:cmp r2,#{fn_lut_strip.CAM_GRP_COUNT};it hs;movhs r2,#0;
+            d_s9_cgok:str r2,[r7,#{fn_lut_strip.ST_CAM_GRP}];str r5,[r7,#{fn_lut_strip.ST_LAST_DIR}];
+            movs r0,#1;str r0,[r7,#{fn_lut_strip.ST_CAM_DIRTY}];
+            {n(fn_lut_strip.STRIP_TICK_FN)}{n(fn_lut_strip.STRIP_COMMIT_OSD)}
+            b d_yes;
+            d_s9_plut:
             cmp r9,#1;beq d_s9_str;
             ldr r8,[r7,#{fn_lut_strip.ST_COUNT}];cmp r8,#1;bhi d_s9_move;
             movs r0,#0;movs r1,#0;{n(strip_name_cb)}{n(fn_lut_strip.STRIP_COMMIT_OSD)}
@@ -452,14 +560,28 @@ def add(plan):
             d_s9_str:{ext(plut_fns,'plut_get')}cmp r0,#0;beq d_yes;
             ldr r1,[r0];cmp r1,#0;beq d_yes;
             ldr r2,[r0,#{fn_lut_strip.PLUT_STRENGTH_OFF}];cmp r2,#{fn_lut_strip.STR_COUNT - 1};it hi;movhi r2,#0;
-            adds r2,r2,r5;and r2,r2,#{fn_lut_strip.STR_COUNT - 1};
+            adds r2,r2,r5;cmp r2,#0;bge d_s9_shi;movs r2,#{fn_lut_strip.STR_COUNT - 1};b d_s9_sok;
+            d_s9_shi:cmp r2,#{fn_lut_strip.STR_COUNT};it hs;movhs r2,#0;
+            d_s9_sok:
             str r5,[r7,#{fn_lut_strip.ST_STR_DIR}];
             mov r0,r2;{ext(plut_fns,'plut_set_strength')}
             {n(fn_lut_strip.STRIP_TICK_FN)}{n(fn_lut_strip.STRIP_COMMIT_OSD)}
             d_yes:movs r0,#1;add sp,#4;pop {{r4-r9,pc}};
             d_no:movs r0,#0;add sp,#4;pop {{r4-r9,pc}};'''
-        codes['fn_dial_filter'] = f'''push {{r0,r1}};mov r0,r4;{fn('fn_dial_try')}cmp r0,#0;beq df_stock;
+        close_cam_fn = int(strip_info['functions']['close_cam_strip'], 16) & ~1
+        codes['fn_dial_filter'] = f'''push {{r0,r1}};mov r0,r4;{fn('fn_dial_try')}cmp r0,#0;beq df_chk_latch;
             pop {{r0,r1}};movs r0,#0;pop {{r4,pc}};
+            df_chk_latch:
+            {n(UI_STATE_FN)}cmp r0,#9;bne df_stock;
+            {c('r0',fn_lut_strip.STRIP_STATE)}ldrb r0,[r0,#1];cmp r0,#{fn_lut_strip.STRIP_TYPE};bne df_stock;
+            {ext(control,'fnkey_get')}cmp r0,#0;beq df_stock;
+            ldr r1,[r0,#{fn_lut_strip.ST_CAM_LATCHED}];cmp r1,#1;bne df_stock;
+            {c('r1',fn_lut_strip.SHUTTER_HALF_RAM)}ldrb r1,[r1];cmp r1,#0;bne df_half_close;
+            cmp r4,#0x1b;beq df_ok_close;cmp r4,#0x1c;beq df_ok_close;
+            cmp r4,#0x0d;beq df_ok_close;cmp r4,#0x36;beq df_ok_close;
+            b df_stock;
+            df_half_close:movs r0,#1;{n(close_cam_fn)}b df_stock;
+            df_ok_close:movs r0,#1;{n(close_cam_fn)}pop {{r0,r1}};movs r0,#0;pop {{r4,pc}};
             df_stock:pop {{r0,r1}};
             cmp r0,#0x11;mov r0,r4;bhs df_bhs;pop.w {{r4,lr}};
             ldr.w pc,={ACTION_FILTER_RESUME | 1};
@@ -606,13 +728,13 @@ def add(plan):
         plan.edit(site, bytes([NAME_ROWS + n_extra, stock[1]]), 'Fn overview: name count', stock)
     for name, (site, stock) in (('fn_icon', OVERVIEW_ICON), ('fn_name', OVERVIEW_NAME), ('fn_post', POST)):
         plan.edit(site, jump(site, f[name], len(stock)), f'Fn custom controls: {name}', stock)
-    if has_plut or star:
+    if has_plut or star or scene:
         plan.edit(OVERVIEW_NAME_SET[0], jump(OVERVIEW_NAME_SET[0], f['fn_name_set'], len(OVERVIEW_NAME_SET[1])),
                   'Fn overview: dynamic Photo LUT name', OVERVIEW_NAME_SET[1])
     for b in BUTTONS:
         k = b['button']
         plan.edit(b['tail'], jump(b['tail'], f[f'fn_tail{k}'], len(b['tail_stock'])), f'Fn{k} list: mark the shadow row', b['tail_stock'])
-        if zebra or star:
+        if zebra or star or scene:
             plan.edit(b['press'], jump(b['press'], f[f'fn_press{k}'], PRESS_BYTES), f'Fn{k} press: highlight display',
                       b['press_stock'])
     if has_plut:
@@ -629,6 +751,7 @@ def add(plan):
         rows=report_rows, steps=hex(step_copies[0]), steps_fn2=hex(step_copies[1]),
         screens=[hex(x) for x in screen_tables], names=hex(name_copy),
         pseudo_code=hex(PSEUDO), plut_pseudo_code=hex(PLUT_PSEUDO) if has_plut else None,
+        scene_pseudo_code=hex(SCENE_PSEUDO) if scene else None,
         text=hex(HIGHLIGHT_TEXT), icon=hex(HIGHLIGHT_ICON),
         handlers=[dict(button=f"Fn{b['button']}", site=hex(b['press']), resume=hex(b['press'] + PRESS_BYTES),
                        photo_key=hex(b['key']), entry=hex(f[f"fn_press{b['button']}"] | 1)) for b in BUTTONS],

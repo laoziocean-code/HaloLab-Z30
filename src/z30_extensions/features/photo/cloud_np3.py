@@ -201,14 +201,14 @@ def _np3_core_asm(np3_cache, np3_hdr_buf, np3_mipu_buf, off_str, empty_str, stoc
         'adds r0,r1,#4;bx lr;'
         f'nsn_empty:{c("r0", empty_str)}bx lr;'
 
-        # np3_next_slot(r0=cur_slot, r1=delta) -> next populated slot in 0..16
+        # np3_next_slot(r0=cur_slot, r1=delta) -> next populated slot in 0..LUT_SLOTS
         'np3_next_slot:push {r4-r7,lr};mov r4,r0;mov r5,r1;'
         f'{c("r6", np3_cache)}ldr r0,[r6,#0];tst r0,#1;bne nns_go;'
         'movs r0,#0;b nns_ret;'
-        'nns_go:movs r7,#17;'
+        f'nns_go:movs r7,#{pl.LUT_SLOTS + 1};'
         'nns_step:adds r4,r4,r5;'
-        'cmp r4,#0;bge nns_hi;movs r4,#16;b nns_chk;'
-        'nns_hi:cmp r4,#16;ble nns_chk;movs r4,#0;'
+        f'cmp r4,#0;bge nns_hi;movs r4,#{pl.LUT_SLOTS};b nns_chk;'
+        f'nns_hi:cmp r4,#{pl.LUT_SLOTS};ble nns_chk;movs r4,#0;'
         'nns_chk:cmp r4,#0;beq nns_found;'
         f'subs r0,r4,#1;movw r1,#{pl.CACHE_ENTRY_BYTES};mul r0,r0,r1;adds r0,#4;ldr r0,[r6,r0];'
         'tst r0,#1;bne nns_found;'

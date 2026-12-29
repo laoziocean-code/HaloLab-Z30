@@ -15,7 +15,7 @@ tonemode_get returns a pointer to the state block whose first word is:
 
 from ..menu.page import ListPage, Option, Save, own_slots
 
-PAGE_INDEX = 1002
+PAGE_INDEX = 1013
 SDR, HLG, NLOG = range(3)
 LABELS = ('SDR', 'HLG', 'N-Log')
 DEFAULT = SDR

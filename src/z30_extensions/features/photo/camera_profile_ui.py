@@ -77,17 +77,17 @@ SETTINGS_TITLE_SLOT = _CHOICE[0]
 SETTINGS_LABEL_SLOTS = SELECT_SCREEN_LABELS
 SETTINGS_MARK_SLOTS = SELECT_SCREEN_MARKS
 
-# State block layout (must match modules/camera_profile/camera_profile.c v4).
+# State block layout (must match modules/camera_profile/camera_profile.c v5).
 CS_ACTIVE_ID_BYTE = 0
 CS_WM_STYLE_BYTE = 24
-CS_PROFILES_BYTE = 36
 CS_VIGNETTE_BYTE = 296
 CS_LEAK_BYTE = 300
 CS_FRAME_BYTE = 304
-CS_NAMES_BUF_BYTE = 324     # char[32][20] = 640 bytes (+324..+963)
-CS_IO_SCRATCH_BYTE = 964    # 1024 bytes (+964..+1987)
+CS_NAMES_BUF_BYTE = 324     # char[64][20] = 1280 bytes (+324..+1603)
+CS_PROFILES_BYTE = 1604     # 64 x (w1, w2) = 512 bytes (+1604..+2115)
+CS_IO_SCRATCH_BYTE = 2116   # 2048 bytes (+2116..+4163)
 FD_FIELD = 4
-IO_MAX_BYTES = 1024
+IO_MAX_BYTES = 2048
 STATE_BYTES = CS_IO_SCRATCH_BYTE + IO_MAX_BYTES
 TITLE = 'Sim Camera'
 
@@ -223,7 +223,7 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         *(resources.alloc(f'{lvl}%') for lvl in VOLUME_LEVELS),
     ))
     vig_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.VIGNETTE_NAMES, ff_host.VIGNETTE_ZH))))
-    leak_labels = plan.alloc(struct.pack('<4I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.LEAK_NAMES, ff_host.LEAK_ZH))))
+    leak_labels = plan.alloc(struct.pack(f'<{len(ff_host.LEAK_NAMES)}I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.LEAK_NAMES, ff_host.LEAK_ZH))))
     frame_labels = plan.alloc(struct.pack(f'<{len(ff_host.FRAME_NAMES)}I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(ff_host.FRAME_NAMES, ff_host.FRAME_ZH))))
     wm_labels = plan.alloc(struct.pack(f'<{len(wm_host.WM_STYLE_NAMES)}I', *(resources.alloc(en, (zh, zh)) for en, zh in zip(wm_host.WM_STYLE_NAMES, wm_host.WM_STYLE_ZH))))
 
@@ -343,22 +343,24 @@ def prepare(plan, f, resources, allocation_size, available_settings):
     codes['cam_load_cfg'] = op_stub('lc', 7, 0)
     codes['cam_check_mod'] = op_stub('cm', 8, 0)
 
-    # Restore: populate 32 ROM defaults + names, load WL-CAMS.CFG (primary -> fallback), load CAM_NAMES.TXT.
+    # Restore: populate 64 ROM defaults + names, load WL-CAMS.CFG (v2 548B or v1 364B, primary -> fallback), load CAM_NAMES.TXT.
     codes['cam_restore'] = (
         f'push {{r4-r7,lr}};{call("cam_get")}mov r4,r0;cmp r4,#0;beq done;'
-        f'{c("r1", def_profiles_addr)}add r2,r4,#{CS_PROFILES_BYTE};movs r5,#{host.TOTAL_PROFILES * 2};'
+        f'{c("r1", def_profiles_addr)}addw r2,r4,#{CS_PROFILES_BYTE};movs r5,#{host.TOTAL_PROFILES * 2};'
         'cp_def:ldr r0,[r1],#4;str r0,[r2],#4;subs r5,#1;bne cp_def;'
-        f'{c("r1", def_names_addr)}addw r2,r4,#{CS_NAMES_BUF_BYTE};movs r5,#{(host.TOTAL_PROFILES * host.CUSTOM_NAME_STRIDE) // 4};'
+        f'{c("r1", def_names_addr)}addw r2,r4,#{CS_NAMES_BUF_BYTE};{c("r5", (host.TOTAL_PROFILES * host.CUSTOM_NAME_STRIDE) // 4)}'
         'cp_nm:ldr r0,[r1],#4;str r0,[r2],#4;subs r5,#1;bne cp_nm;'
         f'{c("r1", (host.SCHEMA_VERSION << 16) | host.PROFILE_NONE)}str r1,[r4];'
         f'{c("r1", (host.FILM_START << 8) | 0)}str r1,[r4,#8];'
         'movs r1,#0;str r1,[r4,#24];str r1,[r4,#296];str r1,[r4,#300];str r1,[r4,#304];'
-        # Load WL-CAMS.CFG
+        # Load WL-CAMS.CFG (accept v2 548B or v1 364B for seamless migration)
         f'{c("r0", cfg_primary_path)}addw r5,r4,#{CS_IO_SCRATCH_BYTE};mov r1,r5;'
-        f'{call("cam_load_file")}cmp r0,#{host.CAMS_CFG_BYTES};beq ld_cfg_ok;'
+        f'{call("cam_load_file")}{c("r2", host.CAMS_CFG_BYTES)}cmp r0,r2;beq ld_cfg_go;'
+        f'{c("r2", host.CAMS_CFG_BYTES_V1)}cmp r0,r2;beq ld_cfg_go;'
         f'{c("r0", cfg_fallback_path)}mov r1,r5;{call("cam_load_file")}'
-        f'ld_cfg_ok:cmp r0,#{host.CAMS_CFG_BYTES};bne load_names;'
-        f'mov r1,r0;mov r0,r5;{call("cam_load_cfg")}'
+        f'{c("r2", host.CAMS_CFG_BYTES)}cmp r0,r2;beq ld_cfg_go;'
+        f'{c("r2", host.CAMS_CFG_BYTES_V1)}cmp r0,r2;bne load_names;'
+        f'ld_cfg_go:mov r1,r0;mov r0,r5;{call("cam_load_cfg")}'
         # Load Z30/CAM_NAMES.TXT
         f'load_names:{c("r0", names_primary_path)}addw r5,r4,#{CS_IO_SCRATCH_BYTE};mov r1,r5;'
         f'{call("cam_load_file")}mov r6,r0;cmp r6,#0;bgt parse_it;'
@@ -395,10 +397,10 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         f'do_fx:ldr r1,[r7,#{CS_VIGNETTE_BYTE}];and r1,r1,#3;{c("r0", vig_labels)}ldr r0,[r0,r1,lsl #2];'
         f'ldrh r1,[r8,#{(ROOT_ROWS + 4) * 2}];movs r2,#0;{call("text")}'
         # Row 5: Light Leak
-        f'ldr r1,[r7,#{CS_LEAK_BYTE}];and r1,r1,#3;{c("r0", leak_labels)}ldr r0,[r0,r1,lsl #2];'
+        f'ldr r1,[r7,#{CS_LEAK_BYTE}];cmp r1,#4;it hi;movhi r1,#0;{c("r0", leak_labels)}ldr r0,[r0,r1,lsl #2];'
         f'ldrh r1,[r8,#{(ROOT_ROWS + 5) * 2}];movs r2,#0;{call("text")}'
         # Row 6: White Frame
-        f'ldr r1,[r7,#{CS_FRAME_BYTE}];cmp r1,#2;it hi;movhi r1,#0;{c("r0", frame_labels)}ldr r0,[r0,r1,lsl #2];'
+        f'ldr r1,[r7,#{CS_FRAME_BYTE}];cmp r1,#{len(ff_host.FRAME_NAMES) - 1};it hi;movhi r1,#0;{c("r0", frame_labels)}ldr r0,[r0,r1,lsl #2];'
         f'ldrh r1,[r8,#{(ROOT_ROWS + 6) * 2}];movs r2,#0;{call("text")}'
         # Row 7: Brand Watermark badge (mask low nibble so independent split/exif/date bits never hide badge!)
         f'ldr r1,[r7,#{CS_WM_STYLE_BYTE}];and r1,r1,#0xF;cmp r1,#{wm_host.WM_STYLE_COUNT};it hi;movhi r1,#0;'
@@ -430,10 +432,10 @@ def prepare(plan, f, resources, allocation_size, available_settings):
         f'adds r1,r5,#1;and r1,r1,#3;str r1,[r6,#{CS_VIGNETTE_BYTE}];dmb ish;'
         f'{call("cam_sync_current")}b refresh;'
         f'cyc_leak:{call("cam_get")}cmp r0,#0;beq done;mov r6,r0;ldr r5,[r6,#{CS_LEAK_BYTE}];'
-        f'adds r1,r5,#1;and r1,r1,#3;str r1,[r6,#{CS_LEAK_BYTE}];dmb ish;'
+        f'adds r1,r5,#1;cmp r1,#5;it hs;movhs r1,#0;str r1,[r6,#{CS_LEAK_BYTE}];dmb ish;'
         f'{call("cam_sync_current")}b refresh;'
         f'cyc_frame:{call("cam_get")}cmp r0,#0;beq done;mov r6,r0;ldr r5,[r6,#{CS_FRAME_BYTE}];'
-        f'adds r1,r5,#1;cmp r1,#3;it hs;movhs r1,#0;str r1,[r6,#{CS_FRAME_BYTE}];dmb ish;'
+        f'adds r1,r5,#1;cmp r1,#{len(ff_host.FRAME_NAMES)};it hs;movhs r1,#0;str r1,[r6,#{CS_FRAME_BYTE}];dmb ish;'
         f'{call("cam_sync_current")}b refresh;'
         f'cyc_wm:movs r0,#0;movs r1,#0;{call("cam_cycle_wm")}b refresh;'
         f'err_pop:{call("get")}cmp r0,#0;beq popup;movs r1,#8;str r1,[r0,#{RESULT}];'

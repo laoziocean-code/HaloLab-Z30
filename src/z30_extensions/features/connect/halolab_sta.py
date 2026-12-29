@@ -38,7 +38,7 @@ OFF_CONNECTED = 148
 OFF_AUTOBOOT_TXT = 164
 OFF_AUTO_BOOT = 192
 OFF_BOOT_DONE = 196
-STATE_BYTES = 40960  # >= sizeof(struct sta_state) with 32 KiB io_buf + alignment
+STATE_BYTES = 45056  # >= sizeof(struct sta_state) with 2 KiB head_buf + 32 KiB io_buf + alignment
 
 COMMANDS = (
     ('toggle', ENT_TOGGLE),
@@ -119,6 +119,10 @@ ROM_ADDRS = dict(
     lv_cb_cell=0xC18CACA0,
     af_cb_cell=0xC18CAA00,
     shutter_cb_cell=0xC18CA9E4,
+    fn_setting_get=0x10465985,
+    fn_setting_set=0x10465991,
+    fn_af_area_set=0x1042B2D9,
+    fn_lv_refresh=0x100AA665,
 )
 
 # Order of fields in struct sta_env (must match halolab_sta.c exactly)
@@ -145,11 +149,19 @@ ENV_FIELDS = (
     'fn_lv_prep', 'fn_lv_start', 'fn_lv_stop', 'fn_lv_stop_tail', 'fn_lv_get_frame',
     'fn_af_drive', 'fn_shutter',
     'lv_cb_cell', 'af_cb_cell', 'shutter_cb_cell',
+    'fn_setting_get', 'fn_setting_set', 'fn_af_area_set', 'fn_lv_refresh',
+    'ptr_plut_state', 'fn_plut_get', 'fn_plut_save', 'fn_plut_preview',
+    'fn_tonemode_get', 'fn_face_v2_get', 'fn_bird_v1_get',
+    'fn_live_photo_get', 'fn_cam_state_get',
+    'fn_fn_scene_get', 'fn_fn_scene_save',
+    'fn_fnkey_get', 'fn_fnkey_save',
+    'fn_cam_apply', 'fn_cam_pause', 'fn_live_photo_save', 'fn_tonemode_save',
+    'fn_pose_get', 'fn_pose_save', 'fn_imenu_state', 'fn_imenu_save', 'fn_imenu_save1',
 )
 
 
 def pack_env(values):
-    return struct.pack(f'<{len(ENV_FIELDS)}I', *(values[k] & 0xFFFFFFFF for k in ENV_FIELDS))
+    return struct.pack(f'<{len(ENV_FIELDS)}I', *(values.get(k, 0) & 0xFFFFFFFF for k in ENV_FIELDS))
 
 
 def add(plan, *, build_tag='dev', resident_id=0):
@@ -198,6 +210,28 @@ def add(plan, *, build_tag='dev', resident_id=0):
         fn_file_delete=nat['file_delete'] | 1,
         fn_file_rename=nat['file_rename'] | 1,
         no_cb_ptr=no_cb | 1,
+        ptr_plut_state=0,
+        fn_plut_get=0,
+        fn_plut_save=0,
+        fn_plut_preview=0,
+        fn_tonemode_get=0,
+        fn_face_v2_get=0,
+        fn_bird_v1_get=0,
+        fn_live_photo_get=0,
+        fn_cam_state_get=0,
+        fn_fn_scene_get=0,
+        fn_fn_scene_save=0,
+        fn_fnkey_get=0,
+        fn_fnkey_save=0,
+        fn_cam_apply=0,
+        fn_cam_pause=0,
+        fn_live_photo_save=0,
+        fn_tonemode_save=0,
+        fn_pose_get=0,
+        fn_pose_save=0,
+        fn_imenu_state=0,
+        fn_imenu_save=0,
+        fn_imenu_save1=0,
     )
     plan.put(env_addr, pack_env(env_vals))
     plan.halolab_sta_env_addr = env_addr
@@ -259,6 +293,54 @@ def bind_reload_fns(plan):
     vals['fn_reload_lut'] = (reloads.get('lut', 0) | 1) if reloads.get('lut') else 0
     vals['fn_reload_sound'] = (reloads.get('sound', 0) | 1) if reloads.get('sound') else 0
     vals['fn_pose_load'] = (reloads.get('pose', 0) | 1) if reloads.get('pose') else 0
+    # Bind optional param-control getters built after halolab_sta.add().
+    plut_ctrl = plan.features.get('photo_lut_control') or {}
+    plut_fns = plut_ctrl.get('functions') or {}
+    vals['fn_plut_get'] = (int(plut_fns['plut_get'], 16) | 1) if 'plut_get' in plut_fns else 0
+    vals['fn_plut_save'] = (int(plut_fns['plut_save'], 16) | 1) if 'plut_save' in plut_fns else 0
+    plut_feat = plan.features.get('photo_lut') or {}
+    core_addr = plut_feat.get('core_address')
+    if core_addr:
+        vals['fn_plut_preview'] = ((int(core_addr, 16) if isinstance(core_addr, str) else int(core_addr)) + 16) | 1
+    tm_get = getattr(plan, 'tonemode_get', 0)
+    vals['fn_tonemode_get'] = (int(tm_get) | 1) if tm_get else 0
+    tm_ctrl = plan.features.get('tone_mode_control') or {}
+    tm_fns = tm_ctrl.get('functions') or {}
+    vals['fn_tonemode_save'] = (int(tm_fns['tonemode_save'], 16) | 1) if 'tonemode_save' in tm_fns else 0
+    fv_ctrl = plan.features.get('face_v2_control') or {}
+    fv_fns = fv_ctrl.get('functions') or {}
+    vals['fn_face_v2_get'] = (int(fv_fns['facev2_get'], 16) | 1) if 'facev2_get' in fv_fns else 0
+    bv_ctrl = plan.features.get('bird_v1_control') or {}
+    bv_fns = bv_ctrl.get('functions') or {}
+    vals['fn_bird_v1_get'] = (int(bv_fns['birdv1_get'], 16) | 1) if 'birdv1_get' in bv_fns else 0
+    lp_ctrl = plan.features.get('live_photo_control') or {}
+    lp_fns = lp_ctrl.get('functions') or {}
+    vals['fn_live_photo_get'] = (int(lp_fns['live_get'], 16) | 1) if 'live_get' in lp_fns else 0
+    vals['fn_live_photo_save'] = (int(lp_fns['live_save'], 16) | 1) if 'live_save' in lp_fns else 0
+    cam_ctrl = plan.features.get('camera_profile_control') or {}
+    cam_fns = cam_ctrl.get('functions') or {}
+    vals['fn_cam_state_get'] = (int(cam_fns['cam_get'], 16) | 1) if 'cam_get' in cam_fns else 0
+    cam_feat = plan.features.get('camera_profile') or {}
+    vals['fn_cam_apply'] = (int(cam_feat['apply'], 16) | 1) if 'apply' in cam_feat else 0
+    vals['fn_cam_pause'] = (int(cam_feat['pause'], 16) | 1) if 'pause' in cam_feat else 0
+    fn_scene = plan.features.get('fn_scene_control') or {}
+    fn_scene_fns = fn_scene.get('functions') or {}
+    scene_getter = fn_scene_fns.get('load') or fn_scene_fns.get('get')
+    vals['fn_fn_scene_get'] = (int(scene_getter, 16) | 1) if scene_getter else 0
+    vals['fn_fn_scene_save'] = (int(fn_scene_fns['save'], 16) | 1) if 'save' in fn_scene_fns else 0
+    fn_zebra = plan.features.get('fn_zebra_control') or {}
+    fn_zebra_fns = fn_zebra.get('functions') or {}
+    vals['fn_fnkey_get'] = (int(fn_zebra_fns['fnkey_get'], 16) | 1) if 'fnkey_get' in fn_zebra_fns else 0
+    vals['fn_fnkey_save'] = (int(fn_zebra_fns['fnkey_save'], 16) | 1) if 'fnkey_save' in fn_zebra_fns else 0
+    pose_ctrl = plan.features.get('pose_guide_control') or {}
+    pose_fns = pose_ctrl.get('functions') or {}
+    vals['fn_pose_get'] = (int(pose_fns['pose_get'], 16) | 1) if 'pose_get' in pose_fns else 0
+    vals['fn_pose_save'] = (int(pose_fns['pose_save'], 16) | 1) if 'pose_save' in pose_fns else 0
+    imenu_st = plan.features.get('imenu_page2_state') or {}
+    imenu_fns = imenu_st.get('functions') or {}
+    vals['fn_imenu_state'] = (int(imenu_fns['imenu_state'], 16) | 1) if 'imenu_state' in imenu_fns else 0
+    vals['fn_imenu_save'] = (int(imenu_fns['imenu_save'], 16) | 1) if 'imenu_save' in imenu_fns else 0
+    vals['fn_imenu_save1'] = (int(imenu_fns['imenu_save1'], 16) | 1) if 'imenu_save1' in imenu_fns else 0
     plan.put(env_addr, pack_env(vals))
     plan.features['halolab_sta']['live_reload'] = {
         k: bool(vals[v])

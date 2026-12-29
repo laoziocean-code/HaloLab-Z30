@@ -50,7 +50,7 @@ class ToneModeBuildTest(unittest.TestCase):
         self.assertIn('tone-mode', FULL_FEATURES)
         self.assertIn('tone-mode', MENU_FEATURES)
         self.assertEqual(resolve_presets(['tone-mode']), (['tone-mode'], ['tone-mode']))
-        self.assertEqual(tone_mode_ui.PAGE_INDEX, 1002)
+        self.assertEqual(tone_mode_ui.PAGE_INDEX, 1013)
         self.assertEqual(tone_mode_ui.MAGIC, 0x314D5457)
         self.assertIn('tonemode', dict((m[0], m[3]) for m in NATIVE_MENUS)['movie'])
         zh_s, zh_t = TRANSLATIONS['Tone mode']
@@ -90,7 +90,7 @@ class ToneModeBuildTest(unittest.TestCase):
         p2, r2 = build(self.eg, ['full'], card=True, menu_tab=True, resident=self.resident.symbols, tail_base=SIM_BASE)
         self.assertIn('tone_mode_control', p1.features)
         self.assertIn('tone_mode', p1.features)
-        self.assertEqual(p1.features['tone_mode_control']['page_index'], 1002)
+        self.assertEqual(p1.features['tone_mode_control']['page_index'], 1013)
         self.assertEqual(p1.features['tone_mode_control']['settings_file'], 'Z30/WL.CFG (tag WTM1)')
         self.assertGreater(len(card.pack(patch)), 1_000_000)
 
@@ -226,6 +226,13 @@ class ToneModeUnicornTest(unittest.TestCase):
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0001, 2))
         # Movie mode, N-Log (UI 2 -> MIPU selector 1)
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=2), 1)
+        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
+        # Switch from movie N-Log back to photo mode: auto-rebuilds back to SDR (0), never stays grey
+        self.assertEqual(self._run_hook1(uc, movie_mode=1, choice=2), 0)
+        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (0, 0x0001, 0))
+        # Subsequent photo mode call with last_sel == 0: stock untouched
+        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (9, 0x0502, 0))
+        # Return to movie mode with N-Log still selected: re-applies selector 1
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
         # Transition back N-Log -> SDR: forces one clean rebuild to selector 0
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=0), 0)

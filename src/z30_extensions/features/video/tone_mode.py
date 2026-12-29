@@ -54,17 +54,19 @@ def add(plan):
     )
 
     # Hook 2 (MIPU_TBL_SITE 0x101C046C): map UI (0=SDR, 1=HLG, 2=N-Log) -> selector (0, 2, 1).
-    # Keep stock SDR completely untouched while last_sel == 0; force one clean rebuild when
-    # active or transitioning back to SDR.
+    # Only apply HLG/N-Log in movie mode (MOVIE_MODE_RAM == 2). When switching back to photo
+    # mode or SDR while last_sel != 0, force one clean rebuild back to selector 0 (SDR) so
+    # photo live view never stays stuck in flat grey N-Log/HLG.
     src2 = (
         'mov r4,r0;ldr r0,[r0,#0x28];'
         'cbz r0,mt_done;'
         'push {r0-r2,r12,lr};'
-        f'ldr r1,={MOVIE_MODE_RAM};ldr r2,[r1];cmp r2,#2;bne mt_pop;'
+        f'ldr r1,={MOVIE_MODE_RAM};ldr r2,[r1];cmp r2,#2;bne mt_sdr;'
         f'{invoke(plan.tonemode_get)}'
         'movs r2,#0;cbz r0,mt_have;'
         'ldr r2,[r0];cmp r2,#2;it hi;movhi r2,#0;'
-        'mt_have:cbz r2,mt_sel;eor r2,r2,#3;'
+        'mt_have:cbz r2,mt_sel;eor r2,r2,#3;b mt_sel;'
+        'mt_sdr:movs r2,#0;'
         f'mt_sel:ldr r1,={last_sel};ldr r0,[r1];'
         'cmp r2,#0;bne mt_apply;cmp r0,#0;beq mt_pop;'
         'mt_apply:str r2,[r1];ldr r0,[sp,#0];strb r2,[r0,#8];'

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-"""Cloud Color (NP3 Direct-ISP) menu page: choose OFF or B01..B16 from A:\\Z30\\NP3\\*.YF4,
+"""Cloud Color (NP3 Direct-ISP) menu page: choose OFF or B01..B32 from A:\\Z30\\NP3\\*.YF4,
 saved together with Photo LUT in WL.CFG (WCL1), importing legacy WNP1.
 The SD folder and Direct-ISP buffer remain independent.
 """
@@ -13,8 +13,8 @@ from ..menu.slots import BLOCKS, shared
 from ..menu.ui import list_top
 
 PAGE_INDEX = 992
-SLOTS = ('OFF', *(f'B{i:02d}' for i in range(1, 17)))
-ROWS = len(SLOTS)                            # OFF + B01..B16
+SLOTS = ('OFF', *(f'B{i:02d}' for i in range(1, 33)))
+ROWS = len(SLOTS)                            # OFF + B01..B32
 VISIBLE = MAX_ROWS                           # 8 rows per screen
 ROOT_SLOT = BLOCKS['np3_root'][0]            # high slot 282 (loaded with movw)
 CURRENT_SLOT = BLOCKS['np3_value'][0]        # high slot 283 (loaded with movw)
@@ -92,27 +92,28 @@ def prepare(plan, f, resources, allocation_size):
         'movs r0,#0;pop {r4,pc};'
     )
     # np3_rows(page): render "OFF" or "B01 <title>" into the 8 visible row slots.
+    # Stack: [sp..sp+35] np3_list (up to 33 bytes: OFF + B01..B32), [sp+36..sp+87] line text buffer.
     codes['np3_rows'] = (
-        'push {r4-r11,lr};sub sp,#68;mov r5,r0;'
+        'push {r4-r11,lr};sub sp,#88;mov r5,r0;'
         f'{call("np3_get")}mov r6,r0;movs r4,#0;cmp r6,#0;beq ready;'
         f'ldr r4,[r6];cmp r4,#{len(SLOTS) - 1};it hi;movhi r4,#0;'
         f'ready:mov r0,sp;{call("np3_list")}mov r8,r0;ldrh r9,[r5,#24];'
         f'movs r7,#0;{c("r11", row_slots)}'
-        'row:add r0,r9,r7;cmp r0,r8;bhs blank;ldrb r10,[sp,r0];add r0,sp,#20;'
+        'row:add r0,r9,r7;cmp r0,r8;bhs blank;ldrb r10,[sp,r0];add r0,sp,#36;'
         f'cmp r10,#0;bne number;{c("r1", off_ascii)}ldr r1,[r1];str r1,[r0];b line;'
         'number:movs r1,#66;strb r1,[r0];'  # 'B'
         'movs r1,#10;udiv r2,r10,r1;mls r3,r2,r1,r10;adds r2,#48;strb r2,[r0,#1];adds r3,#48;strb r3,[r0,#2];'
         'movs r1,#32;strb r1,[r0,#3];movs r1,#0;strb r1,[r0,#4];'
         f'{c("r2", core_cell)}ldr r2,[r2];cmp r2,#0;beq line;mov r0,r10;{core(8)}blx r2;'
-        'add r1,sp,#24;movs r2,#0;'
+        'add r1,sp,#40;movs r2,#0;'
         'copy:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq line;adds r2,#1;cmp r2,#18;blo copy;movs r3,#0;strb r3,[r1,r2];'
-        f'line:add r0,sp,#20;add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
+        f'line:add r0,sp,#36;add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'{c("r0", empty_ascii)}cmp r10,r4;bne put_mark;{c("r0", mark_ascii)}'
         f'put_mark:add r1,r9,r7;and r1,r1,#{VISIBLE - 1};adds r1,#{VISIBLE};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}b next_row;'
         f'blank:{c("r0", empty_ascii)}add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'{c("r0", empty_ascii)}add r1,r9,r7;and r1,r1,#{VISIBLE - 1};adds r1,#{VISIBLE};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'next_row:adds r7,#1;cmp r7,#{VISIBLE};blo row;'
-        'movs r0,#0;add sp,#68;pop {r4-r11,pc};'
+        'movs r0,#0;add sp,#88;pop {r4-r11,pc};'
     )
     codes['np3_header'] = (
         f'push {{r4-r6,lr}};mov r4,r0;mov r5,r1;{call("np3_get")}cmp r0,#0;beq done;'
@@ -123,7 +124,7 @@ def prepare(plan, f, resources, allocation_size):
         'done:pop {r4-r6,pc};'
     )
     codes['np3_open'] = (
-        f'push {{r4-r6,lr}};sub sp,#24;{call("ensure")}cmp r0,#0;beq done;{list_top(page_offset)}'
+        f'push {{r4-r6,lr}};sub sp,#40;{call("ensure")}cmp r0,#0;beq done;{list_top(page_offset)}'
         f'{c("r5", page_offset)}add r5,r0,r5;'
         f'{c("r2", core_cell)}ldr r2,[r2];cmp r2,#0;beq listed;movs r0,#1;{core(0)}blx r2;'
         f'listed:mov r0,sp;{call("np3_list")}mov r6,r0;movs r4,#0;'
@@ -134,10 +135,10 @@ def prepare(plan, f, resources, allocation_size):
         f'mov r0,r5;{call("np3_rows")}{call("np3_labels")}'
         f'movs r0,#2;{c("r1", PAGE_INDEX)}{n(0x1045f732)}'
         f'mov r0,r5;NP3_IDS;ldr r1,[r1,r4,lsl #2];{n(0x1045d54c)}'
-        'done:movs r0,#0;add sp,#24;pop {r4-r6,pc};'
+        'done:movs r0,#0;add sp,#40;pop {r4-r6,pc};'
     )
     codes['np3_action'] = (
-        f'push {{r4-r7,lr}};sub sp,#28;mov r4,r0;'
+        f'push {{r4-r7,lr}};sub sp,#40;mov r4,r0;'
         f'ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;'
         f'{call("np3_get")}movs r6,r0;beq redraw;'
         f'mov r0,sp;{call("np3_list")}mov r7,r0;cmp r5,r7;bhs redraw;ldrb r1,[sp,r5];'
@@ -146,7 +147,7 @@ def prepare(plan, f, resources, allocation_size):
         f'preview:{ui_preview("back")}'
         f'back:mov r0,r4;{call("page_return")}b done;'
         f'redraw:mov r0,r4;{call("np3_rows")}'
-        'done:movs r0,#0;add sp,#28;pop {r4-r7,pc};'
+        'done:movs r0,#0;add sp,#40;pop {r4-r7,pc};'
     )
     codes['np3_select'] = (
         f'push {{r4-r7,lr}};mov r5,r0;movs r4,#0;cmp r5,#{len(SLOTS) - 1};bhi done;'

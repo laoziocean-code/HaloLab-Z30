@@ -38,7 +38,7 @@ def _wm_hook_asm(ensure, state_offset, atlas_addr, code_addr):
         'str r8,[sp,#48];str r0,[sp,#52];'  # wm_style + model_name (NULL default)
         # Resolve active simulated camera ASCII name from cam_state[CS_NAMES_BUF (324) + id * 20]
         'ldr r0,[r7,#0];tst r0,#512;bne no_model;'
-        'and r0,r0,#0xFF;cmp r0,#32;bhs no_model;'
+        f'and r0,r0,#0xFF;cmp r0,#{host.TOTAL_PROFILES};bhs no_model;'
         'movs r1,#20;mla r0,r0,r1,r7;addw r0,r0,#324;str r0,[sp,#52];'
         'no_model:cmp r5,#0;beq call_wm;'
         f'ldr.w r8,[r5,#{date_stamp.INFO_FIELD}];cmp r8,#0;beq call_wm;'

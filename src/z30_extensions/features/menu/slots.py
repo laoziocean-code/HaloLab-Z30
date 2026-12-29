@@ -27,6 +27,7 @@ BLOCKS = dict(sound_group=(117, 1), zebra=(118, 2), stamp=(126, 2), sound=(145, 
               quickshare=(43, 2),
               mf_green=(45, 2),
               hlsta=(47, 2),
+              fn_scene=(49, 1),
               imenu_film=(122, 1),
               # LUT strength page (photo/photo_lut_strength_ui.py): its root label and current value.
               plut_st=(14, 2),

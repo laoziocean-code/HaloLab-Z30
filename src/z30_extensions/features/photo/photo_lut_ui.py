@@ -46,7 +46,7 @@ SCREEN_MARK_SLOTS = (MARK_SLOT, *range(_ROWS_BASE + 7, _ROWS_BASE + 11), _SPARE,
 # The framework's rows: (label slot, value slot).
 ROW_SLOTS = tuple((SCREEN_LABEL_SLOTS[i % VISIBLE], SCREEN_MARK_SLOTS[i % VISIBLE]) for i in range(ROWS))
 MAGIC = 0x324C5057  # 'WPL2'
-STRENGTH = 64       # state: 0=100%, 1=75%, 2=50%, 3=25% (matches photo_lut.ST_STRENGTH)
+STRENGTH = 64       # state: 0=100%, 1=90%, ..., 9=10% (matches photo_lut.ST_STRENGTH)
 HEADER = 104        # state: the page header copy (7 words; the core uses +0..+83)
 # photo_lut keeps its history of the last photos' LUT times after the header copy.
 STATE_BYTES = HEADER + 28 + 8 * 32 + TL_BYTES + PAR_BYTES + PIPE_BYTES   # history, timeline, par_for, pipeline
@@ -78,7 +78,7 @@ def prepare(plan, f, resources, allocation_size):
     persistence = settings_code(
         f, path, state_get='plut_get', close='plut_close',
         magic=MAGIC, enabled_offset=STRENGTH, selected_offset=0, fd_offset=4,
-        enabled_max=3, selected_max=len(SLOTS) - 1,
+        enabled_max=9, selected_max=len(SLOTS) - 1,
         load_sound=False, restore_enabled=True,
     )
     codes = {new: persistence[old] for old, new in (
@@ -122,25 +122,25 @@ def prepare(plan, f, resources, allocation_size):
     # r4 = selected slot, r5 = page, r8 = list count, r9 = first row, r7 = screen row,
     # sp+0 the list, sp+20 a 44-byte ASCII line.
     codes['plut_rows'] = (
-        'push {r4-r11,lr};sub sp,#68;mov r5,r0;'
+        'push {r4-r11,lr};sub sp,#88;mov r5,r0;'
         f'{call("plut_get")}mov r6,r0;movs r4,#0;cmp r6,#0;beq ready;'
         f'ldr r4,[r6];cmp r4,#{len(SLOTS) - 1};it hi;movhi r4,#0;'
         f'ready:mov r0,sp;{call("plut_list")}mov r8,r0;ldrh r9,[r5,#24];'
         f'movs r7,#0;{c("r11", row_slots)}'
-        'row:add r0,r9,r7;cmp r0,r8;bhs blank;ldrb r10,[sp,r0];add r0,sp,#20;'
+        'row:add r0,r9,r7;cmp r0,r8;bhs blank;ldrb r10,[sp,r0];add r0,sp,#36;'
         f'cmp r10,#0;bne number;{c("r1", off_ascii)}ldr r1,[r1];str r1,[r0];b line;'
         'number:movs r1,#10;udiv r2,r10,r1;mls r3,r2,r1,r10;adds r2,#48;strb r2,[r0];adds r3,#48;strb r3,[r0,#1];'
         'movs r1,#32;strb r1,[r0,#2];movs r1,#0;strb r1,[r0,#3];'
         f'{c("r2", core_cell)}ldr r2,[r2];cmp r2,#0;beq line;mov r0,r10;{core(20)}blx r2;'
-        'add r1,sp,#23;movs r2,#0;'
+        'add r1,sp,#39;movs r2,#0;'
         'copy:ldrb r3,[r0,r2];strb r3,[r1,r2];cmp r3,#0;beq line;adds r2,#1;cmp r2,#19;blo copy;movs r3,#0;strb r3,[r1,r2];'
-        f'line:add r0,sp,#20;add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
+        f'line:add r0,sp,#36;add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'{c("r0", empty_ascii)}cmp r10,r4;bne put_mark;{c("r0", mark_ascii)}'
         f'put_mark:add r1,r9,r7;and r1,r1,#{VISIBLE - 1};adds r1,#{VISIBLE};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}b next_row;'
         f'blank:{c("r0", empty_ascii)}add r1,r9,r7;and r1,r1,#{VISIBLE - 1};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'{c("r0", empty_ascii)}add r1,r9,r7;and r1,r1,#{VISIBLE - 1};adds r1,#{VISIBLE};ldrh r1,[r11,r1,lsl #1];movs r2,#0;{call("text_ascii")}'
         f'next_row:adds r7,#1;cmp r7,#{VISIBLE};blo row;'
-        'movs r0,#0;add sp,#68;pop {r4-r11,pc};'
+        'movs r0,#0;add sp,#88;pop {r4-r11,pc};'
     )
     # plut_header(page, count): the page's header copy in the state with count rows in
     # total and min(count, 8) a screen; the page object (+40) points at it.
@@ -156,7 +156,7 @@ def prepare(plan, f, resources, allocation_size):
     # returns the cached list), size the list, scroll to the chosen LUT and focus its row.
     # r5 = page, r6 = list count, r4 = the chosen LUT's row.
     codes['plut_open'] = (
-        f'push {{r4-r6,lr}};sub sp,#24;{call("ensure")}cmp r0,#0;beq done;{list_top(page_offset)}'
+        f'push {{r4-r6,lr}};sub sp,#40;{call("ensure")}cmp r0,#0;beq done;{list_top(page_offset)}'
         f'{c("r5", page_offset)}add r5,r0,r5;'
         f'{c("r2", core_cell)}ldr r2,[r2];cmp r2,#0;beq listed;movs r0,#1;{core(12)}blx r2;'
         f'listed:mov r0,sp;{call("plut_list")}mov r6,r0;movs r4,#0;'
@@ -168,14 +168,14 @@ def prepare(plan, f, resources, allocation_size):
         f'mov r0,r5;{call("plut_rows")}{call("plut_labels")}'
         f'movs r0,#2;{c("r1", PAGE_INDEX)}{n(0x1045f732)}'
         f'mov r0,r5;PLUT_IDS;ldr r1,[r1,r4,lsl #2];{n(0x1045d54c)}'
-        'done:movs r0,#0;add sp,#24;pop {r4-r6,pc};'
+        'done:movs r0,#0;add sp,#40;pop {r4-r6,pc};'
     )
     # Stage the candidate until WCL1 is written.
     # OK on a row: choose it (save, instant live-view preview; the 64 MiB table loads on the
     # first capture) and go back. A failed save puts the previous LUT back: the preview is not
     # refreshed then, and captures used the new slot under the old LUT's live view (#93).
     codes['plut_action'] = (
-        f'push {{r4-r7,lr}};sub sp,#28;mov r4,r0;'
+        f'push {{r4-r7,lr}};sub sp,#40;mov r4,r0;'
         f'ldrh r5,[r4,#22];ldrh r0,[r4,#24];add r5,r5,r0;'
         f'{call("plut_get")}movs r6,r0;beq redraw;'
         f'mov r0,sp;{call("plut_list")}mov r7,r0;cmp r5,r7;bhs redraw;ldrb r1,[sp,r5];'
@@ -185,12 +185,12 @@ def prepare(plan, f, resources, allocation_size):
         'ldr r1,[r6];cmp r1,#0;bne back;movs r0,#0;str r0,[r6,#24];'
         f'back:mov r0,r4;{call("page_return")}b done;'
         f'redraw:mov r0,r4;{call("plut_rows")}'
-        'done:movs r0,#0;add sp,#28;pop {r4-r7,pc};'
+        'done:movs r0,#0;add sp,#40;pop {r4-r7,pc};'
     )
-    # plut_set_strength(strength 0..3) -> 1: used by imenu-page2 double-row strip.
+    # plut_set_strength(strength 0..9) -> 1: used by imenu-page2 double-row strip & d-pad.
     # Also refreshes live-view MIPU preview immediately so strength changes show in real time.
     codes['plut_set_strength'] = (
-        'push {r4-r6,lr};mov r5,r0;movs r4,#0;cmp r5,#3;bhi done;'
+        'push {r4-r6,lr};mov r5,r0;movs r4,#0;cmp r5,#9;bhi done;'
         f'{call("plut_get")}cmp r0,#0;beq done;mov r6,r0;'
         f'ldr r0,[r6];cbz r0,done;ldr r4,[r6,#{STRENGTH}];str r5,[r6,#{STRENGTH}];dmb ish;{call("plut_save")}cmp r0,#1;beq st_apply;str r4,[r6,#{STRENGTH}];movs r4,#0;b done;st_apply:'
         f'{ui_preview("st_ok")}'

@@ -995,10 +995,11 @@ class HalolabStaUnicornTests(unittest.TestCase):
             req_pkt(CMD_LV_JPEG_STOP),
             req_pkt(CMD_SHUTDOWN_STA),
         ])
-        _, st, call, _ = self._make_vm(
+        u, st, call, _ = self._make_vm(
             files={r'A:\Z30\STA_WIFI.CONF': b'SSID=Meizu5G\tPSK=12345678\tNAME=Meizu21\n'},
             tcp_rx=rx,
         )
+        u.mem_map(0xC2501000, 0x1000)
         call(sta.ENT_RUN)
         resps = parse_resps(bytes(st['tx']))
         self.assertEqual(len(resps), 6)
@@ -1008,10 +1009,11 @@ class HalolabStaUnicornTests(unittest.TestCase):
 
         # 2. Abrupt disconnect without STOP must auto-call stop + stop_tail
         rx2 = req_pkt(CMD_LV_JPEG_START)
-        _, st2, call2, _ = self._make_vm(
+        u2, st2, call2, _ = self._make_vm(
             files={r'A:\Z30\STA_WIFI.CONF': b'SSID=Meizu5G\tPSK=12345678\tNAME=Meizu21\n'},
             tcp_rx=rx2,
         )
+        u2.mem_map(0xC2501000, 0x1000)
         call2(sta.ENT_RUN)
         self.assertEqual(st2['lv_calls'], ['prep', 'start', 'stop', 'stop_tail'])
 

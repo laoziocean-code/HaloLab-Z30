@@ -14,7 +14,7 @@ from ..menu.page import ListPage, Option, own_slots
 from . import photo_lut_ui as pl
 
 PAGE_INDEX = 988   # 985 Image effects category, 986 / 987 mod list and detail
-LEVELS = ('100%', '75%', '50%', '25%')     # state STRENGTH 0..3 (photo_lut.ST_STRENGTH)
+LEVELS = ('100%', '90%', '80%', '70%', '60%', '50%', '40%', '30%', '20%', '10%')     # state STRENGTH 0..9 (photo_lut.ST_STRENGTH)
 PAGE = ListPage('plutst', PAGE_INDEX, 'LUT strength', map(Option, LEVELS), slots=own_slots('plut_st'),
                 state='plut_get', field=pl.STRENGTH, focus_current=True,
                 state_bytes=8)     # only the settings fd word the framework clears in every page

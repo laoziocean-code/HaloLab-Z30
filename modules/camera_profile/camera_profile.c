@@ -1,18 +1,18 @@
 /* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
- * Dual Simulated Camera Manager v4 (position-independent Thumb-2 payload).
- *   - IDs  0..15 : 16 Cloud Color (.NP3 Direct-ISP) cameras (Z30/NP3/B01..B16.YF4)
- *   - IDs 16..31 : 16 Virtual Film Cameras (Z30/LUT/LUT01..16.YF4)
+ * Dual Simulated Camera Manager v5 (position-independent Thumb-2 payload).
+ *   - IDs  0..31 : 32 Cloud Color (.NP3 Direct-ISP) cameras (Z30/NP3/B01..B32.YF4)
+ *   - IDs 32..63 : 32 Virtual Film Cameras (Z30/LUT/LUT01..32.YF4)
  *
  * Features:
- *   - WYSIWYG auto-save to dedicated Z30/WL-CAMS.CFG (364 B, checksummed).
+ *   - WYSIWYG auto-save to dedicated Z30/WL-CAMS.CFG v2 (548 B, checksummed; auto-migrates v1 364 B).
  *   - Category boundary protection (manual cross-engine LUT/NP3 edit exits active camera).
  *   - Master Pause/Resume switch preserving exact snapshot & restoring stock silent mode (0x57B)
  *     only when owned by the simulated camera.
- *   - Single-row universal brand watermark cycle (OFF -> recommended -> remaining 9 -> OFF).
+ *   - Single-row universal brand watermark cycle (OFF -> recommended -> remaining 10 -> OFF).
  *   - Upstream WCL1 (color_mode) synchronization for seamless interop with Photo LUT / Cloud Color.
- *   - 32-camera Z30/CAM_NAMES.TXT parser (supports 1..32, C01..C16, F01..F16 & sequential).
+ *   - 64-camera Z30/CAM_NAMES.TXT parser (supports 1..64, C01..C32, F01..F32 & sequential).
  */
 
 typedef unsigned int u32;
@@ -30,17 +30,23 @@ typedef unsigned char u8;
 #define TAG_STAMP   0x31544457u /* WDT1 */
 #define TAG_SOUND   0x31534C57u /* WLS1 */
 
-/* WL-CAMS.CFG constants. */
-#define CAMS_CFG_MAGIC    0x4D434C57u /* 'WLCM' */
-#define CAMS_CFG_VERSION  1u
-#define PAUSE_VALID_MAGIC 0x53554150u /* 'PAUS' */
-#define CAMS_CFG_BYTES    364u
-#define CAMS_CFG_WORDS    91u
+/* WL-CAMS.CFG constants (v2 = 548 B for 64 profiles; v1 = 364 B auto-migrated). */
+#define CAMS_CFG_MAGIC       0x4D434C57u /* 'WLCM' */
+#define CAMS_CFG_VERSION_V1  1u
+#define CAMS_CFG_BYTES_V1    364u
+#define CAMS_CFG_WORDS_V1    91u
+#define CAMS_CFG_VERSION     2u
+#define PAUSE_VALID_MAGIC    0x53554150u /* 'PAUS' */
+#define CAMS_CFG_BYTES       548u
+#define CAMS_CFG_WORDS       137u
 
-#define SCHEMA_VERSION       4u
-#define CLOUD_COUNT          16u
-#define FILM_START           16u
-#define TOTAL_PROFILES       32u
+#define SCHEMA_VERSION       5u
+#define CLOUD_COUNT          32u
+#define FILM_START           32u
+#define TOTAL_PROFILES       64u
+#define LUT_SLOTS            32u
+#define NP3_SLOTS            32u
+#define LUT_STRENGTH_MAX     9u
 #define PROFILE_NONE         0xFFu
 #define WM_STYLE_COUNT       11u
 #define SILENT_SETTING_KEY   0x57Bu
@@ -89,15 +95,16 @@ enum {
     CS_APPLIED    = 5,    /* +20:  successful apply count */
     CS_WM_STYLE   = 6,    /* +24:  0=OFF, 1..10 (read by cam_watermark.c hook) */
     CS_WM_W3      = 7,    /* +28:  reserved */
-    CS_WM_POS     = 8,    /* +32:  reserved */
-    CS_PROFILES   = 9,    /* +36:  32 x (w1, w2) = 64 words (+36..+291) */
-    CS_CFG_DIRTY  = 73,   /* +292: scratch / last save ok */
-    CS_VIGNETTE   = 74,   /* +296: 0..3 (read by film_finish.c) */
-    CS_LEAK       = 75,   /* +300: 0..3 (read by film_finish.c) */
-    CS_FRAME      = 76,   /* +304: 0..2 (read by film_finish.c & cam_watermark.c) */
-    CS_PAUSE_SNAP = 77,   /* +308: saved_w1, saved_w2, saved_active_id, valid_magic ('PAUS') */
-    CS_NAMES_BUF  = 81,   /* +324: char names[32][20] = 640 bytes (+324..+963) */
-    CS_IO_SCRATCH = 241,  /* +964: 1024 bytes DMA-safe buffer (+964..+1987) */
+    CS_WM_POS          = 8,    /* +32:   reserved */
+    CS_LEGACY_PROFILES = 9,    /* +36:   reserved padding (keeps +292..+323 ABI intact for film_finish/watermark) */
+    CS_CFG_DIRTY       = 73,   /* +292:  scratch / last save ok */
+    CS_VIGNETTE        = 74,   /* +296:  0..3 (read by film_finish.c) */
+    CS_LEAK            = 75,   /* +300:  0..4 (read by film_finish.c) */
+    CS_FRAME           = 76,   /* +304:  0..4 (read by film_finish.c & cam_watermark.c) */
+    CS_PAUSE_SNAP      = 77,   /* +308:  saved_w1, saved_w2, saved_active_id, valid_magic ('PAUS') */
+    CS_NAMES_BUF       = 81,   /* +324:  char names[64][20] = 1280 bytes (+324..+1603) */
+    CS_PROFILES        = 401,  /* +1604: 64 x (w1, w2) = 128 words (+1604..+2115) */
+    CS_IO_SCRATCH      = 529,  /* +2116: 2048 bytes DMA-safe buffer (+2116..+4163) */
 };
 
 struct cp_preset {
@@ -210,15 +217,15 @@ static u32 calc_checksum(const u32 *words, u32 count)
 
 static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
 {
-    f->lut_slot            = w1 & 0x1Fu;
-    f->lut_strength        = (w1 >> 5) & 0x3u;
+    f->lut_slot            = (w1 & 0x1Fu) | (((w2 >> 26) & 0x1u) << 5);
+    f->lut_strength        = ((w1 >> 5) & 0x3u) | (((w2 >> 29) & 0x3u) << 2);
     f->halation            = (w1 >> 7) & 0x3u;
     f->grain_style         = ((w1 >> 9) & 0x3u) | (((w2 >> 21) & 0x1u) << 2);
     f->grain_strength_code = (w1 >> 11) & 0x7u;
     f->grain_nef           = (w1 >> 14) & 0x1u;
     f->soft_style          = (w1 >> 15) & 0x3u;
     f->soft_level          = (w1 >> 17) & 0x3u;
-    f->np3_slot            = (w1 >> 19) & 0x1Fu;
+    f->np3_slot            = ((w1 >> 19) & 0x1Fu) | (((w2 >> 27) & 0x1u) << 5);
     f->skin_level          = (w1 >> 24) & 0x3u;
     f->aspect_idx          = (w1 >> 26) & 0x7u;
     f->vignette            = (w1 >> 29) & 0x3u;
@@ -228,7 +235,7 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     f->shutter_en          = (w2 >> 6) & 0x1u;
     f->shutter_idx         = (w2 >> 7) & 0x7u;
     f->shutter_volume      = (w2 >> 10) & 0x7u;
-    f->leak_mode           = (w2 >> 13) & 0x3u;
+    f->leak_mode           = ((w2 >> 13) & 0x3u) | (((w2 >> 28) & 0x1u) << 2);
     f->frame_mode          = ((w2 >> 15) & 0x3u) | (((w2 >> 25) & 0x1u) << 2);
     {
         u32 badge = (w2 >> 17) & 0xFu;
@@ -239,8 +246,9 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
         f->wm_style = badge | (split << 4) | (exif_on << 5) | (date_on << 6);
     }
 
-    if (f->lut_slot > 16u) f->lut_slot = 0u;
-    if (f->np3_slot > 16u) f->np3_slot = 0u;
+    if (f->lut_slot > LUT_SLOTS) f->lut_slot = 0u;
+    if (f->lut_strength > LUT_STRENGTH_MAX) f->lut_strength = 0u;
+    if (f->np3_slot > NP3_SLOTS) f->np3_slot = 0u;
     if (f->lut_slot && f->np3_slot) f->np3_slot = 0u;
     if (f->aspect_idx > 6u) f->aspect_idx = 0u;
     if (f->halation > 3u) f->halation = 0u;
@@ -252,6 +260,7 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     if (f->stamp_style > 7u) f->stamp_style = 0u;
     if (f->shutter_idx > 4u) f->shutter_idx = 0u;
     if (f->shutter_volume > 5u) f->shutter_volume = 0u;
+    if (f->leak_mode > 4u) f->leak_mode = 0u;
     if (f->frame_mode > 4u) f->frame_mode = 0u;
 }
 
@@ -267,8 +276,7 @@ static u32 save_cams_cfg(const struct cp_env *e)
     buf[3] = e->cam_state[CS_LAST_IDS];
     for (u32 i = 0u; i < 4u; ++i) buf[4u + i] = e->cam_state[CS_PAUSE_SNAP + i];
     for (u32 i = 0u; i < TOTAL_PROFILES * 2u; ++i) buf[8u + i] = e->cam_state[CS_PROFILES + i];
-    for (u32 i = 72u; i < 90u; ++i) buf[i] = 0u;
-    buf[90] = calc_checksum(buf, 90u);
+    buf[136] = calc_checksum(buf, 136u);
     u32 ok = e->cams_cfg_save((const u8 *)buf, CAMS_CFG_BYTES);
     e->cam_state[CS_CFG_DIRTY] = ok ? 0u : 1u;
     return ok;
@@ -383,14 +391,18 @@ static void capture_live_words(const struct cp_env *e, u32 *out_w1, u32 *out_w2,
     if (e->plut_state) {
         ls = e->plut_state[0];
         u32 lk = e->plut_state[e->plut_str_word];
-        if (ls > 16u) ls = 0u;
-        if (lk > 3u) lk = 0u;
-        w1 |= ls | (lk << 5);
+        if (ls > LUT_SLOTS) ls = 0u;
+        if (lk > LUT_STRENGTH_MAX) lk = 0u;
+        w1 |= (ls & 0x1Fu) | ((lk & 0x3u) << 5);
+        w2 |= (((ls >> 5) & 0x1u) << 26) | (((lk >> 2) & 0x3u) << 29);
     }
     if (e->np3_state) {
         ns = e->np3_state[0];
-        if (ns > 16u) ns = 0u;
-        if (!ls) w1 |= (ns << 19);
+        if (ns > NP3_SLOTS) ns = 0u;
+        if (!ls) {
+            w1 |= ((ns & 0x1Fu) << 19);
+            w2 |= (((ns >> 5) & 0x1u) << 27);
+        }
     }
     if (e->hal_state) {
         u32 h = e->hal_state[0];
@@ -449,10 +461,10 @@ static void capture_live_words(const struct cp_env *e, u32 *out_w1, u32 *out_w2,
     u32 split = (wm_raw >> 4) & 0x1u;
     u32 exif_on = (wm_raw >> 5) & 0x1u;
     u32 date_on = (wm_raw >> 6) & 0x1u;
-    if (lk > 3u) lk = 0u;
+    if (lk > 4u) lk = 0u;
     if (fr > 4u) fr = 0u;
     if (badge > WM_STYLE_COUNT) badge = 0u;
-    w2 |= (lk << 13) | ((fr & 0x3u) << 15) | (badge << 17) | (exif_on << 22) | (date_on << 23) | (split << 24) | (((fr >> 2) & 0x1u) << 25);
+    w2 |= ((lk & 0x3u) << 13) | ((fr & 0x3u) << 15) | (badge << 17) | (exif_on << 22) | (date_on << 23) | (split << 24) | (((fr >> 2) & 0x1u) << 25) | (((lk >> 2) & 0x1u) << 28);
 
     *out_w1 = w1;
     *out_w2 = w2;
@@ -529,12 +541,12 @@ static void push_wcl1(const struct cp_env *e, const struct cp_fields *f, struct 
     } else if (f->np3_slot) {
         mode = 2u;
         last_cloud = f->np3_slot;
-        active = 16u + f->np3_slot;
+        active = 32u + f->np3_slot;
     }
     if (prev == active && e->np3_state && e->np3_prev_word) {
         prev = e->np3_state[e->np3_prev_word];
     }
-    u32 w3 = (f->lut_strength & 3u) | ((pc_word & 0xFFFFu) << 8) | ((prev & 0xFFu) << 24);
+    u32 w3 = (f->lut_strength & 0xFu) | ((pc_word & 0xFFFFu) << 8) | ((prev & 0xFFu) << 24);
     push_entry(entries, n, TAG_WCL1, mode, last_lut, last_cloud, w3);
     if (e->plut_state && e->plut_last_word) e->plut_state[e->plut_last_word] = last_lut;
     if (e->np3_state) {
@@ -805,31 +817,61 @@ static u32 do_check_modified(const struct cp_env *e)
 
 static u32 do_load_cfg(const struct cp_env *e, u32 buf_addr, u32 len)
 {
-    if (!e || !e->cam_state || !buf_addr || len != CAMS_CFG_BYTES)
+    if (!e || !e->cam_state || !buf_addr)
         return 0u;
     const u32 *w = (const u32 *)buf_addr;
-    if (w[0] != CAMS_CFG_MAGIC || w[1] != CAMS_CFG_VERSION)
+    if (w[0] != CAMS_CFG_MAGIC)
         return 0u;
-    if (calc_checksum(w, 90u) != w[90])
-        return 0u;
+
+    u32 migrated = 0u;
     u32 ctrl = w[2];
     u32 id = ctrl & 0xFFu;
-    if (id >= TOTAL_PROFILES && id != PROFILE_NONE)
-        return 0u;
     u32 last_ids = w[3];
     u32 lc = last_ids & 0xFFu;
     u32 lf = (last_ids >> 8) & 0xFFu;
+
+    if (len == CAMS_CFG_BYTES && w[1] == CAMS_CFG_VERSION) {
+        if (calc_checksum(w, 136u) != w[136])
+            return 0u;
+        if (id >= TOTAL_PROFILES && id != PROFILE_NONE)
+            return 0u;
+        for (u32 i = 0u; i < 4u; ++i) e->cam_state[CS_PAUSE_SNAP + i] = w[4u + i];
+        for (u32 i = 0u; i < TOTAL_PROFILES * 2u; ++i) e->cam_state[CS_PROFILES + i] = w[8u + i];
+    } else if (len == CAMS_CFG_BYTES_V1 && w[1] == CAMS_CFG_VERSION_V1) {
+        if (calc_checksum(w, 90u) != w[90])
+            return 0u;
+        if (id >= 32u && id != PROFILE_NONE)
+            return 0u;
+        if (id >= 16u && id < 32u) {
+            id += 16u;
+            ctrl = (ctrl & ~0xFFu) | id;
+        }
+        if (lf >= 16u && lf < 32u) lf += 16u;
+        for (u32 i = 0u; i < 4u; ++i) e->cam_state[CS_PAUSE_SNAP + i] = w[4u + i];
+        if (e->cam_state[CS_PAUSE_SNAP + 3] == PAUSE_VALID_MAGIC) {
+            u32 sid = e->cam_state[CS_PAUSE_SNAP + 2];
+            if (sid >= 16u && sid < 32u) e->cam_state[CS_PAUSE_SNAP + 2] = sid + 16u;
+        }
+        /* Keep ROM defaults for new slots 16..31 & 48..63; migrate legacy 0..15 & 16..31. */
+        for (u32 i = 0u; i < 16u; ++i) {
+            e->cam_state[CS_PROFILES + i * 2u]          = w[8u + i * 2u];
+            e->cam_state[CS_PROFILES + i * 2u + 1u]     = w[8u + i * 2u + 1u];
+            e->cam_state[CS_PROFILES + (32u + i) * 2u]  = w[8u + (16u + i) * 2u];
+            e->cam_state[CS_PROFILES + (32u + i) * 2u + 1u] = w[8u + (16u + i) * 2u + 1u];
+        }
+        migrated = 1u;
+    } else {
+        return 0u;
+    }
+
     if (lc >= CLOUD_COUNT) lc = 0u;
     if (lf < FILM_START || lf >= TOTAL_PROFILES) lf = FILM_START;
     e->cam_state[CS_LAST_IDS] = lc | (lf << 8);
     e->cam_state[CS_ACTIVE_ID] = (ctrl & (0xFFu | FLAG_PAUSED | SILENT_FLAGS_MASK)) | (SCHEMA_VERSION << 16);
-    for (u32 i = 0u; i < 4u; ++i) e->cam_state[CS_PAUSE_SNAP + i] = w[4u + i];
-    for (u32 i = 0u; i < TOTAL_PROFILES * 2u; ++i) e->cam_state[CS_PROFILES + i] = w[8u + i];
 
     /* Auto-migrate legacy WL-CAMS.CFG entries where split_set (w2[24]) == 0:
-     *   - Cloud (0..15): keep watermark/EXIF/date OFF by default (0 ms Direct-ISP).
-     *   - Film  (16..31): enable recommended brand badge + EXIF + date + varied frame preset. */
-    u32 migrated = 0u;
+     *   - Cloud (0..31): keep watermark/EXIF/date OFF by default (0 ms Direct-ISP).
+     *   - Film  (32..63): enable recommended brand badge + EXIF + date + varied frame preset. */
     for (u32 i = 0u; i < TOTAL_PROFILES; ++i) {
         u32 pw1 = e->cam_state[CS_PROFILES + i * 2u];
         u32 pw2 = e->cam_state[CS_PROFILES + i * 2u + 1u];
@@ -912,9 +954,9 @@ static u32 do_parse_names(const struct cp_env *e, u32 buf_addr, u32 len)
                     for (u32 k = ls + 1u; k < le; ++k) {
                         if (src[k] < '0' || src[k] > '9') { ok = 0u; break; }
                         num = num * 10u + (u32)(src[k] - '0');
-                        if (num > 16u) { ok = 0u; break; }
+                        if (num > CLOUD_COUNT) { ok = 0u; break; }
                     }
-                    if (ok && num >= 1u && num <= 16u) {
+                    if (ok && num >= 1u && num <= CLOUD_COUNT) {
                         idx = (c0 == 'C' || c0 == 'c') ? (num - 1u) : (FILM_START + num - 1u);
                         vstart = sep + 1u;
                     }
