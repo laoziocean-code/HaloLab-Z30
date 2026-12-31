@@ -175,6 +175,7 @@ class CameraProfile:
     shutter_en: int = 0           # 0/1
     shutter_idx: int = 0          # 0..4
     shutter_volume: int = 0       # 0..5 (0=100%, 5=75%)
+    half_sound_mode: int = 0      # 0=follow global, 1=OFF, 2=HALF.WAV, 3=follow shutter_idx
     lut_hint: str = ''            # source asset rel_path inside Studio presets_library
 
 
@@ -223,6 +224,8 @@ def validate_profile(p: CameraProfile) -> CameraProfile:
         raise ValueError(f'shutter_idx out of range: {p.shutter_idx}')
     if not (0 <= p.shutter_volume < len(SHUTTER_VOLUMES)):
         raise ValueError(f'shutter_volume out of range: {p.shutter_volume}')
+    if not (0 <= p.half_sound_mode <= 3):
+        raise ValueError(f'half_sound_mode out of range: {p.half_sound_mode}')
     return p
 
 
@@ -611,6 +614,7 @@ def pack_profile_words(p: CameraProfile) -> tuple[int, int]:
         | ((p.skin_level & 0x3) << 24)
         | ((p.aspect_idx & 0x7) << 26)
         | ((p.vignette & 0x3) << 29)
+        | ((p.half_sound_mode & 0x1) << 31)
     )
     w2 = (
         (p.stamp_mode & 0x7)
@@ -630,6 +634,7 @@ def pack_profile_words(p: CameraProfile) -> tuple[int, int]:
         | (((p.np3_slot >> 5) & 0x1) << 27)
         | (((p.leak_mode >> 2) & 0x1) << 28)
         | (((p.lut_strength >> 2) & 0x3) << 29)
+        | (((p.half_sound_mode >> 1) & 0x1) << 31)
     )
     return w1, w2
 
@@ -682,6 +687,7 @@ def unpack_profile_words(w1: int, w2: int, *, profile_id: int = 0) -> CameraProf
         shutter_en=(w2 >> 6) & 0x1,
         shutter_idx=min((w2 >> 7) & 0x7, SHUTTER_SLOTS - 1),
         shutter_volume=min((w2 >> 10) & 0x7, len(SHUTTER_VOLUMES) - 1),
+        half_sound_mode=((w1 >> 31) & 0x1) | (((w2 >> 31) & 0x1) << 1),
         leak_mode=leak,
         frame_mode=frame,
         wm_style=wm_style,

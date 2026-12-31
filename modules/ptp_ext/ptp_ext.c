@@ -29,6 +29,10 @@ typedef int32_t i32;
 #define WL_EXT_OP_RELOAD     0x9F85u
 #define WL_EXT_OP_STAT_LIVE  0x9F86u
 #define WL_EXT_OP_READ_LIVE  0x9F87u
+#define WL_EXT_OP_PARAM_GET  0x9F88u
+#define WL_EXT_OP_PARAM_SET  0x9F89u
+#define WL_EXT_OP_IMENU_GET  0x9F8Au
+#define WL_EXT_OP_IMENU_SET  0x9F8Bu
 
 #define RELOAD_POSE      (1u << 0)
 #define RELOAD_NP3       (1u << 1)
@@ -82,6 +86,11 @@ typedef int32_t i32;
 #define ACT_RELOAD             10u
 #define ACT_STAT_LIVE          11u
 #define ACT_READ_LIVE          12u
+#define ACT_PARAM_GET          13u
+#define ACT_PARAM_SET          14u
+#define ACT_IMENU_GET          15u
+#define ACT_IMENU_PRE          16u
+#define ACT_IMENU_DATA         17u
 
 #define ENV_FLAG_HAS_CORE_API  1u
 
@@ -158,6 +167,10 @@ typedef struct {
     u32 fn_reload_lut;      /* optional Thumb fn() -> u32 */
     u32 fn_reload_sound;    /* optional Thumb fn() -> u32 */
     u32 fn_fd_seek;         /* optional Thumb fn(fd, off, whence, out_ptr) */
+    u32 fn_param_get;       /* optional Thumb fn(u32 out[16]) -> u32 */
+    u32 fn_param_set;       /* optional Thumb fn(const u32 req[5]) -> u32 */
+    u32 fn_imenu_get;       /* optional Thumb fn(u8 out[36]) -> u32 */
+    u32 fn_imenu_set;       /* optional Thumb fn(const u8 in[36]) -> u32 */
 } ptp_ext_env_t;
 
 static void mem_zero(void *dst, u32 n) {
@@ -328,6 +341,14 @@ static int resolve_target(u32 kind, u32 slot, char dst[48], char tmp[48]) {
             str_append_cstr(dst, 48u, &pd, p);
             str_append_char(dst, 48u, &pd, (char)('0' + slot));
             str_append_cstr(dst, 48u, &pd, e);
+            str_append_cstr(tmp, 48u, &pt, t);
+            dst[pd] = 0; tmp[pt] = 0;
+            return 1;
+        }
+        if (slot == 5u) {
+            const char d[] = {'A', ':', '\\', 'S', 'H', 'U', 'T', 'T', 'E', 'R', '\\', 'H', 'A', 'L', 'F', '.', 'W', 'A', 'V', 0};
+            const char t[] = {'A', ':', '\\', 'S', 'H', 'U', 'T', 'T', 'E', 'R', '\\', 'W', 'L', '-', 'H', 'L', 'F', '.', 'T', 'M', 'P', 0};
+            str_append_cstr(dst, 48u, &pd, d);
             str_append_cstr(tmp, 48u, &pt, t);
             dst[pd] = 0; tmp[pt] = 0;
             return 1;
@@ -596,7 +617,7 @@ static u32 do_pose_load(const ptp_ext_env_t *env) {
 
 static ptp_rec_t *lookup_opcode(u32 opcode, const ptp_ext_env_t *env) {
     ptp_rec_t *recs = (ptp_rec_t *)(uintptr_t)env->recs_ptr;
-    for (u32 i = 0u; i < 8u; ++i) {
+    for (u32 i = 0u; i < 12u; ++i) {
         if (recs[i].opcode == opcode) return &recs[i];
     }
     return 0;
@@ -619,6 +640,10 @@ static u32 do_init(const ptp_ext_env_t *env) {
             ptp_reg(WL_EXT_OP_RELOAD, lk, 0);
             ptp_reg(WL_EXT_OP_STAT_LIVE, lk, 0);
             ptp_reg(WL_EXT_OP_READ_LIVE, lk, 0);
+            ptp_reg(WL_EXT_OP_PARAM_GET, lk, 0);
+            ptp_reg(WL_EXT_OP_PARAM_SET, lk, 0);
+            ptp_reg(WL_EXT_OP_IMENU_GET, lk, 0);
+            ptp_reg(WL_EXT_OP_IMENU_SET, lk, 0);
         }
     } else if (env->debug_state_cell) {
         volatile u32 *dcell = (volatile u32 *)(uintptr_t)env->debug_state_cell;
@@ -657,7 +682,7 @@ static u32 do_caps(const ptp_ext_env_t *env, const u32 *cmd) {
     static const char p5[] = ",\"pose_active\":";
     static const char p5b[] = ",\"pose_names_active\":";
     static const char p6[] = ",\"pose_reload\":";
-    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true,\"lut_slots\":32";
+    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true,\"lut_slots\":32,\"param_ctrl\":true,\"imenu\":true,\"half_sound\":true";
     static const char p7[] = ",\"kinds\":[1,2,3,4,5,6,7,8,9]}";
     static const char t_true[] = "true";
     static const char t_false[] = "false";
@@ -1033,6 +1058,98 @@ static u32 do_read_live(const ptp_ext_env_t *env, const u32 *cmd) {
     return 0u;
 }
 
+static u32 do_param_get(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_param_get) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u32 cap = ((u32 (*)(void))(uintptr_t)env->fn_data_capacity)();
+    u8 *buf = ((u8 *(*)(void))(uintptr_t)env->fn_data_buffer)();
+    if (!buf || cap < 64u) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u32 out[16];
+    mem_zero(out, sizeof(out));
+    ((u32 (*)(u32 *))(uintptr_t)env->fn_param_get)(out);
+    mem_copy(buf, out, 64u);
+    ((void (*)(void *, u32))(uintptr_t)env->fn_cache_clean)(buf, 64u);
+    u32 ok = ((u32 (*)(const void *, void *, u32, u32))(uintptr_t)env->fn_send_data)(
+        cmd, buf, 64u, 0xFFFFFFFFu);
+    respond(env, cmd, ok ? PTP_OK : PTP_INCOMPLETE);
+    return 0u;
+}
+
+static u32 do_param_set(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_param_set) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    if (!cmd || cmd[0] < 20u) {
+        respond(env, cmd, PTP_INVALID_PARAMETER);
+        return 0u;
+    }
+    u32 req[5];
+    req[0] = cmd[3];
+    req[1] = cmd[4];
+    req[2] = (cmd[0] >= 28u) ? cmd[5] : 0u;
+    req[3] = (cmd[0] >= 28u) ? cmd[6] : 0u;
+    req[4] = (cmd[0] >= 28u) ? 1u : 0u;
+    u32 ok = ((u32 (*)(const u32 *))(uintptr_t)env->fn_param_set)(req);
+    respond(env, cmd, ok ? PTP_OK : PTP_INVALID_PARAMETER);
+    return 0u;
+}
+
+static u32 do_imenu_get(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_imenu_get) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u32 cap = ((u32 (*)(void))(uintptr_t)env->fn_data_capacity)();
+    u8 *buf = ((u8 *(*)(void))(uintptr_t)env->fn_data_buffer)();
+    if (!buf || cap < 36u) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u8 out[36];
+    mem_zero(out, sizeof(out));
+    ((u32 (*)(u8 *))(uintptr_t)env->fn_imenu_get)(out);
+    mem_copy(buf, out, 36u);
+    ((void (*)(void *, u32))(uintptr_t)env->fn_cache_clean)(buf, 36u);
+    u32 ok = ((u32 (*)(const void *, void *, u32, u32))(uintptr_t)env->fn_send_data)(
+        cmd, buf, 36u, 0xFFFFFFFFu);
+    respond(env, cmd, ok ? PTP_OK : PTP_INCOMPLETE);
+    return 0u;
+}
+
+static u32 do_imenu_pre(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_imenu_set) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    return 1u;
+}
+
+static u32 do_imenu_data(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_imenu_set) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    const u32 *hdr = ((const u32 *(*)(void))(uintptr_t)env->fn_data_header)();
+    if (!hdr || hdr[0] < 12u + 36u) {
+        respond(env, cmd, PTP_INVALID_PARAMETER);
+        return 0u;
+    }
+    const u8 *buf = ((const u8 *(*)(void))(uintptr_t)env->fn_data_buffer)();
+    if (!buf) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u32 ok = ((u32 (*)(const u8 *))(uintptr_t)env->fn_imenu_set)(buf);
+    respond(env, cmd, ok ? PTP_OK : PTP_INVALID_PARAMETER);
+    return 0u;
+}
+
 __attribute__((section(".text.entry")))
 u32 ptp_ext_entry(u32 action, u32 a, u32 b, const ptp_ext_env_t *env) {
     (void)a;
@@ -1059,6 +1176,11 @@ u32 ptp_ext_entry(u32 action, u32 a, u32 b, const ptp_ext_env_t *env) {
         case ACT_RELOAD:     return do_reload(env, (const u32 *)(uintptr_t)b);
         case ACT_STAT_LIVE:  return do_stat_live(env, (const u32 *)(uintptr_t)b);
         case ACT_READ_LIVE:  return do_read_live(env, (const u32 *)(uintptr_t)b);
+        case ACT_PARAM_GET:  return do_param_get(env, (const u32 *)(uintptr_t)b);
+        case ACT_PARAM_SET:  return do_param_set(env, (const u32 *)(uintptr_t)b);
+        case ACT_IMENU_GET:  return do_imenu_get(env, (const u32 *)(uintptr_t)b);
+        case ACT_IMENU_PRE:  return do_imenu_pre(env, (const u32 *)(uintptr_t)b);
+        case ACT_IMENU_DATA: return do_imenu_data(env, (const u32 *)(uintptr_t)b);
         default:             return 0u;
     }
 }

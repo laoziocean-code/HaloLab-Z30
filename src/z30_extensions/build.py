@@ -33,7 +33,7 @@ NEF_FIXED_FEATURES = ('nef-uncompressed', 'nef-compressed')
 NEF_COMPRESSION_FEATURES = ('nef-menu',) + NEF_FIXED_FEATURES
 FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                       if name not in NEF_FIXED_FEATURES + EXPERIMENTAL_FEATURES + SUPERSEDED_FEATURES)
-# Full flagship bundle: everything in upstream full + HaloLab halation & 15+1 film camera system (without legacy date-stamp).
+# Full flagship bundle: everything in upstream full + HaloLab 64-cam/pose/STA + half-press-sound + portrait #161 (face-v2/bird-v1 need local .qnn blobs).
 HALOLAB_FULL_FEATURES = tuple(name for name in FEATURE_ORDER
                               if name not in NEF_FIXED_FEATURES + ('battery-percent', 'net-priority', 'af-priority', 'date-stamp', 'face-v2', 'bird-v1') + SUPERSEDED_FEATURES)
 MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')

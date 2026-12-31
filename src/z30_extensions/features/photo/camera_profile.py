@@ -128,7 +128,7 @@ def _preview_stub(core_cell):
 
 
 def _tramp_asm(op, get, code, def_profiles_addr, def_wm_addr, profile_count, cfg_write_batch,
-               preview_addr, np3_preview_addr, sound_load, cams_cfg_save, aspect_select, offsets, write_sound_cfg):
+               preview_addr, np3_preview_addr, sound_load, sound_half_select, cams_cfg_save, aspect_select, offsets, write_sound_cfg):
     """Stack-allocated cp_env (148B = 37 words) + cp_call (16B = 4 words), then call camera_profile_entry(&call)."""
     def put_state(env_off, state_off):
         if state_off is None:
@@ -183,6 +183,7 @@ def _tramp_asm(op, get, code, def_profiles_addr, def_wm_addr, profile_count, cfg
         + put_state(132, offsets['skin'])
         + put_state(136, offsets['aspect'])
         + put_fn(140, aspect_select)
+        + put_fn(144, sound_half_select)
     )
     call_init = (
         'mov r2,sp;str r2,[sp,#152];'
@@ -276,13 +277,14 @@ def add(plan):
         plan.put(np3_preview_addr, assemble(np3_stub, np3_preview_addr, PREVIEW_BYTES))
     aspect_select = int(aspect_feat['functions']['aspect_select'], 16) if aspect_feat and 'aspect_select' in aspect_feat.get('functions', {}) else 0
     sound_load = int(sound_feat['functions']['load'], 16) if sound_feat else 0
+    sound_half_select = int(sound_feat['functions']['half_select'], 16) if sound_feat and 'half_select' in sound_feat.get('functions', {}) else 0
 
     tramps = []
     for op in range(OP_COUNT):
         addr = plan.alloc(bytes(TRAMP_BYTES))
         plan.put(addr, assemble(
             _tramp_asm(op, get, code, def_profiles_addr, def_wm_addr, len(host.BUILTIN_PROFILES), cfg_write_batch,
-                       preview_addr, np3_preview_addr, sound_load, cams_cfg_save, aspect_select, offsets, write_sound_cfg),
+                       preview_addr, np3_preview_addr, sound_load, sound_half_select, cams_cfg_save, aspect_select, offsets, write_sound_cfg),
             addr, TRAMP_BYTES))
         tramps.append(addr)
 

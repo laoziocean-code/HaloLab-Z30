@@ -19,6 +19,10 @@ ENT_REFRESH_UI = 7
 ENT_START = 8
 ENT_BOOT_TICK = 9
 ENT_TOGGLE_AUTOBOOT = 10
+ENT_PARAM_GET = 11
+ENT_PARAM_SET = 12
+ENT_IMENU_GET = 13
+ENT_IMENU_SET = 14
 
 # Offsets in struct sta_state
 OFF_ON_EVENT = 0
@@ -157,6 +161,7 @@ ENV_FIELDS = (
     'fn_fnkey_get', 'fn_fnkey_save',
     'fn_cam_apply', 'fn_cam_pause', 'fn_live_photo_save', 'fn_tonemode_save',
     'fn_pose_get', 'fn_pose_save', 'fn_imenu_state', 'fn_imenu_save', 'fn_imenu_save1',
+    'fn_sound_get', 'fn_half_select', 'fn_sound_save',
 )
 
 
@@ -232,6 +237,9 @@ def add(plan, *, build_tag='dev', resident_id=0):
         fn_imenu_state=0,
         fn_imenu_save=0,
         fn_imenu_save1=0,
+        fn_sound_get=0,
+        fn_half_select=0,
+        fn_sound_save=0,
     )
     plan.put(env_addr, pack_env(env_vals))
     plan.halolab_sta_env_addr = env_addr
@@ -254,6 +262,25 @@ def add(plan, *, build_tag='dev', resident_id=0):
                 f'{n(payload)} add sp, #8; pop {{r4, pc}};'
             )
         plan.put(stubs[name], assemble(asm, stubs[name], 64))
+
+    # Direct-call stubs shared with ptp_ext (USB-C / Camera AP) for unified param/imenu control.
+    # Signature: u32 stub(r0=ptr) -> calls halolab_sta(ent_cmd, state, env, a=ptr, b=0).
+    param_stubs = {}
+    for pname, pcmd in (
+        ('param_get', ENT_PARAM_GET),
+        ('param_set', ENT_PARAM_SET),
+        ('imenu_get', ENT_IMENU_GET),
+        ('imenu_set', ENT_IMENU_SET),
+    ):
+        pstub = plan.alloc(bytes(64))
+        pasm = (
+            f'push {{r4, lr}}; sub sp, #8; movs r4, #0; str r4, [sp];'
+            f'mov r3, r0; movs r0, #{pcmd}; {c("r1", state)} {c("r2", env_addr)}'
+            f'{n(payload)} add sp, #8; pop {{r4, pc}};'
+        )
+        plan.put(pstub, assemble(pasm, pstub, 64))
+        param_stubs[pname] = pstub
+    plan.halolab_param_fns = param_stubs
 
     # Auto-boot tick hooked into ready_banner's 0x103BC4D0 overlay_draw_extras (runs once at >= 3 s).
     boot_hook = plan.alloc(bytes(64))
@@ -341,6 +368,12 @@ def bind_reload_fns(plan):
     vals['fn_imenu_state'] = (int(imenu_fns['imenu_state'], 16) | 1) if 'imenu_state' in imenu_fns else 0
     vals['fn_imenu_save'] = (int(imenu_fns['imenu_save'], 16) | 1) if 'imenu_save' in imenu_fns else 0
     vals['fn_imenu_save1'] = (int(imenu_fns['imenu_save1'], 16) | 1) if 'imenu_save1' in imenu_fns else 0
+    snd_feat = plan.features.get('shutter_sound') or {}
+    snd_fns = snd_feat.get('functions') or {}
+    snd_ensure = snd_fns.get('ensure') or snd_fns.get('get')
+    vals['fn_sound_get'] = (int(snd_ensure, 16) | 1) if snd_ensure else 0
+    vals['fn_half_select'] = (int(snd_fns['half_select'], 16) | 1) if 'half_select' in snd_fns else 0
+    vals['fn_sound_save'] = (int(snd_fns['save_settings'], 16) | 1) if 'save_settings' in snd_fns else 0
     plan.put(env_addr, pack_env(vals))
     plan.features['halolab_sta']['live_reload'] = {
         k: bool(vals[v])

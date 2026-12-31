@@ -1,89 +1,81 @@
-<p align="center">
-  <img src="docs/assets/header.en.svg" alt="Wonder Lantern Z30" width="100%">
-</p>
-
-<p align="center">
-  <a href="https://github.com/WonderLantern/wonder-lantern-z30/releases"><img src="https://img.shields.io/github/v/release/WonderLantern/wonder-lantern-z30?style=for-the-badge&labelColor=0b3f46&color=d9822b&filter=builder-v*&label=release" alt="Latest builder release"></a>
-  <a href="https://github.com/WonderLantern/wonder-lantern-z30/tags"><img src="https://img.shields.io/github/v/tag/WonderLantern/wonder-lantern-z30?style=for-the-badge&labelColor=0b3f46&color=d9822b&filter=v*&sort=semver&label=firmware" alt="Latest firmware version"></a>
-  <a href="https://github.com/WonderLantern/wonder-lantern-z30/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/WonderLantern/wonder-lantern-z30/ci.yml?style=for-the-badge&labelColor=0b3f46&branch=main&label=CI" alt="CI"></a>
-  <a href="https://github.com/WonderLantern/wonder-lantern-z30/stargazers"><img src="https://img.shields.io/github/stars/WonderLantern/wonder-lantern-z30?style=for-the-badge&labelColor=0b3f46&color=177a7c" alt="Stars"></a>
-  <a href="NOTICE"><img src="https://img.shields.io/badge/license-MIT%20and%20others-177a7c?style=for-the-badge&labelColor=0b3f46" alt="License: MIT and others, see NOTICE"></a>
-</p>
-
-# Wonder Lantern Z30
+# HaloLab Z30
 
 [简体中文](README.md) · **English**
 
-Unofficial firmware extensions for the **Nikon Z30 (firmware C 1.20)**: photo LUTs, live scopes, 3D tracking, pre-capture and more, 31 features in all. For the Z30 only, and not affiliated with Nikon.
+**Based on Wonder Lantern Z30. This is not an official Wonder Lantern release.**  
+Upstream repository: <https://github.com/WonderLantern/wonder-lantern-z30>
 
-You flash the loader firmware **once**. After that, every feature lives in `Z30/WL.PATCH` on the memory card, and changing features means replacing that file. Take the card out and the camera behaves as stock.
+<p align="left">
+  <a href="https://github.com/laoziocean-code/HaloLab-Z30/releases"><img src="https://img.shields.io/github/v/release/laoziocean-code/HaloLab-Z30?style=for-the-badge&labelColor=0b3f46&color=d9822b&label=HaloLab%20Release" alt="HaloLab Latest Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-WLCL%202.0-177a7c?style=for-the-badge&labelColor=0b3f46" alt="License: WLCL 2.0"></a>
+  <a href="https://github.com/laoziocean-code/halolab-z30-studio"><img src="https://img.shields.io/badge/Companion%20App-HaloLab%20Z30%20Studio%20(MIT)-0b3f46?style=for-the-badge&color=2b6cb0" alt="HaloLab Z30 Studio"></a>
+</p>
+
+**HaloLab Z30** is an unofficial community third-party derivative for the **Nikon Z30 (stock firmware C 1.20)** built on top of **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)**. It is not affiliated with, endorsed by, or officially released by Wonder Lantern or Nikon Corporation.
+
+- **Latest Release**: **[v6.0-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.0-halolab)** (firmware build `halolab-v23`, matched to tag `v6.0-halolab` in this repository)
+- **Independent Companion App (MIT)**: **[laoziocean-code/halolab-z30-studio](https://github.com/laoziocean-code/halolab-z30-studio)** (latest **[v0.4.0](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.4.0)** — Windows desktop darkroom & Android arm64 companion app, decoupled over public PTP/IP and file contracts)
+- **License**: Distributed free of charge under **[Wonder Lantern Community License 2.0 (WLCL 2.0)](LICENSE)**. No paywalls, no accounts, no paid distribution.
 
 > [!WARNING]
-> Modified firmware carries risk. Before flashing, keep the unmodified `Z_30_0120.bin` and know how to update from **Setup menu → Firmware version**: as long as that page opens, you can return to stock firmware.
+> Modifying camera firmware carries risk; use at your own risk. Neither this repository nor its releases bundle or distribute Nikon stock firmware (`Z_30_0120.bin`) or patched full loader images (`EG209020.BIN`). Always keep an unmodified `Z_30_0120.bin` on hand. Removing the SD card or deleting `Z30/` immediately restores stock camera behavior.
 
-## Features
+---
 
-| Area | Features |
-| --- | --- |
-| Color and effects | [Photo LUT](docs/lut-tutorial.md) (16 slots, live preview), [Cloud Color](docs/cloud-color.md) (`.NP3` recipes), [film grain](docs/film-grain.md), soft focus, skin softening, [date stamp](docs/date-stamp.md) |
-| Photo | [Pre-capture](docs/jpeg-precapture-queue.md), [Live Photo](docs/live-photo.md), [six aspect ratios](docs/aspect-profiles.md), M-mode exposures up to 900 s, [NEF compression choice](docs/nef-compression.md) |
-| Video | [Open Gate 3:2](docs/open-gate-32-readout.md), [oversampled 1080p](docs/oversampled-1080p.md), [higher bitrates and longer slow motion](docs/bitrate-slowmo-uncap.md), [gyro stabilization](docs/gyro-evr.md), [Gyroflow metadata](docs/imu-embedding.md), [orientation metadata](docs/video-rotation.md) |
-| Focus | [3D tracking](docs/3d-tracking.md), [Enhanced AF-C](docs/af-tracker.md), [focus limit and distance scale](docs/lens-focus-lock.md), [AF frame colours](docs/af-frame-colour.md), [AF jump confirm](docs/af-jump-confirm.md) |
-| Live view and controls | [Custom DISP and scopes](docs/custom-disp.md), [photo zebra](docs/photo-zebra.md), [portrait UI](docs/portrait-ui.md), [Starlight view](docs/starlight.md), red night mode, [focal length display](docs/focal-length.md), [ISO double press](docs/iso-double-click.md), two-page `i` menu |
-| Sound and connection | [Custom shutter sound](docs/shutter-sound-tutorial.md) with an optional half-press focus cue (experimental, off by default), 5 GHz Wi-Fi, faster MTP |
+## Attribution & Feature Breakdown
 
-What each feature does, its limits, where it is in the menus and how far it is verified: **[Features and usage](docs/features.en.md)**.
+Per Section 6 of [WLCL 2.0](LICENSE), features in this third-party version are explicitly categorized into **Inherited Upstream Work**, **Improvements on Upstream**, and **Independent HaloLab Additions**:
 
-## Quick start
+### 1. Inherited from Upstream Wonder Lantern Z30
 
-### Stock firmware
+All core firmware infrastructure and base features come directly from **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** and its credited upstream projects (`wonder-lantern-z5`, `z7ii-extensions`, `z30-direct-isp-tool`, etc.):
 
-The repository does not contain stock firmware; bring your own. The packaging tool accepts only this file: `Z_30_0120.bin`, 34,496,798 bytes, SHA-256 `1a5449ef505f1f347ed4e066a6a3f588ea542240680e83f4ebcae3b16da3434a`.
+- **Core Loader & Framework**: SD card loader architecture (Loader v2.5 + `Z30/WL.PATCH`), Core API bus, extension menu framework, Noto CJK font atlas (8,980 glyphs), diagnostic & crash-log export.
+- **Photo & Color Engines**: Photo 3D LUT engine (`DLTP v5` 16.5 MiB / 64 MiB live-view preview), Cloud Color (`.NP3` → 1 KiB Direct-ISP hardware pipeline), base film grain, soft focus, skin soften, date stamp.
+- **Photo & Video Capabilities**: Pre-capture, Live Photo, six aspect ratio masks, 900s Bulb/M exposure, NEF compression selection, Open Gate 3:2, oversampled 1080p, bitrate & slow-mo uncap, Gyroflow IMU embedding & e-VR, video rotation metadata.
+- **AF, Live View & Connectivity**: 3D tracking, Flow bird AF & shared face/bird QNN inference, AF-C enhancements (subject shield & track recover), MF green focus confirmation & focus range lock, custom DISP & live waveform scopes, photo zebra, portrait UI, starlight & red-night view, focal length HUD, double-click ISO, 2-page `i`-menu base, custom shutter sound, half-press focus cue base (`HALF.WAV`), 5 GHz Wi-Fi, faster MTP.
 
-### Graphical app (Windows / macOS, recommended)
+See [docs/features.md](docs/features.md) for full upstream feature documentation.
 
-1. Download the app from [Releases](https://github.com/WonderLantern/wonder-lantern-z30/releases/latest), **extract the whole archive**, put `Z_30_0120.bin` into the extracted folder and open it.
-2. **Flash the loader (once).** Select the memory card, click "Start: build loader", then flash it in the camera from **Setup menu → Firmware version**. Before adding a feature file, check that the camera behaves as stock and the Firmware version page still opens.
-3. **Write the features.** Put the card back in the computer, choose features, click "Write features", then put the card in the camera and turn it on.
+### 2. Improvements on Upstream Features in HaloLab Z30
 
-To change features or update later, repeat step 3 only; the program tells you if the loader needs an update.
+- **Expanded 64 Camera Profile Slots**: Scaled in-camera look slots to **64** (`C01..C32` zero-latency Cloud Direct-ISP + `F01..F32` `DLTP v5` film 3D LUTs) with unified `Z30/CAM_NAMES.TXT` naming.
+- **Fn1 / Fn2 Dual-Dial 2-Row Strip**: Rear command dial switches among 32 film LUTs while the front dial adjusts LUT strength (`10%–100%`) live.
+- **Extended Film Grain & Portrait Polish**: Added 4 curated grain presets (Fuji 400 / HP5 / Tri-X 400 / Cine 500) on top of upstream `film-grain` and refined portrait OSD layering.
+- **Live Photo Compatibility Fix**: Normalized Motion Photo container output for broader Google / OPPO / Douyin compatibility.
+- **Remote 2-Page `i`-Menu Sync**: Extended the 2-page `i`-menu with remote read/write support for visual editing in `halolab-z30-studio`.
 
-Screenshots, system security prompts and common problems are in the **[GUI packaging tutorial](docs/gui-tutorial.en.md)**. The program is not code-signed; you can check the SHA-256 on the Release page first. There is no Linux package at the moment: use the [command line](docs/command-line.en.md).
+### 3. Independent Additions by HaloLab Z30
 
-> [!NOTE]
-> - The card can be exFAT or FAT32; loaders up to v2.2 read exFAT only.
-> - The app (`builder-vX.Y.Z`) and the firmware features (`vX.Y.Z`) have separate versions. The app fetches the newest features by itself, so download it again only when the app changes. Apps up to v0.8.x need one fresh download.
+- **5 GHz STA Wi-Fi Module (`modules/halolab_sta/`)**: Connects the Z30 directly to a phone hotspot or router as a Wi-Fi client for seamless companion app auto-discovery without cutting cellular internet.
+- **Bidirectional PTP/IP Extension Protocol (`modules/ptp_ext/`, `0x9F80..0x9F87`)**: Capability discovery, camera look/setting control, shutter/half-press sound & pose table transfer, wireless `WL.PATCH` hot-update, and live-view helper transport.
+- **One-Click Portrait Profile Shortcut (`modules/camera_profile/`)**: Switches LUT, AF mode, face AF, skin soften, and soft focus together.
+- **In-Camera Video Tone Modes (`src/z30_extensions/features/video/tone_mode.py`)**: SDR / HLG / N-Log tone switching (verified 4K HLG recording, isolated from photo LUTs).
+- **150-Pose Vector Library Interface**: Supports 30 on-camera poses (6×5 grid) with vertical feet-flush composition framing (OSD overlay only, never baked into images).
+- **11 Brand EXIF Watermarks & In-Camera Frames**: Polaroid border, 35mm sprocket frame, and 11 classic camera brand badges with adaptive light/dark inversion and dual-line EXIF.
+- **Neutral-Gain Calibrated SpektraFilm LUTs**: 10 physical film print LUTs adapted from `andreavolpato/spektrafilm` (CC BY-SA 4.0) calibrated for in-camera neutral exposure.
 
-## Documentation
+---
 
-| To | Read |
-| --- | --- |
-| Install and change features | [GUI packaging tutorial](docs/gui-tutorial.en.md) · [Command line](docs/command-line.en.md) · [Offline build guide](PATCH_GUIDE.md) (Chinese) |
-| Use the features | [Features and usage](docs/features.en.md) · [Photo LUT](docs/lut-tutorial.md), [Cloud Color](docs/cloud-color.md), [Shutter sound](docs/shutter-sound-tutorial.md) (Chinese) |
-| Solve a problem | [Support](SUPPORT.md) · [Diagnostic log](docs/diagnostic-log.md), [Load log codes](docs/card-loader.md) (Chinese) |
-| Developer tools | [Z30 USB debugging and agent guide: menu control, screenshots, shooting and downloads (Chinese)](docs/usb-remote-debug.md) |
-| Contribute | [Contributor guide](CONTRIBUTING.en.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md) |
-| See how it works | [SD card loading](docs/card-loader.md) · [Build process](docs/build.md) · [Verification](docs/verification.md) · [Menu framework](docs/menu-framework.md) (Chinese) · [z30-sapp](https://github.com/WonderLantern/z30-sapp) (boot region and recovery path) |
+## Quick Start (No Stock Firmware Bundled)
 
-All other topic documents are in [docs](docs/), mostly in Chinese.
+> Requires **Nikon Z30 stock firmware C 1.20**. Prepare your own official `Z_30_0120.bin` (34,496,798 bytes, SHA-256 `1a5449ef505f1f347ed4e066a6a3f588ea542240680e83f4ebcae3b16da3434a`).
 
-## Acknowledgements
+1. **Flash Loader v2.5 Once** *(skip if already on Loader v2.5)*:
+   - Use the upstream **[WonderLantern/wonder-lantern-z30 GUI Builder](https://github.com/WonderLantern/wonder-lantern-z30/releases/latest)** (or build locally from this repository's source) together with your own `Z_30_0120.bin` to generate `EG209020.BIN`.
+   - Flash `EG209020.BIN` via **Setup menu → Firmware version → Update**, power off, and **delete `EG209020.BIN` from the SD card**.
+2. **Copy HaloLab v6.0 SD Pack**:
+   - Download `HaloLab-Z30-v6.0-SD-Pack.zip` from **[Releases · v6.0-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.0-halolab)** and copy `Z30/`, `SHUTTER/`, and `SHUTTER.WAV` to the root of your SD card.
+   - Optionally install the companion desktop & Android app from **[halolab-z30-studio v0.4.0](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.4.0)**.
+3. **Revert to Stock**:
+   - Temporarily: remove the SD card or delete `Z30/`.
+   - Permanently: flash your original unmodified `Z_30_0120.bin` via **Setup menu → Firmware version**.
 
-Thanks to everyone who has [contributed code](https://github.com/WonderLantern/wonder-lantern-z30/graphs/contributors), [reported issues and shared ideas](https://github.com/WonderLantern/wonder-lantern-z30/issues?q=is%3Aissue) or tested on a camera.
+---
 
-<a href="https://github.com/WonderLantern/wonder-lantern-z30/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=wonderlantern/wonder-lantern-z30&max=100" alt="Code contributors">
-</a>
+## License & Notices
 
-## License
-
-Original code and documents are mostly [MIT](LICENSE). The menu framework, photo LUT and effects, aspect ratios, focus, sound and other files use the [Wonder Lantern Community License](licenses/Wonder-Lantern.txt), which **forbids paid distribution**; the white-box engine of Cloud Color is for **non-commercial use only**. The SPDX tag at the top of each file decides; see [NOTICE](NOTICE) for the scope and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the lists and third-party sources. None of these licenses grants rights to Nikon firmware, resources or trademarks.
-
-## Star history
-
-<a href="https://star-history.com/#WonderLantern/wonder-lantern-z30&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=WonderLantern/wonder-lantern-z30&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=WonderLantern/wonder-lantern-z30&type=Date" alt="Star history chart" width="600">
-  </picture>
-</a>
+- This repository is licensed under **[Wonder Lantern Community License 2.0 (WLCL 2.0)](LICENSE)**, aligned with upstream.
+- Every public binary release corresponds to a tagged public commit in this repository and bundles full license texts. Paid distribution is strictly prohibited.
+- See **[NOTICE](NOTICE)**, **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**, and **[licenses/](licenses/)** for prior MIT/WLCL 1.0 records and all third-party notices (including `z30-direct-isp-tool` MIT / MIT-NC and its 2026-12-30 license update notice, Noto CJK OFL 1.1, SpektraFilm CC BY-SA 4.0, and LUT-Studio MIT).
+- No rights to Nikon firmware, assets, patents, or trademarks are granted.

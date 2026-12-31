@@ -221,18 +221,21 @@ class ToneModeUnicornTest(unittest.TestCase):
         # Movie mode, SDR with last_sel == 0: 100% stock untouched
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=0), 0)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=0), (9, 0x0502, 0))
-        # Movie mode, HLG (UI 1 -> MIPU selector 2)
+        # Movie mode, HLG (UI 1 -> MIPU selector 2): edge triggers ONE rebuild, steady state keeps stock flags
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=1), 1)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0001, 2))
-        # Movie mode, N-Log (UI 2 -> MIPU selector 1)
+        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0502, 2))
+        # Movie mode, N-Log (UI 2 -> MIPU selector 1): edge triggers ONE rebuild, steady state keeps stock flags
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=2), 1)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
-        # Switch from movie N-Log back to photo mode: auto-rebuilds back to SDR (0), never stays grey
+        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0502, 1))
+        # Switch from movie N-Log back to photo mode: clears [ctx+8]=0, last_sel=0 while leaving
+        # [r4+0x14..0x15] untouched so stock photo ping-pong bank scheduling is never corrupted.
         self.assertEqual(self._run_hook1(uc, movie_mode=1, choice=2), 0)
-        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (0, 0x0001, 0))
-        # Subsequent photo mode call with last_sel == 0: stock untouched
+        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (0, 0x0502, 0))
+        # Subsequent photo mode call with last_sel == 0: 100% stock untouched
         self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (9, 0x0502, 0))
-        # Return to movie mode with N-Log still selected: re-applies selector 1
+        # Return to movie mode with N-Log still selected: re-applies selector 1 with ONE rebuild
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
         # Transition back N-Log -> SDR: forces one clean rebuild to selector 0
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=0), 0)

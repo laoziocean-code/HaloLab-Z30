@@ -2228,7 +2228,7 @@ def _pool_listener_asm(get, state_offset, release_fn):
 
 
 def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick_fn=None, popup_tick=None,
-                   np3_mipu_buf=0):
+                   np3_mipu_buf=0, tonemode_get=0):
     """Hook at 0x100C93B6(r0=mipu_handle, r1=param_struct, r2, r3) for 60fps MIPU Live View LUT preview.
 
     Only intercepts the 5 Live View / Video return addresses (MIPU0/1 init 0x42180802 and
@@ -2311,7 +2311,17 @@ def _mipu_hook_asm(get, state_offset, mipu_buf, stock_snap, hud_state=None, tick
         # HSL slots (0x100C969C), our snapshot keeps 12: those go through a 22-entry array on
         # this frame. r8 = injected mask; the pointers are cleared again after the overlay.
         'mipu_lv_hit:push {r4-r8,lr};sub sp,#96;mov r4,r0;mov r5,r1;movs r8,#0;push {r2,r3};'
-        f'ldrb r0,[r4,#4];cmp r0,#1;bhi inj_done;{c("r1", stock_snap)}bne inj_k0;{c("r2", STOCK_SNAP_BYTES)}add r1,r1,r2;'
+        + ('' if not tonemode_get else (
+            # When Movie mode (0xC2501718 == 2) has HLG/N-Log enabled (tonemode in 1..2), bypass
+            # photo_lut completely so (a) N-Log gamma curves are NEVER snapshotted into photo
+            # stock_snap, and (b) photo LUT/NP3 overlays never stomp on movie N-Log/HLG output.
+            f'{c("r0", 0xC2501718)}ldr r0,[r0];cmp r0,#2;bne mipu_lv_not_log;'
+            f'{n(tonemode_get)}cmp r0,#0;beq mipu_lv_not_log;'
+            'ldr r0,[r0];cmp r0,#0;beq mipu_lv_not_log;cmp r0,#2;bhi mipu_lv_not_log;'
+            'pop {r2,r3};mov r0,r4;mov r1,r5;dmb sy;bl mipu_call_stock;mov r6,r0;b mipu_ret2;'
+            'mipu_lv_not_log:'
+        ))
+        + f'ldrb r0,[r4,#4];cmp r0,#1;bhi inj_done;{c("r1", stock_snap)}bne inj_k0;{c("r2", STOCK_SNAP_BYTES)}add r1,r1,r2;'
         f'inj_k0:ldr r2,[r1,#{SNAP_APPLIED}];ldr r3,[r1,#{SNAP_GEN}];cmp r2,r3;beq inj_done;'
         f'ldr r2,[r1,#{SNAP_FLAGS}];'
         f'tst r2,#1;beq inj_y;ldr r0,[r5,#0x5c];cbnz r0,inj_y;add r0,r1,#{SNAP_TONE_PTRS};str r0,[r5,#0x5c];orr r8,r8,#1;'
@@ -2898,8 +2908,9 @@ def add(plan, downstream=False):
 
     # Install 60fps MIPU Live View / Video preview hook at 0x100C93B6 (Still Capture untouched).
     mipu_addr = plan.address
+    tonemode_get = getattr(plan, 'tonemode_get', 0)
     mipu_src = _mipu_hook_asm(get, control['state_offset'], mipu_buf, stock_snap, popup_tick=core_addr + ENTRY_POPUP_TICK,
-                              np3_mipu_buf=np3_mipu_buf)
+                              np3_mipu_buf=np3_mipu_buf, tonemode_get=tonemode_get)
     if ram_offset is not None:
         mipu_src = ramify(mipu_src, ram_offset)
     mipu_code = assemble(mipu_src, mipu_addr, MIPU_HOOK_BYTES)

@@ -1,22 +1,35 @@
+HaloLab Z30 (Third-Party Derivative of Wonder Lantern Z30)
+本版本基于 Wonder Lantern Z30 二次开发，并非 Wonder Lantern 官方发布。
+Based on Wonder Lantern Z30. This is not an official Wonder Lantern release.
+Upstream / 上游: https://github.com/WonderLantern/wonder-lantern-z30
+Fork / 本仓库:   https://github.com/laoziocean-code/HaloLab-Z30
+
 Wonder Lantern Z30
 Copyright (c) 2026 Wonder Lantern Z30 contributors
+HaloLab Z30 modifications and extensions
+Copyright (c) 2026 HaloLab Z30 contributors
 
-This project is licensed under the MIT License (see LICENSE), except for
-the files noted below.
+Wonder Lantern Community License 2.0 (WLCL 2.0)
+LicenseRef-Wonder-Lantern-Community-2.0
 
-Scope: the MIT License covers the original project code and documentation
-except for:
+LICENSE is the project-wide default for authorized original content and
+HaloLab Z30 modifications covered by WLCL 2.0, including new files and
+material without a header. It covers code, loaders, firmware extensions,
+tools, modules, the builder, frontend, SDK, tests, configuration,
+documentation, research, examples and original assets.
 
-- The files tagged LicenseRef-Wonder-Lantern-Community, about 150 of them:
-  the menu framework, photo LUT and photo effects, aspect ratios, focus and
-  tracking, live view displays, shutter sound and others. They use the Wonder
-  Lantern Community License in licenses/Wonder-Lantern.txt, which forbids
-  charging for the software. A build with these features, such as "full",
-  contains them.
-- The white-box colour engine (whitebox_fc.py, nonfc_ops.py,
-  whitebox_compiler.py) and its data file kaiji_fc_assets.npz. They are MIT
-  Non-Commercial, licenses/Z30-Direct-ISP-Tool-Whitebox-MIT-NC.txt.
+Keep the notices and license, distribute free of charge and provide matching
+source or editable files for publicly distributed modifications. Identify
+public forks prominently, link upstream and distinguish inherited features,
+improvements and new work. See LICENSE for the full conditions.
 
-The SPDX-License-Identifier line at the top of each source file decides.
-THIRD_PARTY_NOTICES.md lists the files and the third-party material. Third-party
-software and Nikon firmware/resources are not relicensed by this file.
+Prior grants continue. The original project MIT text is preserved in
+licenses/Wonder-Lantern-Z30-MIT.txt and the previous community terms in
+licenses/Wonder-Lantern.txt. They are not alternative licenses for new work.
+Contributions without permission to change their terms keep those terms.
+
+Third-party materials and separately licensed portions of mixed files retain
+their own conditions. See THIRD_PARTY_NOTICES.md and licenses/ for the
+applicable notices, including MIT ports, the MIT-NC white-box engine,
+SpektraFilm CC BY-SA 4.0 LUTs, LUT-Studio MIT LUTs, fonts, photographs and
+bundled libraries. No rights to Nikon materials are granted.

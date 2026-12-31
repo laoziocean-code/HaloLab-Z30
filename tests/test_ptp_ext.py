@@ -357,9 +357,16 @@ class PtpExtUnicornTests(unittest.TestCase):
         u, st, call, set_cmd, send_chunk = self._make_vm()
         self.assertEqual(call(ptp_ext.ACT_INIT), 1)
 
-        # Reject out-of-range slot and > 80 MiB and > 64 KiB POSE.BIN
-        call(ptp_ext.ACT_BEGIN, 0, set_cmd((1, 17, 16, 0)))
+        # Reject out-of-range slot (>32 for NP3, >5 for shutter) and > 80 MiB and > 64 KiB POSE.BIN
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((1, 33, 16, 0)))
         self.assertEqual(st['last_resp'], 0x201D)
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((5, 6, 16, 0)))
+        self.assertEqual(st['last_resp'], 0x201D)
+        # Allow shutter slot 5 -> A:\SHUTTER\HALF.WAV
+        call(ptp_ext.ACT_BEGIN, 0, set_cmd((5, 5, 64, 0x12345678)))
+        self.assertEqual(st['last_resp'], 0x2001)
+        call(ptp_ext.ACT_ABORT, 0, set_cmd(()))
+        self.assertEqual(st['last_resp'], 0x2001)
         call(ptp_ext.ACT_BEGIN, 0, set_cmd((2, 1, 80 * 1024 * 1024 + 1, 0)))
         self.assertEqual(st['last_resp'], 0x201D)
         call(ptp_ext.ACT_BEGIN, 0, set_cmd((4, 0, 65537, 0)))

@@ -116,6 +116,10 @@ enum {
     ENT_START = 8,
     ENT_BOOT_TICK = 9,
     ENT_TOGGLE_AUTOBOOT = 10,
+    ENT_PARAM_GET = 11,
+    ENT_PARAM_SET = 12,
+    ENT_IMENU_GET = 13,
+    ENT_IMENU_SET = 14,
 };
 
 struct hl_req_hdr {
@@ -246,6 +250,9 @@ struct sta_env {
     u32 fn_imenu_state;     /* imenu_page2 imenu_state() (+4 codes, +28 overrides) | 1 */
     u32 fn_imenu_save;      /* imenu_page2 imenu_save() (WIM2 page 2) | 1 */
     u32 fn_imenu_save1;     /* imenu_page2 imenu_save1() (WIM1 page 1 overrides) | 1 */
+    u32 fn_sound_get;       /* shutter_sound get() (main sound state ptr) | 1 */
+    u32 fn_half_select;     /* shutter_sound half_select(choice 0..6, main) | 1 */
+    u32 fn_sound_save;      /* shutter_sound save_settings() | 1 */
 };
 
 struct sta_state {
@@ -1053,6 +1060,11 @@ static int resolve_write_target(u32 kind, u32 slot, char dst[48], char tmp[48]) 
             sapp_c(dst, 48u, &pd, (char)('0' + slot));
             sapp_s(dst, 48u, &pd, ".WAV");
             scopy(tmp, "A:\\SHUTTER\\WL-SHT.TMP", 48u);
+            return 1;
+        }
+        if (slot == 5u) {
+            scopy(dst, "A:\\SHUTTER\\HALF.WAV", 48u);
+            scopy(tmp, "A:\\SHUTTER\\WL-HLF.TMP", 48u);
             return 1;
         }
         return 0;
@@ -2106,10 +2118,19 @@ static u32 *get_plut_state(const struct sta_env *env) {
     return env->ptr_plut_state ? (u32 *)(uintptr_t)env->ptr_plut_state : 0;
 }
 
-static void handle_param_get(const struct sta_env *env, struct sta_state *s, int fd) {
-    u32 out[16];
-    mzero(out, sizeof(out));
+static void exec_param_get(const struct sta_env *env, u32 out[16]) {
+    mzero(out, 64u);
     out[0] = 1u; /* version */
+    if (env->fn_sound_get) {
+        u32 *snd = ((u32 *(*)(void))(uintptr_t)env->fn_sound_get)();
+        if (snd) {
+            u32 *hb = (u32 *)(uintptr_t)snd[108 / 4]; /* HALF_BUFFER = +108 */
+            if (hb) {
+                u32 hc = hb[36 / 4]; /* ENABLED = +36 */
+                if (hc <= 6u) out[0] |= (hc << 8);
+            }
+        }
+    }
     u32 *plut = get_plut_state(env);
     if (plut) {
         out[1] = plut[0];
@@ -2153,9 +2174,7 @@ static void handle_param_get(const struct sta_env *env, struct sta_state *s, int
         u32 *pg = ((u32 *(*)(void))(uintptr_t)env->fn_pose_get)();
         if (pg) out[10] = pg[0] <= 30u ? pg[0] : 0u;
     }
-    /* Fn1/Fn2 7-mode mapping:
-     * 0=stock/None, 1=Sim Cam 2-row strip (sc[3] byte btn == 1), 2=Live Photo toggle (==2),
-     * 3=Video Tone cycle (==3), 4=Portrait Fn (sc[3] byte0 == btn), 5=Zebra (fk[0]==btn), 6=Starlight (fk[3]==btn) */
+    /* Fn1/Fn2 7-mode mapping */
     {
         u32 *fk = env->fn_fnkey_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fnkey_get)() : 0;
         u32 *sc = env->fn_fn_scene_get ? ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)() : 0;
@@ -2183,22 +2202,17 @@ static void handle_param_get(const struct sta_env *env, struct sta_state *s, int
             out[15] = sc[1];
         }
     }
+}
+
+static void handle_param_get(const struct sta_env *env, struct sta_state *s, int fd) {
+    u32 out[16];
+    exec_param_get(env, out);
     mcopy(s->io_buf, out, sizeof(out));
     send_resp(env, s, fd, HL_ST_OK, 1u, s->io_buf, sizeof(out));
 }
 
-static void handle_param_set(const struct sta_env *env, struct sta_state *s, int fd, u32 param_id, u32 value, u32 plen) {
-    u32 extra[2] = {0u, 0u};
-    if (plen == 8u) {
-        if (!recv_to_buf(env, s, fd, 8u)) return;
-        extra[0] = rd_u32_le(s->io_buf + 0);
-        extra[1] = rd_u32_le(s->io_buf + 4);
-    } else if (plen > 0u) {
-        send_resp(env, s, fd, HL_ST_PARAM, param_id, 0, 0u);
-        return;
-    }
-
-    int ok = 0;
+static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u32 extra0, u32 extra1, u32 has_extra) {
+    u32 ok = 0u;
     switch (param_id) {
         case 1u: { /* lut_slot 0..32 */
             u32 *plut = get_plut_state(env);
@@ -2207,7 +2221,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                 if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
                 if (env->fn_plut_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_plut_preview)(plut, value, 1u);
                 if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                ok = 1;
+                ok = 1u;
             }
             break;
         }
@@ -2218,7 +2232,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                 if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
                 if (env->fn_plut_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_plut_preview)(plut, plut[0], 1u);
                 if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                ok = 1;
+                ok = 1u;
             }
             break;
         }
@@ -2230,7 +2244,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                     __asm__ volatile("dmb ish" ::: "memory");
                     if (env->fn_tonemode_save) ((void (*)(void))(uintptr_t)env->fn_tonemode_save)();
                     if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                    ok = 1;
+                    ok = 1u;
                 }
             }
             break;
@@ -2238,14 +2252,14 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
         case 4u: { /* face_v2 0..1 */
             if (env->fn_face_v2_get && value <= 1u) {
                 u32 *fv = ((u32 *(*)(void))(uintptr_t)env->fn_face_v2_get)();
-                if (fv) { fv[0] = value; ok = 1; }
+                if (fv) { fv[0] = value; ok = 1u; }
             }
             break;
         }
         case 5u: { /* bird_v1 0..2 */
             if (env->fn_bird_v1_get && value <= 2u) {
                 u32 *bv = ((u32 *(*)(void))(uintptr_t)env->fn_bird_v1_get)();
-                if (bv) { bv[0] = value; ok = 1; }
+                if (bv) { bv[0] = value; ok = 1u; }
             }
             break;
         }
@@ -2253,7 +2267,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
             if (env->fn_af_area_set) {
                 ((void (*)(u32))(uintptr_t)env->fn_af_area_set)(value);
                 if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                ok = 1;
+                ok = 1u;
             }
             break;
         }
@@ -2265,7 +2279,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                     lp[3] = 0u; /* clear APPLIED so live_tick applies safely on UI thread */
                     __asm__ volatile("dmb ish" ::: "memory");
                     if (env->fn_live_photo_save) ((void (*)(void))(uintptr_t)env->fn_live_photo_save)();
-                    ok = 1;
+                    ok = 1u;
                 }
             }
             break;
@@ -2275,12 +2289,12 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                 if (env->fn_cam_pause) {
                     (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_pause)(0u, 2u);
                     if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                    ok = 1;
+                    ok = 1u;
                 }
             } else if (value <= 64u && env->fn_cam_apply) {
                 (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_apply)(value - 1u, 2u);
                 if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                ok = 1;
+                ok = 1u;
             }
             break;
         }
@@ -2292,7 +2306,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                     __asm__ volatile("dmb ish" ::: "memory");
                     if (env->fn_pose_save) ((void (*)(void))(uintptr_t)env->fn_pose_save)();
                     if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
-                    ok = 1;
+                    ok = 1u;
                 }
             }
             break;
@@ -2300,7 +2314,7 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
         case 13u: { /* film_leak 0..4 */
             if (env->fn_cam_state_get && value <= 4u) {
                 u32 *cs = ((u32 *(*)(void))(uintptr_t)env->fn_cam_state_get)();
-                if (cs) { cs[300 / 4] = value; ok = 1; }
+                if (cs) { cs[300 / 4] = value; ok = 1u; }
             }
             break;
         }
@@ -2308,10 +2322,10 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
             if (env->fn_fn_scene_get) {
                 u32 *sc = ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)();
                 if (sc) {
-                    sc[0] = (plen == 8u) ? extra[0] : value;
-                    if (plen == 8u) sc[1] = extra[1];
+                    sc[0] = has_extra ? extra0 : value;
+                    if (has_extra) sc[1] = extra1;
                     if (env->fn_fn_scene_save) ((void (*)(void))(uintptr_t)env->fn_fn_scene_save)();
-                    ok = 1;
+                    ok = 1u;
                 }
             }
             break;
@@ -2350,19 +2364,45 @@ static void handle_param_set(const struct sta_env *env, struct sta_state *s, int
                 __asm__ volatile("dmb ish" ::: "memory");
                 if (fk && env->fn_fnkey_save) ((void (*)(void))(uintptr_t)env->fn_fnkey_save)();
                 if (sc && env->fn_fn_scene_save) ((void (*)(void))(uintptr_t)env->fn_fn_scene_save)();
-                ok = 1;
+                ok = 1u;
+            }
+            break;
+        }
+        case 18u: { /* half_press_sound choice: 0=OFF, 1=HALF.WAV, 2..6=SHUTTER 0..4 */
+            if (value <= 6u && env->fn_sound_get && env->fn_half_select) {
+                u32 *snd = ((u32 *(*)(void))(uintptr_t)env->fn_sound_get)();
+                if (snd) {
+                    ((void (*)(u32, u32 *))(uintptr_t)env->fn_half_select)(value, snd);
+                    if (env->fn_sound_save) ((void (*)(void))(uintptr_t)env->fn_sound_save)();
+                    ok = 1u;
+                }
             }
             break;
         }
         default:
             break;
     }
+    return ok;
+}
+
+static void handle_param_set(const struct sta_env *env, struct sta_state *s, int fd, u32 param_id, u32 value, u32 plen) {
+    u32 extra[2] = {0u, 0u};
+    u32 has_extra = 0u;
+    if (plen == 8u) {
+        if (!recv_to_buf(env, s, fd, 8u)) return;
+        extra[0] = rd_u32_le(s->io_buf + 0);
+        extra[1] = rd_u32_le(s->io_buf + 4);
+        has_extra = 1u;
+    } else if (plen > 0u) {
+        send_resp(env, s, fd, HL_ST_PARAM, param_id, 0, 0u);
+        return;
+    }
+    u32 ok = exec_param_set(env, param_id, value, extra[0], extra[1], has_extra);
     send_resp(env, s, fd, ok ? HL_ST_OK : HL_ST_PARAM, param_id, 0, 0u);
 }
 
-static void handle_imenu_get(const struct sta_env *env, struct sta_state *s, int fd) {
-    u8 out[36];
-    mzero(out, sizeof(out));
+static void exec_imenu_get(const struct sta_env *env, u8 out[36]) {
+    mzero(out, 36u);
     if (env->fn_setting_get) {
         u32 (*sget)(u32) = (u32 (*)(u32))(uintptr_t)env->fn_setting_get;
         for (u32 i = 0u; i < 12u; ++i) {
@@ -2376,18 +2416,9 @@ static void handle_imenu_get(const struct sta_env *env, struct sta_state *s, int
             mcopy(out + 24u, im + 4u, 12u);  /* page 2 codes (WIM2) */
         }
     }
-    mcopy(s->io_buf, out, sizeof(out));
-    send_resp(env, s, fd, HL_ST_OK, 36u, s->io_buf, sizeof(out));
 }
 
-static void handle_imenu_set(const struct sta_env *env, struct sta_state *s, int fd, u32 plen) {
-    if (plen != 36u) {
-        send_resp(env, s, fd, HL_ST_PARAM, plen, 0, 0u);
-        return;
-    }
-    if (!recv_to_buf(env, s, fd, 36u)) return;
-    u8 req[36];
-    mcopy(req, s->io_buf, 36u);
+static u32 exec_imenu_set(const struct sta_env *env, const u8 req[36]) {
     if (env->fn_setting_set) {
         void (*sset)(u32, u32) = (void (*)(u32, u32))(uintptr_t)env->fn_setting_set;
         for (u32 i = 0u; i < 12u; ++i) {
@@ -2411,11 +2442,29 @@ static void handle_imenu_set(const struct sta_env *env, struct sta_state *s, int
             __asm__ volatile("dmb ish" ::: "memory");
             if (env->fn_imenu_save1) ((void (*)(void))(uintptr_t)env->fn_imenu_save1)();
             if (env->fn_imenu_save) ((void (*)(void))(uintptr_t)env->fn_imenu_save)();
-            send_resp(env, s, fd, HL_ST_OK, 36u, 0, 0u);
-            return;
+            return 1u;
         }
     }
-    send_resp(env, s, fd, HL_ST_STATE, 0u, 0, 0u);
+    return 0u;
+}
+
+static void handle_imenu_get(const struct sta_env *env, struct sta_state *s, int fd) {
+    u8 out[36];
+    exec_imenu_get(env, out);
+    mcopy(s->io_buf, out, sizeof(out));
+    send_resp(env, s, fd, HL_ST_OK, 36u, s->io_buf, sizeof(out));
+}
+
+static void handle_imenu_set(const struct sta_env *env, struct sta_state *s, int fd, u32 plen) {
+    if (plen != 36u) {
+        send_resp(env, s, fd, HL_ST_PARAM, plen, 0, 0u);
+        return;
+    }
+    if (!recv_to_buf(env, s, fd, 36u)) return;
+    u8 req[36];
+    mcopy(req, s->io_buf, 36u);
+    u32 ok = exec_imenu_set(env, req);
+    send_resp(env, s, fd, ok ? HL_ST_OK : HL_ST_STATE, ok ? 36u : 0u, 0, 0u);
 }
 
 static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) {
@@ -2731,6 +2780,22 @@ u32 halolab_sta(u32 cmd, struct sta_state *s, const struct sta_env *env, u32 a, 
         case ENT_REFRESH_UI:
             update_ui_texts(s);
             return s->connected;
+        case ENT_PARAM_GET:
+            if (!a) return 0u;
+            exec_param_get(env, (u32 *)(uintptr_t)a);
+            return 1u;
+        case ENT_PARAM_SET: {
+            if (!a) return 0u;
+            const u32 *req = (const u32 *)(uintptr_t)a;
+            return exec_param_set(env, req[0], req[1], req[2], req[3], req[4]);
+        }
+        case ENT_IMENU_GET:
+            if (!a) return 0u;
+            exec_imenu_get(env, (u8 *)(uintptr_t)a);
+            return 1u;
+        case ENT_IMENU_SET:
+            if (!a) return 0u;
+            return exec_imenu_set(env, (const u8 *)(uintptr_t)a);
         default:
             return 0u;
     }

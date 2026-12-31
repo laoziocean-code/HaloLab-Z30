@@ -20,8 +20,16 @@ OP_ABORT = 0x9F84
 OP_RELOAD = 0x9F85
 OP_STAT_LIVE = 0x9F86
 OP_READ_LIVE = 0x9F87
+OP_PARAM_GET = 0x9F88
+OP_PARAM_SET = 0x9F89
+OP_IMENU_GET = 0x9F8A
+OP_IMENU_SET = 0x9F8B
 
-OPCODES = (OP_CAPS, OP_BEGIN, OP_CHUNK, OP_COMMIT, OP_ABORT, OP_RELOAD, OP_STAT_LIVE, OP_READ_LIVE)
+OPCODES = (
+    OP_CAPS, OP_BEGIN, OP_CHUNK, OP_COMMIT, OP_ABORT,
+    OP_RELOAD, OP_STAT_LIVE, OP_READ_LIVE,
+    OP_PARAM_GET, OP_PARAM_SET, OP_IMENU_GET, OP_IMENU_SET,
+)
 
 ACT_INIT = 0
 ACT_LOOKUP = 1
@@ -35,6 +43,11 @@ ACT_POSE_LOAD = 8
 ACT_RELOAD = 10
 ACT_STAT_LIVE = 11
 ACT_READ_LIVE = 12
+ACT_PARAM_GET = 13
+ACT_PARAM_SET = 14
+ACT_IMENU_GET = 15
+ACT_IMENU_PRE = 16
+ACT_IMENU_DATA = 17
 
 FS_SEEK = 0x102C8A98
 
@@ -97,7 +110,7 @@ def add(plan, *, build_tag='dev', resident_id=0):
     tag_bytes = (build_tag or 'dev').encode('ascii', 'replace')[:31] + b'\x00'
     tag_addr = plan.alloc(tag_bytes + bytes(-len(tag_bytes) % 4))
     recs_addr = plan.alloc(bytes(len(OPCODES) * 28))
-    env_addr = plan.alloc(bytes(35 * 4))
+    env_addr = plan.alloc(bytes(39 * 4))
 
     def alloc_stub(name, asm, cap=64):
         addr = plan.alloc(bytes(cap))
@@ -122,6 +135,11 @@ def add(plan, *, build_tag='dev', resident_id=0):
     reload_addr = alloc_stub('reload', _entry_stub(code_addr, env_addr, ACT_RELOAD, forward_args=True), 48)
     stat_live_addr = alloc_stub('stat_live', _entry_stub(code_addr, env_addr, ACT_STAT_LIVE, forward_args=True), 48)
     read_live_addr = alloc_stub('read_live', _entry_stub(code_addr, env_addr, ACT_READ_LIVE, forward_args=True), 48)
+    param_get_addr = alloc_stub('param_get', _entry_stub(code_addr, env_addr, ACT_PARAM_GET, forward_args=True), 48)
+    param_set_addr = alloc_stub('param_set', _entry_stub(code_addr, env_addr, ACT_PARAM_SET, forward_args=True), 48)
+    imenu_get_addr = alloc_stub('imenu_get', _entry_stub(code_addr, env_addr, ACT_IMENU_GET, forward_args=True), 48)
+    imenu_pre_addr = alloc_stub('imenu_pre', _entry_stub(code_addr, env_addr, ACT_IMENU_PRE, forward_args=True), 48)
+    imenu_data_addr = alloc_stub('imenu_data', _entry_stub(code_addr, env_addr, ACT_IMENU_DATA, forward_args=True), 48)
     pose_load_addr = alloc_stub(
         'pose_load', _entry_stub(code_addr, env_addr, ACT_POSE_LOAD, always_one=True), 48
     ) if (pose_tpl_cell or pose_names_cell) else 0
@@ -180,13 +198,23 @@ def add(plan, *, build_tag='dev', resident_id=0):
     sound_feat = plan.features.get('shutter_sound')
     if fw_ensure and sound_feat and 'load' in sound_feat.get('functions', {}):
         sound_load = int(sound_feat['functions']['load'], 16)
-        from ..menu.layout import SELECTED as SND_SEL
+        half_sel_fn = sound_feat['functions'].get('half_select')
+        from ..menu.layout import ENABLED as SND_EN, HALF_BUFFER as SND_HALF_BUF, SELECTED as SND_SEL
+        half_reload = ''
+        if half_sel_fn:
+            half_sel_addr = int(half_sel_fn, 16)
+            half_reload = (
+                f'ldr r1,[r4,#{SND_HALF_BUF}];cmp r1,#0;beq rs_done;'
+                f'ldr r0,[r1,#{SND_EN}];cmp r0,#0;beq rs_done;'
+                f'mov r1,r4;{c("r12", half_sel_addr | 1)}blx r12;'
+            )
         reload_sound_addr = alloc_stub(
             'reload_sound',
-            f'push {{r4,lr}};{c("r12", fw_ensure | 1)}blx r12;cmp r0,#0;beq rs_done;'
-            f'ldr r0,[r0,#{SND_SEL}];{c("r12", sound_load | 1)}blx r12;'
+            f'push {{r4,lr}};{c("r12", fw_ensure | 1)}blx r12;cmp r0,#0;beq rs_done;mov r4,r0;'
+            f'ldr r0,[r4,#{SND_SEL}];{c("r12", sound_load | 1)}blx r12;'
+            f'{half_reload}'
             'rs_done:movs r0,#1;pop {r4,pc};',
-            64,
+            96,
         )
 
     recs = b''.join([
@@ -199,12 +227,18 @@ def add(plan, *, build_tag='dev', resident_id=0):
         struct.pack('<7I', OP_RELOAD, 1, 0, 0, reload_addr | 1, idle_addr | 1, idle_addr | 1),
         struct.pack('<7I', OP_STAT_LIVE, 1, 0, 0, stat_live_addr | 1, idle_addr | 1, idle_addr | 1),
         struct.pack('<7I', OP_READ_LIVE, 1, 0, 0, read_live_addr | 1, idle_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_PARAM_GET, 1, 0, 0, param_get_addr | 1, idle_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_PARAM_SET, 1, 0, 0, param_set_addr | 1, idle_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_IMENU_GET, 1, 0, 0, imenu_get_addr | 1, idle_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_IMENU_SET, 0, 0, debug_ptp.DATA_OUT_GETTER,
+                    imenu_pre_addr | 1, imenu_data_addr | 1, idle_addr | 1),
     ])
     plan.put(recs_addr, recs)
 
+    pfns = getattr(plan, 'halolab_param_fns', None) or {}
     flags = ENV_FLAG_HAS_CORE_API if has_core_api else 0
     env = struct.pack(
-        '<35I',
+        '<39I',
         flags,
         debug_ptp.DEBUG_STATE_CELL,
         core_api_table,
@@ -240,6 +274,10 @@ def add(plan, *, build_tag='dev', resident_id=0):
         (reload_lut_addr | 1) if reload_lut_addr else 0,
         (reload_sound_addr | 1) if reload_sound_addr else 0,
         FS_SEEK | 1,
+        (pfns['param_get'] | 1) if pfns.get('param_get') else 0,
+        (pfns['param_set'] | 1) if pfns.get('param_set') else 0,
+        (pfns['imenu_get'] | 1) if pfns.get('imenu_get') else 0,
+        (pfns['imenu_set'] | 1) if pfns.get('imenu_set') else 0,
     )
     plan.put(env_addr, env)
 
@@ -276,7 +314,12 @@ def add(plan, *, build_tag='dev', resident_id=0):
             reload=hex(OP_RELOAD),
             stat_live=hex(OP_STAT_LIVE),
             read_live=hex(OP_READ_LIVE),
+            param_get=hex(OP_PARAM_GET),
+            param_set=hex(OP_PARAM_SET),
+            imenu_get=hex(OP_IMENU_GET),
+            imenu_set=hex(OP_IMENU_SET),
         ),
+        param_ctrl=bool(pfns.get('param_get')),
         live_read=True,
         live_reload=dict(
             cams=bool(reload_cams_addr),

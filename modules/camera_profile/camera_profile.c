@@ -166,6 +166,7 @@ struct cp_env {
     u32 *skin_state;
     u32 *aspect_state;
     u32 (*aspect_select)(u32 profile);
+    void (*sound_half_select)(u32 choice, u32 *sound_state);
 };
 
 struct cp_call {
@@ -201,6 +202,7 @@ struct cp_fields {
     u32 vignette, leak_mode, frame_mode, wm_style;
     u32 stamp_mode, stamp_style;
     u32 shutter_en, shutter_idx, shutter_volume;
+    u32 half_sound_mode; /* 0=follow global, 1=OFF, 2=HALF.WAV, 3=follow shutter_idx */
 };
 
 static inline void dmb_ish(void)
@@ -235,6 +237,7 @@ static void unpack_fields(u32 w1, u32 w2, struct cp_fields *f)
     f->shutter_en          = (w2 >> 6) & 0x1u;
     f->shutter_idx         = (w2 >> 7) & 0x7u;
     f->shutter_volume      = (w2 >> 10) & 0x7u;
+    f->half_sound_mode     = ((w1 >> 31) & 0x1u) | (((w2 >> 31) & 0x1u) << 1);
     f->leak_mode           = ((w2 >> 13) & 0x3u) | (((w2 >> 28) & 0x1u) << 2);
     f->frame_mode          = ((w2 >> 15) & 0x3u) | (((w2 >> 25) & 0x1u) << 2);
     {
@@ -628,6 +631,12 @@ static u32 write_profile_to_hw(const struct cp_env *e, u32 id, u32 w1, u32 w2, u
         e->sound_state[e->sound_en_word] = sound_en;
         e->sound_state[e->sound_sel_word] = sound_sel;
         e->sound_state[e->sound_vol_word] = sound_vol;
+        if (e->sound_half_select && !is_pause && f.half_sound_mode > 0u) {
+            u32 hchoice = 0u;
+            if (f.half_sound_mode == 2u) hchoice = 1u;
+            else if (f.half_sound_mode == 3u) hchoice = sound_sel + 2u;
+            e->sound_half_select(hchoice, e->sound_state);
+        }
     }
     if (e->aspect_state) {
         /* Clear remembered stock area when returning to 3:2 so a prior 16:9 crop never leaks across presets. */
