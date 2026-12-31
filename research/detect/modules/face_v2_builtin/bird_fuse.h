@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  * https://github.com/WonderLantern/wonder-lantern-z30 */
 /* Pure-integer BirdNet (b7m, QNN2) + BirdEyeNet (be24, QNN1) runtime for Z30. */
@@ -24,6 +24,7 @@ void bird_profile(uint32_t profile);
 #endif
 #ifdef BIRD_BUILTIN
 void bird_pause(void);
+void bird_cancel(void);
 #endif
 void bird_frame(const struct seen *f, uint32_t mode);
 void bird_publish(uint32_t ctx, uint32_t mode);

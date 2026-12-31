@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
  * Copyright (c) 2026 HaloLab Z30 contributors
  *
  * HaloLab Z30 5 GHz Wi-Fi STA high-speed TCP/UDP service (Z30 C 1.20).
@@ -57,6 +57,8 @@ typedef int32_t i32;
 #define HL_CMD_PARAM_SET       0x14u
 #define HL_CMD_IMENU_GET       0x15u
 #define HL_CMD_IMENU_SET       0x16u
+#define HL_CMD_SLOT_OP         0x17u
+#define HL_CMD_MODELOOK_GET    0x18u
 
 #define HL_LIST_FLAG_MTIME_V2  0x0001u
 #define HL_MOVIE_MODE_RAM      0xC2501718u  /* == 2 表示录像模式 */
@@ -120,6 +122,8 @@ enum {
     ENT_PARAM_SET = 12,
     ENT_IMENU_GET = 13,
     ENT_IMENU_SET = 14,
+    ENT_SLOT_OP = 15,
+    ENT_MODELOOK_GET = 16,
 };
 
 struct hl_req_hdr {
@@ -253,6 +257,11 @@ struct sta_env {
     u32 fn_sound_get;       /* shutter_sound get() (main sound state ptr) | 1 */
     u32 fn_half_select;     /* shutter_sound half_select(choice 0..6, main) | 1 */
     u32 fn_sound_save;      /* shutter_sound save_settings() | 1 */
+    u32 fn_modelook_get;    /* mode_look_memory modelook_get() | 1 */
+    u32 fn_modelook_save;   /* mode_look_memory modelook_save() | 1 */
+    u32 fn_modelook_apply;  /* mode_look_memory apply_mode(dial 0..10) | 1 */
+    u32 fn_np3_get;         /* cloud_np3 np3_get() | 1 */
+    u32 fn_np3_preview;     /* cloud_np3 core + 5 | 1 */
 };
 
 struct sta_state {
@@ -2236,14 +2245,60 @@ static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u3
             }
             break;
         }
-        case 3u: { /* tone_mode 0..2 */
+        case 3u: { /* tone_mode 0..2: write + save WTM1 + lock/restore independent movie PC */
             if (env->fn_tonemode_get && value <= 2u) {
                 u32 *tm = ((u32 *(*)(void))(uintptr_t)env->fn_tonemode_get)();
                 if (tm) {
                     tm[0] = value;
                     __asm__ volatile("dmb ish" ::: "memory");
                     if (env->fn_tonemode_save) ((void (*)(void))(uintptr_t)env->fn_tonemode_save)();
-                    if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                    if (env->fn_setting_get && env->fn_setting_set) {
+                        u32 (*sget)(u32) = (u32 (*)(u32))(uintptr_t)env->fn_setting_get;
+                        void (*sset)(u32, u32) = (void (*)(u32, u32))(uintptr_t)env->fn_setting_set;
+                        u32 in_movie = (*(volatile u32 *)(uintptr_t)HL_MOVIE_MODE_RAM == 2u) ? 1u : 0u;
+                        if (value == 1u || value == 2u) {
+                            if ((tm[4] & 1u) == 0u) {
+                                u32 orig_same = sget(0x0C20u) & 0xFFu;
+                                u32 orig_pc = sget(0x0C1Fu) & 0xFFu;
+                                tm[4] = 1u | (orig_same << 8) | (orig_pc << 16);
+                            }
+                            sset(0x0C20u, 0u);
+                            if (in_movie) {
+                                /* Nudge 0x0C1F (2 -> 1) so live movie MIPU rebuilds immediately with STANDARD */
+                                sset(0x0C1Fu, 2u);
+                                if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(25u);
+                            }
+                            sset(0x0C1Fu, 1u);
+                        } else {
+                            u32 restored_pc = 1u;
+                            u32 restored_same = 0u;
+                            if ((tm[4] & 1u) != 0u) {
+                                u32 saved = tm[4];
+                                tm[4] = 0u;
+                                restored_same = (saved >> 8) & 0xFFu;
+                                restored_pc = (saved >> 16) & 0xFFu;
+                                sset(0x0C1Fu, restored_pc);
+                                sset(0x0C20u, restored_same);
+                            }
+                            if (in_movie) {
+                                /* Nudge movie PC briefly so live view immediately rebuilds back to SDR */
+                                if (restored_same != 0u) {
+                                    u32 cur_photo = sget(0x0526u) & 0xFFu;
+                                    sset(0x0C20u, 0u);
+                                    sset(0x0C1Fu, (cur_photo == 1u) ? 2u : 1u);
+                                    if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(25u);
+                                    sset(0x0C1Fu, restored_pc);
+                                    sset(0x0C20u, restored_same);
+                                } else {
+                                    u32 alt = (restored_pc == 1u) ? 2u : 1u;
+                                    sset(0x0C1Fu, alt);
+                                    if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(25u);
+                                    sset(0x0C1Fu, restored_pc);
+                                }
+                            }
+                        }
+                        __asm__ volatile("dmb ish" ::: "memory");
+                    }
                     ok = 1u;
                 }
             }
@@ -2263,9 +2318,11 @@ static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u3
             }
             break;
         }
-        case 6u: { /* af_area_code */
-            if (env->fn_af_area_set) {
-                ((void (*)(u32))(uintptr_t)env->fn_af_area_set)(value);
+        case 6u: { /* af_area_code: auto-route photo 0x1042B30F vs movie 0x1042B2D9 */
+            u32 in_movie = (*(volatile u8 *)(uintptr_t)0xC2016AACu != 0u) ? 1u : 0u;
+            u32 setter = in_movie ? env->fn_af_area_set : 0x1042B30Fu;
+            if (setter) {
+                ((void (*)(u32))(uintptr_t)setter)(value);
                 if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
                 ok = 1u;
             }
@@ -2287,13 +2344,11 @@ static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u3
         case 9u: { /* active_cam_id: 0=OFF(pause), 1..32=Cloud C01..C32, 33..64=LUT F01..F32 */
             if (value == 0u) {
                 if (env->fn_cam_pause) {
-                    (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_pause)(0u, 2u);
-                    if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                    (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_pause)(0u, 0u);
                     ok = 1u;
                 }
             } else if (value <= 64u && env->fn_cam_apply) {
-                (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_apply)(value - 1u, 2u);
-                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_apply)(value - 1u, 0u);
                 ok = 1u;
             }
             break;
@@ -2323,7 +2378,14 @@ static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u3
                 u32 *sc = ((u32 *(*)(void))(uintptr_t)env->fn_fn_scene_get)();
                 if (sc) {
                     sc[0] = has_extra ? extra0 : value;
-                    if (has_extra) sc[1] = extra1;
+                    if (has_extra) {
+                        u32 af_base = extra1 & 0xFFu;
+                        u32 af_sub = (extra1 >> 8) & 0xFFu;
+                        if ((af_base != 6u && af_base != 4u) || af_sub > 2u) {
+                            extra1 = (extra1 & 0xFFFF0000u) | 6u | (1u << 8);
+                        }
+                        sc[1] = extra1;
+                    }
                     if (env->fn_fn_scene_save) ((void (*)(void))(uintptr_t)env->fn_fn_scene_save)();
                     ok = 1u;
                 }
@@ -2379,10 +2441,341 @@ static u32 exec_param_set(const struct sta_env *env, u32 param_id, u32 value, u3
             }
             break;
         }
+        case 19u: { /* mode_look_enabled: 0 or 1 */
+            if (value <= 1u && env->fn_modelook_get) {
+                u32 *ml = ((u32 *(*)(void))(uintptr_t)env->fn_modelook_get)();
+                if (ml) {
+                    /* Hold WL-MLM lock briefly (word 14 = offset 56) so 100ms worker cannot race. */
+                    u32 tries = 20u;
+                    while (ml[14] != 0u && tries-- > 0u) {
+                        if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(5u);
+                    }
+                    ml[14] = 1u;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    ml[0] = value;
+                    ml[12] = 0xFFu; /* LAST_MODE = INITIAL_LAST_MODE */
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_modelook_save) ((void (*)(void))(uintptr_t)env->fn_modelook_save)();
+                    if (value == 1u && env->fn_setting_get && env->fn_modelook_apply) {
+                        u32 cur_dial = ((u32 (*)(u32))(uintptr_t)env->fn_setting_get)(0x1901u);
+                        if (cur_dial <= 10u && cur_dial != 4u) {
+                            u32 applied = ((u32 (*)(u32))(uintptr_t)env->fn_modelook_apply)(cur_dial);
+                            if (applied) ml[12] = cur_dial;
+                        }
+                    }
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    ml[14] = 0u;
+                    ok = 1u;
+                }
+            }
+            break;
+        }
+        case 20u: { /* mode_look_bind: value = dial_mode | (cam_id << 8), optional extra0 = 29-bit filter word */
+            u32 dial = value & 0xFFu;
+            u32 cam_id = (value >> 8) & 0xFFu;
+            if (dial <= 10u && dial != 4u && cam_id <= 64u && env->fn_modelook_get) {
+                u32 *ml = ((u32 *(*)(void))(uintptr_t)env->fn_modelook_get)();
+                if (ml) {
+                    u32 tries = 20u;
+                    while (ml[14] != 0u && tries-- > 0u) {
+                        if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(5u);
+                    }
+                    ml[14] = 1u;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    u8 *cam_ids = (u8 *)ml + 128u;
+                    /* Mirror U1 (6 <-> 7) and U2 (8 <-> 10) legacy/primary dial indices so stock
+                     * 0x1901 always hits the phone's binding regardless of dial code variant. */
+                    u32 alias = dial;
+                    if (dial == 7u) alias = 6u;
+                    else if (dial == 6u) alias = 7u;
+                    else if (dial == 8u) alias = 10u;
+                    else if (dial == 10u) alias = 8u;
+                    cam_ids[dial] = (u8)cam_id;
+                    cam_ids[alias] = (u8)cam_id;
+                    if (has_extra) {
+                        u32 w = (extra0 & 0x1FFFFFFFu) | 1u;
+                        ml[1u + dial] = w;
+                        ml[1u + alias] = w;
+                    } else if (cam_id != 0u) {
+                        ml[1u + dial] |= 1u;
+                        ml[1u + alias] |= 1u;
+                    } else {
+                        /* Unbinding cam_id=0 clears standalone slot valid bit if no filter given */
+                        ml[1u + dial] = 0u;
+                        ml[1u + alias] = 0u;
+                    }
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_modelook_save) ((void (*)(void))(uintptr_t)env->fn_modelook_save)();
+                    if (env->fn_setting_get && env->fn_modelook_apply) {
+                        u32 cur_dial = ((u32 (*)(u32))(uintptr_t)env->fn_setting_get)(0x1901u);
+                        if ((cur_dial == dial || cur_dial == alias) && ml[0] == 1u) {
+                            if (cam_id != 0u) {
+                                (void)((u32 (*)(u32))(uintptr_t)env->fn_modelook_apply)(cur_dial);
+                            } else if (env->fn_cam_pause) {
+                                (void)((u32 (*)(u32, u32))(uintptr_t)env->fn_cam_pause)(0u, 0u);
+                            }
+                            ml[12] = cur_dial;
+                        }
+                    }
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    ml[14] = 0u;
+                    ok = 1u;
+                }
+            }
+            break;
+        }
+        case 21u: { /* pose_style_flags: bit0=mirror, bits1..2=color(0..3), bits3..7=scale(0..12) */
+            if (env->fn_pose_get) {
+                u32 *pg = ((u32 *(*)(void))(uintptr_t)env->fn_pose_get)();
+                if (pg) {
+                    u32 sf = value & 0xFFu;
+                    if (((sf >> 3) & 0x1Fu) > 12u) sf &= ~(0x1Fu << 3);
+                    pg[2] = sf;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_pose_save) ((void (*)(void))(uintptr_t)env->fn_pose_save)();
+                    ok = 1u;
+                }
+            }
+            break;
+        }
+        case 22u: { /* u_profile_lo: value = u_idx(0..2) | (cam_id<<8, 0xFF=keep), extra0=p0, extra1=p1 */
+            u32 u_idx = value & 0xFFu;
+            u32 cam_id = (value >> 8) & 0xFFu;
+            if (u_idx < 3u && has_extra && env->fn_modelook_get) {
+                u32 *ml = ((u32 *(*)(void))(uintptr_t)env->fn_modelook_get)();
+                if (ml) {
+                    u32 tries = 20u;
+                    while (ml[14] != 0u && tries-- > 0u) {
+                        if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(5u);
+                    }
+                    ml[14] = 1u;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    u32 *up = &ml[(144u / 4u) + u_idx * 4u];
+                    up[0] = extra0;
+                    up[1] = extra1;
+                    if (cam_id != 0xFFu && cam_id <= 64u) {
+                        u8 *cam_ids = (u8 *)ml + 128u;
+                        u32 d0 = (u_idx == 0u) ? 7u : ((u_idx == 1u) ? 8u : 9u);
+                        u32 d1 = (u_idx == 0u) ? 6u : ((u_idx == 1u) ? 10u : 9u);
+                        cam_ids[d0] = (u8)cam_id;
+                        cam_ids[d1] = (u8)cam_id;
+                        if (cam_id != 0u) {
+                            ml[1u + d0] |= 1u;
+                            ml[1u + d1] |= 1u;
+                        } else {
+                            ml[1u + d0] = 0u;
+                            ml[1u + d1] = 0u;
+                        }
+                    }
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    ml[14] = 0u;
+                    ok = 1u;
+                }
+            }
+            break;
+        }
+        case 23u: { /* u_profile_hi: value = u_idx(0..2) | (apply_now<<8), extra0=p2, extra1=p3 */
+            u32 u_idx = value & 0xFFu;
+            u32 apply_now = (value >> 8) & 0xFFu;
+            if (u_idx < 3u && has_extra && env->fn_modelook_get) {
+                u32 *ml = ((u32 *(*)(void))(uintptr_t)env->fn_modelook_get)();
+                if (ml) {
+                    u32 tries = 20u;
+                    while (ml[14] != 0u && tries-- > 0u) {
+                        if (env->fn_sleep_ms) ((void (*)(u32))(uintptr_t)env->fn_sleep_ms)(5u);
+                    }
+                    ml[14] = 1u;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    u32 *up = &ml[(144u / 4u) + u_idx * 4u];
+                    up[2] = extra0;
+                    up[3] = extra1;
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    if (env->fn_modelook_save) ((void (*)(void))(uintptr_t)env->fn_modelook_save)();
+                    if (apply_now && env->fn_setting_get && env->fn_modelook_apply) {
+                        u32 cur_dial = ((u32 (*)(u32))(uintptr_t)env->fn_setting_get)(0x1901u);
+                        u32 match = (u_idx == 0u && (cur_dial == 6u || cur_dial == 7u)) ||
+                                    (u_idx == 1u && (cur_dial == 8u || cur_dial == 10u)) ||
+                                    (u_idx == 2u && cur_dial == 9u);
+                        if (match && ml[0] == 1u) {
+                            (void)((u32 (*)(u32))(uintptr_t)env->fn_modelook_apply)(cur_dial);
+                            ml[12] = cur_dial;
+                            if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+                        }
+                    }
+                    __asm__ volatile("dmb ish" ::: "memory");
+                    ml[14] = 0u;
+                    ok = 1u;
+                }
+            }
+            break;
+        }
         default:
             break;
     }
     return ok;
+}
+
+static void build_slot_path(u32 kind, u32 slot, char out[40]) {
+    u32 pos = 0u;
+    mzero(out, 40u);
+    if (kind == HL_KIND_NP3) {
+        const char p[] = "A:\\Z30\\NP3\\B";
+        for (u32 i = 0u; p[i]; ++i) out[pos++] = p[i];
+    } else {
+        const char p[] = "A:\\Z30\\LUT\\LUT";
+        for (u32 i = 0u; p[i]; ++i) out[pos++] = p[i];
+    }
+    out[pos++] = (char)('0' + (slot / 10u));
+    out[pos++] = (char)('0' + (slot % 10u));
+    out[pos++] = '.'; out[pos++] = 'Y'; out[pos++] = 'F'; out[pos++] = '4';
+    out[pos] = 0;
+}
+
+static void build_swap_tmp_path(u32 kind, char out[40]) {
+    const char *p = (kind == HL_KIND_NP3) ? "A:\\Z30\\NP3\\_SWP.TMP" : "A:\\Z30\\LUT\\_SWP.TMP";
+    u32 pos = 0u;
+    mzero(out, 40u);
+    while (p[pos] && pos < 39u) { out[pos] = p[pos]; ++pos; }
+    out[pos] = 0;
+}
+
+static int file_exists_probe(const struct sta_env *env, const char *path) {
+    u32 obj[12];
+    if (!file_open_obj(env, obj, path, 0u)) return 0;
+    file_close_obj(env, obj);
+    return 1;
+}
+
+/* Returns HL_ST_OK / HL_ST_PARAM / HL_ST_IO / HL_ST_NOT_FOUND */
+static u32 exec_slot_op(const struct sta_env *env, u32 op, u32 kind, u32 slot_a, u32 slot_b) {
+    if ((kind != HL_KIND_NP3 && kind != HL_KIND_LUT) || slot_a < 1u || slot_a > 32u) {
+        return HL_ST_PARAM;
+    }
+    if (!env->fn_file_delete || !env->fn_file_rename) {
+        return HL_ST_IO;
+    }
+    u32 (*fdel)(const char *) = (u32 (*)(const char *))(uintptr_t)env->fn_file_delete;
+    u32 (*fren)(const char *, const char *) = (u32 (*)(const char *, const char *))(uintptr_t)env->fn_file_rename;
+    char pa[40], pb[40], tmp[40];
+    build_slot_path(kind, slot_a, pa);
+
+    if (op == 1u) { /* DELETE */
+        if (kind == HL_KIND_LUT) {
+            u32 *plut = get_plut_state(env);
+            if (plut && plut[0] == slot_a) {
+                plut[0] = 0u;
+                __asm__ volatile("dmb ish" ::: "memory");
+                if (env->fn_plut_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_plut_preview)(plut, 0u, 1u);
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+            }
+        } else {
+            u32 *np3 = env->fn_np3_get ? ((u32 *(*)(void))(uintptr_t)env->fn_np3_get)() : 0;
+            if (np3 && np3[0] == slot_a) {
+                np3[0] = 0u;
+                __asm__ volatile("dmb ish" ::: "memory");
+                if (env->fn_np3_preview) ((void (*)(u32 *, u32, u32))(uintptr_t)env->fn_np3_preview)(np3, 0u, 1u);
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+                if (env->fn_lv_refresh) ((void (*)(u32, u32))(uintptr_t)env->fn_lv_refresh)(0u, 0xC23469BCu);
+            }
+        }
+        (void)fdel(pa);
+        if (kind == HL_KIND_NP3 && env->fn_reload_np3) ((void (*)(void))(uintptr_t)env->fn_reload_np3)();
+        if (kind == HL_KIND_LUT && env->fn_reload_lut) ((void (*)(void))(uintptr_t)env->fn_reload_lut)();
+        return HL_ST_OK;
+    }
+
+    if (op == 2u) { /* SWAP / MOVE */
+        if (slot_b < 1u || slot_b > 32u || slot_a == slot_b) return HL_ST_PARAM;
+        build_slot_path(kind, slot_b, pb);
+        build_swap_tmp_path(kind, tmp);
+        (void)fdel(tmp);
+        int has_a = file_exists_probe(env, pa);
+        int has_b = file_exists_probe(env, pb);
+        if (!has_a && !has_b) return HL_ST_NOT_FOUND;
+        if (has_a && has_b) {
+            if (fren(pa, tmp) != env->fs_success) return HL_ST_IO;
+            if (fren(pb, pa) != env->fs_success) {
+                (void)fren(tmp, pa); /* rollback */
+                return HL_ST_IO;
+            }
+            if (fren(tmp, pb) != env->fs_success) {
+                (void)fren(pa, pb); /* rollback */
+                (void)fren(tmp, pa);
+                return HL_ST_IO;
+            }
+        } else if (has_a) {
+            if (fren(pa, pb) != env->fs_success) return HL_ST_IO;
+        } else {
+            if (fren(pb, pa) != env->fs_success) return HL_ST_IO;
+        }
+        /* Update active RAM slot pointer if it pointed to slot_a or slot_b */
+        if (kind == HL_KIND_LUT) {
+            u32 *plut = get_plut_state(env);
+            if (plut && (plut[0] == slot_a || plut[0] == slot_b)) {
+                plut[0] = (plut[0] == slot_a) ? slot_b : slot_a;
+                __asm__ volatile("dmb ish" ::: "memory");
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+            }
+            if (env->fn_reload_lut) ((void (*)(void))(uintptr_t)env->fn_reload_lut)();
+        } else {
+            u32 *np3 = env->fn_np3_get ? ((u32 *(*)(void))(uintptr_t)env->fn_np3_get)() : 0;
+            if (np3 && (np3[0] == slot_a || np3[0] == slot_b)) {
+                np3[0] = (np3[0] == slot_a) ? slot_b : slot_a;
+                __asm__ volatile("dmb ish" ::: "memory");
+                if (env->fn_plut_save) ((void (*)(void))(uintptr_t)env->fn_plut_save)();
+            }
+            if (env->fn_reload_np3) ((void (*)(void))(uintptr_t)env->fn_reload_np3)();
+        }
+        return HL_ST_OK;
+    }
+
+    return HL_ST_PARAM;
+}
+
+static void exec_modelook_get(const struct sta_env *env, u8 out[112]) {
+    mzero(out, 112u);
+    if (env->fn_setting_get) {
+        out[1] = (u8)(((u32 (*)(u32))(uintptr_t)env->fn_setting_get)(0x1901u) & 0xFFu);
+    }
+    if (env->fn_pose_get) {
+        u32 *pg = ((u32 *(*)(void))(uintptr_t)env->fn_pose_get)();
+        if (pg) out[2] = (u8)(pg[2] & 0xFFu);
+    }
+    if (env->fn_modelook_get) {
+        u32 *ml = ((u32 *(*)(void))(uintptr_t)env->fn_modelook_get)();
+        if (ml) {
+            out[0] = (u8)(ml[0] & 1u);
+            mcopy(out + 4u, &ml[1], 44u);          /* u32 slots[11] at [4..47] */
+            mcopy(out + 48u, (u8 *)ml + 128u, 11u); /* u8 cam_ids[11] at [48..58] */
+            /* Mirror U1 (6 <-> 7) and U2 (8 <-> 10) for consistent UI readout */
+            if (out[48u + 7u] == 0u && out[48u + 6u] != 0u) out[48u + 7u] = out[48u + 6u];
+            if (out[48u + 6u] == 0u && out[48u + 7u] != 0u) out[48u + 6u] = out[48u + 7u];
+            if (out[48u + 8u] == 0u && out[48u + 10u] != 0u) out[48u + 8u] = out[48u + 10u];
+            if (out[48u + 10u] == 0u && out[48u + 8u] != 0u) out[48u + 10u] = out[48u + 8u];
+            mcopy(out + 64u, (u8 *)ml + 144u, 48u); /* U1/U2/U3 16B profiles at [64..111] */
+        }
+    }
+}
+
+static void handle_slot_op(const struct sta_env *env, struct sta_state *s, int fd, u32 p0) {
+    if (s->wr_active) {
+        send_resp(env, s, fd, HL_ST_BUSY, 0u, 0, 0u);
+        return;
+    }
+    u32 op = p0 & 0xFFu;
+    u32 kind = (p0 >> 8) & 0xFFu;
+    u32 slot_a = (p0 >> 16) & 0xFFu;
+    u32 slot_b = (p0 >> 24) & 0xFFu;
+    u32 st = exec_slot_op(env, op, kind, slot_a, slot_b);
+    send_resp(env, s, fd, (u16)st, p0, 0, 0u);
+}
+
+static void handle_modelook_get(const struct sta_env *env, struct sta_state *s, int fd) {
+    u8 out[112];
+    exec_modelook_get(env, out);
+    mcopy(s->io_buf, out, 112u);
+    send_resp(env, s, fd, HL_ST_OK, 112u, s->io_buf, 112u);
 }
 
 static void handle_param_set(const struct sta_env *env, struct sta_state *s, int fd, u32 param_id, u32 value, u32 plen) {
@@ -2549,6 +2942,8 @@ static u32 serve_client(const struct sta_env *env, struct sta_state *s, int fd) 
             case HL_CMD_PARAM_SET:       handle_param_set(env, s, fd, p0, p1, plen); break;
             case HL_CMD_IMENU_GET:       handle_imenu_get(env, s, fd); break;
             case HL_CMD_IMENU_SET:       handle_imenu_set(env, s, fd, plen); break;
+            case HL_CMD_SLOT_OP:         handle_slot_op(env, s, fd, p0); break;
+            case HL_CMD_MODELOOK_GET:    handle_modelook_get(env, s, fd); break;
             case HL_CMD_SHUTDOWN_STA:
                 send_resp(env, s, fd, HL_ST_OK, 0u, 0, 0u);
                 s->stop_req = 1u;
@@ -2796,6 +3191,18 @@ u32 halolab_sta(u32 cmd, struct sta_state *s, const struct sta_env *env, u32 a, 
         case ENT_IMENU_SET:
             if (!a) return 0u;
             return exec_imenu_set(env, (const u8 *)(uintptr_t)a);
+        case ENT_SLOT_OP: {
+            if (!a) return 0x201Du;
+            const u32 *req = (const u32 *)(uintptr_t)a;
+            u32 st = exec_slot_op(env, req[0], req[1], req[2], req[3]);
+            if (st == HL_ST_OK) return 0x2001u;
+            if (st == HL_ST_PARAM || st == HL_ST_NOT_FOUND) return 0x201Du;
+            return 0x2002u;
+        }
+        case ENT_MODELOOK_GET:
+            if (!a) return 0u;
+            exec_modelook_get(env, (u8 *)(uintptr_t)a);
+            return 1u;
         default:
             return 0u;
     }

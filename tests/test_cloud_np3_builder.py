@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Tests for the standalone Cloud Color (.NP3 -> 1 KiB Direct-ISP .YF4) builder module."""
@@ -92,6 +92,24 @@ def make_yf4(title='Test Title', size=compiler.RGB65_FILE_BYTES, flags=None, rg0
 
 
 class CardNp3SlotsTest(unittest.TestCase):
+    def test_reject_bad_flags_and_damaged_recipe(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / card.NP3_DIR / 'B01.YF4'
+            path.parent.mkdir(parents=True)
+            for offset in (compiler.MIPU_BLOCK_OFFSET + 4, compiler.YF4_HEADER_BYTES + 4):
+                data = bytearray(make_yf4())
+                data[offset] &= ~1
+                path.write_bytes(data)
+                self.assertFalse(card.inspect_np3_slots(td)[0]['valid'])
+            result = gui.Api().convert_cloud_np3('builtin:filmic', td, 1, 'Filmic')
+            self.assertTrue(result['ok'], result)
+            data = bytearray(Path(result['file']).read_bytes())
+            path.write_bytes(data)
+            self.assertTrue(card.inspect_np3_slots(td)[0]['valid'])
+            data[600] ^= 1
+            path.write_bytes(data)
+            self.assertFalse(card.inspect_np3_slots(td)[0]['valid'])
+
     def test_empty_folder(self):
         with tempfile.TemporaryDirectory() as td:
             slots = card.inspect_np3_slots(Path(td))
@@ -268,8 +286,11 @@ class GuiCloudNp3Test(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertTrue(all(not s['exists'] for s in d1['np3_slots']))
             self.assertFalse(api.delete_cloud_np3_slot(str(root), 0)['ok'])
+            self.assertEqual(api.delete_cloud_np3_slot(str(root), 0)['key'], 'delete_failed')
             self.assertFalse(api.delete_cloud_np3_slot('', 1)['ok'])
+            self.assertEqual(api.delete_cloud_np3_slot('', 1)['key'], 'need_folder')
             self.assertFalse(api.delete_cloud_np3_slot(str(root / 'missing'), 1)['ok'])
+            self.assertEqual(api.delete_cloud_np3_slot(str(root / 'missing'), 1)['key'], 'need_folder')
 
     def test_delete_cloud_np3_slot_sequential_legacy_surfacing(self):
         with tempfile.TemporaryDirectory() as td:

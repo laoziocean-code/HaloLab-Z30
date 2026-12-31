@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """HaloLab 5 GHz STA settings page (PAGE_INDEX = 1010, 4 clean rows)."""
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Unit and Unicorn byte-parity tests for the 18-badge, 8-position film-camera brand watermark."""
 import hashlib
 import struct

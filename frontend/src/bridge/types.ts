@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 // Copyright (c) 2026 Wonder Lantern Z30 contributors
 // https://github.com/WonderLantern/wonder-lantern-z30
 /* API shapes, transcribed from src/wl_builder/app.py (the live backend).
@@ -41,6 +41,8 @@ export interface Settings {
   language: 'auto' | 'zh' | 'en';
   /** Persisted theme choice; 'auto' follows the system preference. */
   theme: 'auto' | 'light' | 'dark';
+  /** Ask before deleting a slot on the card; the backend always sends it, a missing key reads as true. */
+  confirm_delete: boolean;
 }
 
 export interface BuildOk {

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Film-style date stamp drawn on the planes just before the stock JPEG encoder.
@@ -34,7 +34,7 @@ DATE_OFFSET = 0x2624
 # from the same info block, and 0x101D5F74 latches it with the shot time.
 ORIENTATION_OFFSET = 0x2615
 COLOR_FIELD = 8     # menu state: +0 mode, +4 settings handle, +8 style (color | glow flag)
-CACHE_INVALIDATE = 0x10204B48
+CACHE_CLEAN_INVALIDATE = 0x10204B7C
 CACHE_CLEAN = 0x10204B0C
 
 F_YB, F_CB, F_YS, F_CS, F_FMT, F_X0, F_Y0, F_TW, F_TH = 0, 4, 8, 12, 16, 20, 24, 28, 32
@@ -285,8 +285,8 @@ def _draw(table, get=None, cam_frame_offset=None):
         # Sampling step and the grid position of the first pixel's centre.
         + c('r0', host.SCALE_DIVISOR << 16) + f'udiv r0,r0,r8;str r0,[r11,#{F_STEP}];'
         f'ldr r1,[r11,#{F_PAD}];lsls r1,r1,#16;rsb r1,r1,r0,lsr #1;str r1,[r11,#{F_G0}];'
-        # Hardware wrote these planes, so drop stale lines before the CPU dirties any.
-        + c('r0', CACHE_INVALIDATE | 1) + 'bl stamp_rows;'
+        # The stamp shares its first and last cache lines with neighbouring pixels.
+        + c('r0', CACHE_CLEAN_INVALIDATE | 1) + 'bl stamp_rows;'
         # Planes that already carry this stamp are left alone: probe one row first (skip on white frame dark ink).
         f'ldr r0,[r11,#{F_FRAME}];cmp r0,#0;bne draw_all;'
         f'movs r0,#0;str r0,[r11,#{F_SEEN}];str r0,[r11,#{F_MISS}];movs r0,#1;str r0,[r11,#{F_PROBE}];'

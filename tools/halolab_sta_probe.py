@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """PC-side probe for HaloLab Z30 5 GHz STA service (UDP 15742 beacon + TCP 15741 commands)."""
 import argparse

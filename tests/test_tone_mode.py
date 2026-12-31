@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Unit tests and Unicorn emulation for the Tone mode (SDR / HLG / N-Log) feature."""
@@ -7,9 +7,10 @@ import struct
 import unittest
 from pathlib import Path
 
-from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB
+from unicorn import Uc, UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_THUMB
 from unicorn.arm_const import (
     UC_ARM_REG_LR,
+    UC_ARM_REG_PC,
     UC_ARM_REG_R0,
     UC_ARM_REG_R1,
     UC_ARM_REG_R2,
@@ -59,6 +60,11 @@ class ToneModeBuildTest(unittest.TestCase):
         for label in tone_mode_ui.LABELS:
             self.assertTrue(label.isascii())
 
+    def test_flash_restores_tone_outside_the_mipu_hooks(self):
+        _, report = build(self.eg, ['tone-mode'], card=False, menu_tab=True)
+        self.assertIn('imu_hook', report['features'])
+        self.assertLess(report['features']['tone_mode']['last_sel_offset'], tone_mode_ui.PAGE.state_bytes)
+
     def test_nlog_trial_mutual_exclusion(self):
         with self.assertRaises(ValueError):
             build(
@@ -100,11 +106,10 @@ class ToneModeBuildTest(unittest.TestCase):
         video_members = r1['features']['menu_framework']['category_pages']['video']['members']
         self.assertIn('tonemode', video_members)
 
-        # Relocating from LINK_BASE -> SIM_BASE shifts hook targets and state cell cleanly
+        # Only code relocates. The runtime selector lives in menu RAM even on flash.
         delta = SIM_BASE - card.LINK_BASE
-        self.assertEqual(
-            int(p2.features['tone_mode']['last_sel'], 16) - int(p1.features['tone_mode']['last_sel'], 16), delta
-        )
+        for p in (p1, p2):
+            self.assertEqual(p.features['tone_mode']['last_sel_offset'], 12)
         self.assertEqual(
             int(p2.features['tone_mode']['job_prep'], 16) - int(p1.features['tone_mode']['job_prep'], 16), delta
         )
@@ -131,6 +136,7 @@ class ToneModeUnicornTest(unittest.TestCase):
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
         uc.mem_map(SIM_BASE, self.tail_end - SIM_BASE)
         uc.mem_write(SIM_BASE, self.tail)
+        uc.mem_map(tone_mode.SHOOT_MOVIE & ~4095, 4096)
         uc.mem_map(tone_mode.MOVIE_MODE_RAM & ~0xFFF, 0x2000)
         uc.mem_map(0x10139000, 0x2000)
         uc.mem_map(0x101C0000, 0x2000)
@@ -143,7 +149,8 @@ class ToneModeUnicornTest(unittest.TestCase):
         return uc
 
     def _run_hook1(self, uc, movie_mode, choice, state_valid=True, job0_valid=True):
-        uc.mem_write(tone_mode.MOVIE_MODE_RAM, struct.pack('<I', movie_mode))
+        uc.mem_write(tone_mode.SHOOT_MOVIE, bytes([movie_mode == 2]))
+        uc.mem_write(tone_mode.MOVIE_MODE_RAM, struct.pack('<I', 2 if movie_mode == 1 else movie_mode))
         uc.mem_write(STATE_ADDR, struct.pack('<I', choice))
         # tonemode_get is inside the tail; stub it directly to return STATE_ADDR or 0
         # and flush Unicorn's TB cache after rewriting instructions at the same address.
@@ -158,7 +165,6 @@ class ToneModeUnicornTest(unittest.TestCase):
         out_ptr = JOB0_ADDR + 0x200
         uc.mem_write(OBJ_ADDR, struct.pack('<I', JOB0_ADDR if job0_valid else 0))
         uc.mem_write(OBJ_ADDR + 0x20, struct.pack('<I', out_ptr))
-        uc.mem_write(JOB0_ADDR + 0x7B, b'\x00')
         uc.reg_write(UC_ARM_REG_SP, STACK)
         uc.reg_write(UC_ARM_REG_LR, 0x100A8001)
         uc.reg_write(UC_ARM_REG_R0, OBJ_ADDR)
@@ -178,7 +184,8 @@ class ToneModeUnicornTest(unittest.TestCase):
         return uc.mem_read(JOB0_ADDR + 0x7B, 1)[0]
 
     def _run_hook2(self, uc, movie_mode, choice, state_valid=True, init_flags=0x0502):
-        uc.mem_write(tone_mode.MOVIE_MODE_RAM, struct.pack('<I', movie_mode))
+        uc.mem_write(tone_mode.SHOOT_MOVIE, bytes([movie_mode == 2]))
+        uc.mem_write(tone_mode.MOVIE_MODE_RAM, struct.pack('<I', 2 if movie_mode == 1 else movie_mode))
         uc.mem_write(STATE_ADDR, struct.pack('<I', choice))
         getter = int(self.info['tonemode_get'], 16) & ~1
         if state_valid:
@@ -207,8 +214,19 @@ class ToneModeUnicornTest(unittest.TestCase):
         self.assertEqual(uc.reg_read(UC_ARM_REG_LR), 0x101C0001)
         ctx8 = uc.mem_read(CTX_ADDR + 8, 1)[0]
         flags = struct.unpack('<H', uc.mem_read(OBJ_ADDR + 0x14, 2))[0]
-        last_sel = struct.unpack('<I', uc.mem_read(int(self.info['last_sel'], 16), 4))[0]
+        last_sel = struct.unpack('<I', uc.mem_read(STATE_ADDR + self.info['last_sel_offset'], 4))[0]
         return ctx8, flags, last_sel
+
+    def test_exit_movie_clears_reused_job_and_rebuilds_sdr_once(self):
+        for choice in (1, 2):
+            uc = self._new_uc()
+            self.assertEqual(self._run_hook1(uc, 2, choice), 1)
+            self.assertEqual(self._run_hook2(uc, 2, choice), (3 - choice, 1, 3 - choice))
+            self.assertEqual(self._run_hook1(uc, 1, choice), 0)
+            self.assertEqual(self._run_hook2(uc, 1, choice), (0, 1, 0))
+            self.assertEqual(self._run_hook2(uc, 1, choice), (9, 0x0502, 0))
+            self.assertEqual(self._run_hook1(uc, 2, choice), 1)
+            self.assertEqual(self._run_hook1(uc, 2, 0), 0)
 
     def test_hook1_and_hook2_transitions(self):
         uc = self._new_uc()
@@ -221,18 +239,18 @@ class ToneModeUnicornTest(unittest.TestCase):
         # Movie mode, SDR with last_sel == 0: 100% stock untouched
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=0), 0)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=0), (9, 0x0502, 0))
-        # Movie mode, HLG (UI 1 -> MIPU selector 2): edge triggers ONE rebuild, steady state keeps stock flags
+        # Movie mode, HLG (UI 1 -> MIPU selector 2): forces full rebuild every call (matching upstream 4b71619 / v10b)
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=1), 1)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0001, 2))
-        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0502, 2))
-        # Movie mode, N-Log (UI 2 -> MIPU selector 1): edge triggers ONE rebuild, steady state keeps stock flags
+        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=1), (2, 0x0001, 2))
+        # Movie mode, N-Log (UI 2 -> MIPU selector 1): forces full rebuild every call (matching upstream 4b71619 / v9)
         self.assertEqual(self._run_hook1(uc, movie_mode=2, choice=2), 1)
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
-        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0502, 1))
-        # Switch from movie N-Log back to photo mode: clears [ctx+8]=0, last_sel=0 while leaving
-        # [r4+0x14..0x15] untouched so stock photo ping-pong bank scheduling is never corrupted.
+        self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=2), (1, 0x0001, 1))
+        # Switch from movie N-Log back to photo mode: clears [ctx+8]=0, last_sel=0 and triggers
+        # ONE clean rebuild so stale N-Log tables are replaced with stock SDR tables immediately.
         self.assertEqual(self._run_hook1(uc, movie_mode=1, choice=2), 0)
-        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (0, 0x0502, 0))
+        self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (0, 0x0001, 0))
         # Subsequent photo mode call with last_sel == 0: 100% stock untouched
         self.assertEqual(self._run_hook2(uc, movie_mode=1, choice=2), (9, 0x0502, 0))
         # Return to movie mode with N-Log still selected: re-applies selector 1 with ONE rebuild
@@ -242,3 +260,78 @@ class ToneModeUnicornTest(unittest.TestCase):
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=0), (0, 0x0001, 0))
         # Subsequent SDR call: stock untouched again
         self.assertEqual(self._run_hook2(uc, movie_mode=2, choice=0), (9, 0x0502, 0))
+
+    def test_pc_guard_locks_independent_standard_and_restores_on_sdr(self):
+        uc = self._new_uc()
+        # Map UI readiness & property service pages
+        for addr in (tone_mode.MS_CLOCK, tone_mode.VG_UI_PHASE, tone_mode.VG_VIEW_KIND,
+                     tone_mode.AF_WORKING, tone_mode.PROP_GET):
+            page = addr & ~0xFFF
+            try:
+                uc.mem_map(page, 0x2000)
+            except Exception:
+                pass
+        props = {0x0526: 0, 0x0C20: 1, 0x0C1F: 4}  # Photo=AUTO, Movie=Same-as-photo, old MoviePC=MONO
+        set_log = []
+
+        def on_prop(u, address, size, user_data):
+            key = u.reg_read(UC_ARM_REG_R0)
+            if address == tone_mode.PROP_GET:
+                u.reg_write(UC_ARM_REG_R0, props.get(key, 0))
+            else:
+                val = u.reg_read(UC_ARM_REG_R1)
+                props[key] = val
+                set_log.append((key, val))
+                u.reg_write(UC_ARM_REG_R0, 1)
+            u.reg_write(UC_ARM_REG_PC, u.reg_read(UC_ARM_REG_LR))
+
+        uc.hook_add(UC_HOOK_CODE, on_prop, begin=tone_mode.PROP_GET, end=tone_mode.PROP_GET)
+        uc.hook_add(UC_HOOK_CODE, on_prop, begin=tone_mode.PROP_SET, end=tone_mode.PROP_SET)
+
+        getter = int(self.info['tonemode_get'], 16) & ~1
+        stub = struct.pack('<HH', 0x4800, 0x4770) + struct.pack('<I', STATE_ADDR)
+        uc.mem_write(getter, stub)
+        uc.ctl_remove_cache(getter, getter + 8)
+
+        ret_sentinel = 0x10139F00
+        uc.mem_write(ret_sentinel, b'\x70\x47')
+        uc.mem_write(tone_mode.MS_CLOCK, struct.pack('<I', 5000))
+        uc.mem_write(tone_mode.VG_UI_PHASE, b'\x01')
+        uc.mem_write(tone_mode.VG_VIEW_KIND, b'\x00')
+        uc.mem_write(tone_mode.AF_WORKING, struct.pack('<I', 0))
+
+        def run_guard(movie_mode, choice):
+            uc.mem_write(tone_mode.SHOOT_MOVIE, bytes([movie_mode == 2]))
+            uc.mem_write(tone_mode.MOVIE_MODE_RAM, struct.pack('<I', 2 if movie_mode == 2 else 1))
+            uc.mem_write(STATE_ADDR, struct.pack('<I', choice))
+            uc.reg_write(UC_ARM_REG_SP, STACK)
+            uc.reg_write(UC_ARM_REG_LR, ret_sentinel | 1)
+            uc.emu_start(int(self.info['pc_guard'], 16), ret_sentinel)
+
+        # Photo mode with N-Log selected: never touches Movie PC or Photo PC
+        run_guard(movie_mode=1, choice=2)
+        self.assertEqual(set_log, [])
+        self.assertEqual(props[0x0526], 0)
+
+        # Movie mode with N-Log selected: saves (0x0C20=1, 0x0C1F=4), forces 0x0C20=0 & 0x0C1F=1
+        run_guard(movie_mode=2, choice=2)
+        self.assertEqual(props[0x0C20], 0)
+        self.assertEqual(props[0x0C1F], 1)
+        self.assertEqual(props[0x0526], 0)  # Photo PC untouched!
+        self.assertEqual(set_log, [(0x0C20, 0), (0x0C1F, 1)])
+        saved_word = struct.unpack('<I', uc.mem_read(STATE_ADDR + self.info['saved_pc_offset'], 4))[0]
+        self.assertEqual(saved_word, 1 | (1 << 8) | (4 << 16))
+
+        # Second tick while locked: zero redundant writes
+        set_log.clear()
+        run_guard(movie_mode=2, choice=2)
+        self.assertEqual(set_log, [])
+
+        # Return to SDR: restores exact original (0x0C1F=4, 0x0C20=1) and clears saved_pc
+        run_guard(movie_mode=2, choice=0)
+        self.assertEqual(props[0x0C1F], 4)
+        self.assertEqual(props[0x0C20], 1)
+        self.assertEqual(props[0x0526], 0)
+        self.assertEqual(set_log, [(0x0C1F, 4), (0x0C20, 1)])
+        saved_word = struct.unpack('<I', uc.mem_read(STATE_ADDR + self.info['saved_pc_offset'], 4))[0]
+        self.assertEqual(saved_word, 0)

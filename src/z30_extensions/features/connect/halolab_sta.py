@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """HaloLab Z30 5 GHz Wi-Fi STA high-speed TCP/UDP service loader & env binding."""
 
@@ -23,6 +23,8 @@ ENT_PARAM_GET = 11
 ENT_PARAM_SET = 12
 ENT_IMENU_GET = 13
 ENT_IMENU_SET = 14
+ENT_SLOT_OP = 15
+ENT_MODELOOK_GET = 16
 
 # Offsets in struct sta_state
 OFF_ON_EVENT = 0
@@ -162,6 +164,8 @@ ENV_FIELDS = (
     'fn_cam_apply', 'fn_cam_pause', 'fn_live_photo_save', 'fn_tonemode_save',
     'fn_pose_get', 'fn_pose_save', 'fn_imenu_state', 'fn_imenu_save', 'fn_imenu_save1',
     'fn_sound_get', 'fn_half_select', 'fn_sound_save',
+    'fn_modelook_get', 'fn_modelook_save', 'fn_modelook_apply',
+    'fn_np3_get', 'fn_np3_preview',
 )
 
 
@@ -240,6 +244,11 @@ def add(plan, *, build_tag='dev', resident_id=0):
         fn_sound_get=0,
         fn_half_select=0,
         fn_sound_save=0,
+        fn_modelook_get=0,
+        fn_modelook_save=0,
+        fn_modelook_apply=0,
+        fn_np3_get=0,
+        fn_np3_preview=0,
     )
     plan.put(env_addr, pack_env(env_vals))
     plan.halolab_sta_env_addr = env_addr
@@ -271,6 +280,8 @@ def add(plan, *, build_tag='dev', resident_id=0):
         ('param_set', ENT_PARAM_SET),
         ('imenu_get', ENT_IMENU_GET),
         ('imenu_set', ENT_IMENU_SET),
+        ('slot_op', ENT_SLOT_OP),
+        ('modelook_get', ENT_MODELOOK_GET),
     ):
         pstub = plan.alloc(bytes(64))
         pasm = (
@@ -374,6 +385,18 @@ def bind_reload_fns(plan):
     vals['fn_sound_get'] = (int(snd_ensure, 16) | 1) if snd_ensure else 0
     vals['fn_half_select'] = (int(snd_fns['half_select'], 16) | 1) if 'half_select' in snd_fns else 0
     vals['fn_sound_save'] = (int(snd_fns['save_settings'], 16) | 1) if 'save_settings' in snd_fns else 0
+    ml_ctrl = plan.features.get('mode_look_memory_control') or {}
+    ml_fns = ml_ctrl.get('functions') or {}
+    ml_feat = plan.features.get('mode_look_memory') or {}
+    vals['fn_modelook_get'] = (int(ml_fns['modelook_get'], 16) | 1) if 'modelook_get' in ml_fns else 0
+    vals['fn_modelook_save'] = (int(ml_fns['modelook_save'], 16) | 1) if 'modelook_save' in ml_fns else 0
+    vals['fn_modelook_apply'] = (int(ml_feat['apply_mode'], 16) | 1) if 'apply_mode' in ml_feat else 0
+    np3_ctrl = plan.features.get('cloud_np3_control') or {}
+    np3_fns = np3_ctrl.get('functions') or {}
+    vals['fn_np3_get'] = (int(np3_fns['np3_get'], 16) | 1) if 'np3_get' in np3_fns else 0
+    np3_feat = plan.features.get('cloud_np3') or {}
+    np3_core = np3_feat.get('core')
+    vals['fn_np3_preview'] = ((int(np3_core, 16) & ~1) + 5) if np3_core else 0
     plan.put(env_addr, pack_env(vals))
     plan.features['halolab_sta']['live_reload'] = {
         k: bool(vals[v])

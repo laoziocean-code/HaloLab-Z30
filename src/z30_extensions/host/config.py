@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-# See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
+# See LICENSE and THIRD_PARTY_NOTICES.md.
 """Host reader/writer for the unified camera settings file (Z30/WL.CFG).
 
 Binary layout (little-endian):
@@ -34,6 +34,19 @@ BUF_BYTES = 1600  # >= MAX_BYTES + 1, 64-byte aligned
 
 KNOWN_TAGS = {
     0x31534C57: 'shutter-sound',
+    0x32534C57: 'soft-focus',
+    0x314B4C57: 'skin-soften',
+    0x32464C57: 'face-v2',
+    0x32424C57: 'bird-v1',
+    0x33424C57: 'bird-v1 (Flow)',
+    0x31414257: 'bird-v1 (AF area)',
+    0x31544157: 'af-tracker',
+    0x31444957: 'iso-double-click',
+    0x314C564C: 'level-type-a',
+    0x3150454E: 'net-priority',
+    0x314D4E52: 'red-night',
+    0x31534443: 'custom-disp',
+    0x474C4C57: 'diagnostics',
     0x32414C57: 'aspect-profiles',
     0x33475957: 'gyro-evr',
     0x314E4C57: 'nef-menu',
@@ -65,7 +78,18 @@ KNOWN_TAGS = {
     0x314A4C57: 'af-jump-confirm',
     0x31514857: 'oversampled-1080p',
     0x314D5457: 'tone-mode',
+    0x304C4D57: 'mode-look-memory (WML0)',
+    0x314C4D57: 'mode-look-memory (WML1)',
+    0x324C4D57: 'mode-look-memory (WML2)',
+    0x30434D57: 'mode-look-memory (WMC0)',
+    0x31504D57: 'mode-look-memory (U1 profile)',
+    0x32504D57: 'mode-look-memory (U2 profile)',
+    0x33504D57: 'mode-look-memory (U3 profile)',
     0x31434648: 'halolab-fn-scene',
+    0x304C4D57: 'mode-look-memory (WML0)',
+    0x314C4D57: 'mode-look-memory (WML1)',
+    0x324C4D57: 'mode-look-memory (WML2)',
+    0x30434D57: 'mode-look-memory (WMC0)',
 }
 
 

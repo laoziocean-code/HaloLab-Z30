@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 */
+/* Copyright (c) 2026 HaloLab Z30 contributors */
 /* Camera Profile Manager payload: one flat position-independent blob, entry at offset 0. */
 ENTRY(camera_profile_entry)
 SECTIONS

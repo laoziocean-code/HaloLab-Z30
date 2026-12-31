@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """AF jump confirm page: OFF / ON / Compare (OFF by default), a row of the Photo category (a root
@@ -15,7 +15,8 @@ from ..menu.page import ListPage, Pick, Save, own_slots
 PAGE_INDEX = 999   # 998 track recovery
 LABELS = ('OFF', 'ON', 'Compare')
 MAGIC = 0x314A4C57  # WLJ1
-STATE_BYTES = 76   # struct state
+EDGE = 76          # physical half-press change pending for the AF task
+STATE_BYTES = 80   # struct state
 PAGE = ListPage('jumpcf', PAGE_INDEX, 'AF jump confirm', [Pick('AF jump confirm', LABELS)], direct=True,
                 slots=own_slots('jumpcf'), save=Save(MAGIC, 'WL-JUMP.CFG'), state_bytes=STATE_BYTES)
 

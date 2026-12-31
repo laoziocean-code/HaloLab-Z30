@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  * https://github.com/WonderLantern/wonder-lantern-z30 */
 /* Our face detector next to the stock one: dsp_inject.c calls these when built with -DFUSE. */
@@ -30,8 +30,15 @@ enum { F_OFF, F_WATCH, F_ADD };          /* F_MODE (host): nothing, work out onl
 
 struct seen { uint32_t base, w, h, id; };       /* a frame; id: of a test picture, 0 for the camera's own */
 
+#ifdef BIRD_BUILTIN
+uint32_t fuse_prepare(volatile uint32_t *words, const void *model, const void *fusion, const void *chooser,
+                      const void *eye, void *shots);
+void fuse_cancel(void);
+uint32_t fuse_launch(void);
+#else
 uint32_t fuse_start(volatile uint32_t *words, const void *model, const void *fusion, const void *chooser,
                     const void *eye, void *shots);
+#endif
 void fuse_frame(const struct seen *f, uint32_t space);      /* the whole-frame command is about to go out */
 void fuse_reply(void);                                      /* the coprocessor has finished it */
 void fuse_collect(void);                                    /* before the next command: its candidates are still there */

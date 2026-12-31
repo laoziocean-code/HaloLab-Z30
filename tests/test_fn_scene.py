@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """End-to-end Unicorn verification for T1.4 Fn1/Fn2 Portrait Scene (WL.CFG 'HFC1' + fn_zebra wiring)."""
 import struct
@@ -67,6 +67,7 @@ class CardVm:
         for addr in (fz.GET, fz.SET, 0x101993DE):
             u.hook_add(UC_HOOK_CODE, self._prop_api, begin=addr, end=addr)
         u.hook_add(UC_HOOK_CODE, self._af_set, begin=fs.AF_AREA_SET, end=fs.AF_AREA_SET)
+        u.hook_add(UC_HOOK_CODE, self._photo_af_set, begin=fs.PHOTO_AF_AREA_SET, end=fs.PHOTO_AF_AREA_SET)
         u.hook_add(UC_HOOK_CODE, self._lv_refresh, begin=fs.LV_REFRESH, end=fs.LV_REFRESH)
         plut_core = int(report['features']['photo_lut']['core_address'], 16)
         u.hook_add(UC_HOOK_CODE, self._plut_preview, begin=plut_core + 16, end=plut_core + 16)
@@ -107,13 +108,24 @@ class CardVm:
 
     def _af_set(self, u, a, n, d):
         val = u.reg_read(UC_ARM_REG_R0)
-        self.af_calls.append(val)
+        self.af_calls.append(('movie', val))
         base, sub = divmod(val, 100)
         self.props[0x0C2B] = base
         if base == 6:
             self.props[0x0C3D] = sub
         elif base == 4:
             self.props[0x0C3C] = sub
+        self.ret(0)
+
+    def _photo_af_set(self, u, a, n, d):
+        val = u.reg_read(UC_ARM_REG_R0)
+        self.af_calls.append(('photo', val))
+        base, sub = divmod(val, 100)
+        self.props[0x056D] = base
+        if base == 6:
+            self.props[0x058C] = sub
+        elif base == 4:
+            self.props[0x058B] = sub
         self.ret(0)
 
     def _lv_refresh(self, u, a, n, d):
@@ -220,7 +232,7 @@ class FnSceneEndToEndTest(unittest.TestCase):
         # 2. Fresh reboot VM: fn_key_shadow recognizes Fn1 -> SCENE_PSEUDO (0x63) from WL.CFG!
         vm2 = CardVm(
             self.stock, self.plan, self.report, files,
-            {0x1141: 0, 0x0C2B: 2, 0x0C3C: 0, 0x0C3D: 0},  # Single-point AF (200) before toggle
+            {0x1141: 0, 0x056C: 1, 0x056D: 1, 0x058B: 0, 0x058C: 0},  # Photo AF-S + Single-point AF (100) before toggle
         )
         self.assertEqual(vm2.call(int(fz_fns['fn_key_shadow'], 16), (0x1141,)), fs.SCENE_PSEUDO)
         self.assertEqual(vm2.call(int(fz_fns['fn_key_shadow'], 16), (0x1144,)), 0)
@@ -235,19 +247,22 @@ class FnSceneEndToEndTest(unittest.TestCase):
         vm2.set(soft_off, 1)
         vm2.set(soft_off + sfu.LEVEL_FIELD, 0)
 
-        # 3. First press of Fn1 (fn_take(1)): activates custom Portrait Scene recipe.
+        # 3. First press of Fn1 (fn_take(1)): activates custom Portrait Scene recipe (Photo AF-C + 601!).
         self.assertEqual(vm2.call(int(fz_fns['fn_take'], 16), (1,)), 1)
         self.assertEqual((vm2.word(plut_off), vm2.word(plut_off + plu.STRENGTH)), (24, 5))
-        self.assertEqual(vm2.af_calls[-1], 601)
+        self.assertEqual(vm2.props[0x056C], 2)  # AF-C
+        self.assertEqual(vm2.af_calls[-1], ('photo', 601))
+        self.assertEqual((vm2.props[0x056D], vm2.props[0x058C]), (6, 1))
         self.assertEqual(vm2.word(skin_off), 2)
         self.assertEqual((vm2.word(soft_off), vm2.word(soft_off + sfu.LEVEL_FIELD)), (2, 1))  # soft=5 -> Black(2) Mid(1)
         self.assertEqual(len(vm2.lv_calls), 1)
         self.assertEqual(vm2.preview_calls[-1][1], 24)
 
-        # 4. Second press of Fn1: restores exact pre-toggle snapshot.
+        # 4. Second press of Fn1: restores exact pre-toggle snapshot (AF-S + Single-point AF 100!).
         self.assertEqual(vm2.call(int(fz_fns['fn_take'], 16), (1,)), 1)
         self.assertEqual((vm2.word(plut_off), vm2.word(plut_off + plu.STRENGTH)), (3, 1))
-        self.assertEqual(vm2.af_calls[-1], 200)
+        self.assertEqual(vm2.props[0x056C], 1)  # restored AF-S
+        self.assertEqual(vm2.af_calls[-1], ('photo', 100))
         self.assertEqual(vm2.word(skin_off), 0)
         self.assertEqual((vm2.word(soft_off), vm2.word(soft_off + sfu.LEVEL_FIELD)), (1, 0))
         self.assertEqual(len(vm2.lv_calls), 2)
@@ -258,6 +273,28 @@ class FnSceneEndToEndTest(unittest.TestCase):
         vm2.call(int(fz_fns['fn_clear'], 16), (1,))
         self.assertEqual(vm2.call(int(fz_fns['fn_key_shadow'], 16), (0x1141,)), 0)
         self.assertEqual(unpack_config(files[CFG_CAMERA_PATH])[fs.TAG][3], 0)
+
+    def test_dirty_af_word1_auto_sanitizes_to_601(self):
+        fz_feat = self.report['features']['fn_zebra']
+        fz_fns = fz_feat['functions']
+        sc = self.report['features']['fn_scene_control']
+        sc_fns = sc['functions']
+        sc_state = int(sc['state'], 16)
+
+        files = {}
+        vm = CardVm(self.stock, self.plan, self.report, files, {0x1144: 0, 0x056C: 1, 0x056D: 1, 0x058B: 0, 0x058C: 0})
+        # Reproduce real-camera dirty HFC1 record: w1 = 0x01014100 (af_base=0, af_sub=65 -> invalid 65)
+        w0 = 9 | (3 << 8) | (1 << 16) | (1 << 24)
+        dirty_w1 = 0x01014100
+        vm.u.mem_write(sc_state, struct.pack('<4I', w0, dirty_w1, 1, 2))
+        self.assertEqual(vm.call(int(sc_fns['save'], 16)), 1)
+
+        vm2 = CardVm(self.stock, self.plan, self.report, files, {0x1144: 0, 0x056C: 1, 0x056D: 1, 0x058B: 0, 0x058C: 0})
+        self.assertEqual(vm2.call(int(fz_fns['fn_take'], 16), (2,)), 1)
+        self.assertEqual(vm2.props[0x056C], 2)  # AF-C
+        self.assertEqual(vm2.af_calls[-1], ('photo', 601))
+        self.assertEqual(vm2.props[0x056D], 6)
+        self.assertEqual(vm2.props[0x058C], 1)
 
 
 if __name__ == '__main__':

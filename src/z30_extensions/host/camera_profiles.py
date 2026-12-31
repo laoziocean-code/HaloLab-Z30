@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Host schema, 32-cloud + 32-film (64 total) virtual camera library, and WL-CAMS.CFG codec (v5).
@@ -395,7 +395,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=5, lut_strength=1, skin_level=1, soft_style=1, soft_level=0, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
         frame_mode=1, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
-        shutter_en=1, shutter_idx=3, lut_hint='film/sp_pro_400h.cube',
+        shutter_en=1, shutter_idx=3, lut_hint='film/hl_portrait_window_light.cube',
     ),
     CameraProfile(
         id=37, slug='proneg-hi', name='ProNeg Hi', zh='质感高级人像',
@@ -414,7 +414,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=8, lut_strength=0, skin_level=1, soft_style=1, soft_level=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         vignette=1, frame_mode=2, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
-        shutter_en=1, shutter_idx=2, lut_hint='film/sp_portra_800.cube',
+        shutter_en=1, shutter_idx=2, lut_hint='film/fl_negative_new_kodak_portra_800_baba46.cube',
     ),
 
     # --- Group 2 (40..47, LUT09..16): 经典胶片 ---
@@ -423,14 +423,14 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=9, lut_strength=1, skin_level=1, halation=1,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         frame_mode=1, wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
-        shutter_en=1, shutter_idx=2, lut_hint='film/sp_portra_400.cube',
+        shutter_en=1, shutter_idx=2, lut_hint='zip:kodak-portra-400.cube',
     ),
     CameraProfile(
         id=41, slug='gold-200', name='Gold 200', zh='柯达暖阳金 200',
         lut_slot=10, lut_strength=0, halation=2,
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[1],
         vignette=1, leak_mode=1, frame_mode=3, wm_style=WM_STYLE_KODAK_RED, default_wm_style=WM_STYLE_KODAK_RED,
-        shutter_en=1, shutter_idx=1, lut_hint='film/sp_gold_200.cube',
+        shutter_en=1, shutter_idx=1, lut_hint='zip:kodak-gold-200.cube',
     ),
     CameraProfile(
         id=42, slug='fuji-cc', name='Classic Chrome', zh='富士经典正片',
@@ -444,7 +444,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=12, lut_strength=0, aspect_idx=1, halation=1,  # 4:3
         grain_style=1, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         leak_mode=1, frame_mode=3, wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
-        shutter_en=1, shutter_idx=3, lut_hint='film/sp_c200.cube',
+        shutter_en=1, shutter_idx=3, lut_hint='zip:fuji-ra.cube',
     ),
     CameraProfile(
         id=44, slug='superia-400', name='Superia 400', zh='富士街头负片',
@@ -480,19 +480,19 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=48, slug='ektar-100', name='Ektar 100', zh='鲜艳风光 Ektar',
         lut_slot=17, lut_strength=0, vignette=1, frame_mode=4,
         wm_style=WM_STYLE_KODAK, default_wm_style=WM_STYLE_KODAK,
-        shutter_en=1, shutter_idx=2, lut_hint='film/sp_ektar_100.cube',
+        shutter_en=1, shutter_idx=2, lut_hint='film/fl_negative_color_kodak_ektar_100_970540.cube',
     ),
     CameraProfile(
         id=49, slug='velvia-100', name='Velvia 100', zh='浓郁山海正片',
         lut_slot=18, lut_strength=0, frame_mode=2,
         wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
-        shutter_en=1, shutter_idx=0, lut_hint='film/sp_velvia_100.cube',
+        shutter_en=1, shutter_idx=0, lut_hint='film/fl_fujixtransiii_fuji_xtrans_iii_velvia_96909c.cube',
     ),
     CameraProfile(
         id=50, slug='provia-100f', name='Provia 100F', zh='通透旅行标准',
         lut_slot=19, lut_strength=0, vignette=1, frame_mode=4,
         wm_style=WM_STYLE_FUJI, default_wm_style=WM_STYLE_FUJI,
-        shutter_en=1, shutter_idx=0, lut_hint='film/sp_provia_100f.cube',
+        shutter_en=1, shutter_idx=0, lut_hint='film/fl_colorslide_fuji_provia_100f_539b03.cube',
     ),
     CameraProfile(
         id=51, slug='ektachrome-vs', name='Ektachrome VS', zh='湛蓝晴空海岛',
@@ -517,7 +517,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=54, slug='cinema-amber', name='Cinema Amber', zh='秋日金黄琥珀',
         lut_slot=23, lut_strength=1, soft_style=2, soft_level=0, halation=2,
         leak_mode=1, frame_mode=2, wm_style=WM_STYLE_HASSY, default_wm_style=WM_STYLE_HASSY,
-        shutter_en=1, shutter_idx=4, lut_hint='film/slay_slay_m01_mamber_f99bf2.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='film/hl_portrait_golden_sunset.cube',
     ),
     CameraProfile(
         id=55, slug='superia-1600', name='Superia 1600', zh='理光夜街快拍',
@@ -533,27 +533,27 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         lut_slot=25, lut_strength=0, aspect_idx=4, soft_style=2, soft_level=0, halation=2,  # 2.35:1
         grain_style=4, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         vignette=1, frame_mode=2, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
-        shutter_en=1, shutter_idx=4, lut_hint='film/sp_v3_250d.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='zip:fuji-nn.cube',
     ),
     CameraProfile(
         id=57, slug='v3-500t', name='Vision3 500T', zh='钨丝夜景 500T',
         lut_slot=26, lut_strength=0, aspect_idx=5, soft_style=2, soft_level=0, halation=3,  # 2.39:1
         grain_style=4, grain_strength_code=GRAIN_CODE_BY_STRENGTH[3],
         vignette=1, leak_mode=2, frame_mode=4, wm_style=WM_STYLE_KODAK_RED, default_wm_style=WM_STYLE_KODAK_RED,
-        shutter_en=1, shutter_idx=4, lut_hint='film/sp_v3_500t.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='zip:kodak-5219t.cube',
     ),
     CameraProfile(
         id=58, slug='xpan-cinema', name='XPAN Cinema', zh='哈苏宽幅电影',
         lut_slot=27, lut_strength=1, aspect_idx=6, halation=2,  # 65:24 XPAN
         grain_style=4, grain_strength_code=GRAIN_CODE_BY_STRENGTH[2],
         vignette=1, frame_mode=2, wm_style=WM_STYLE_HASSY, default_wm_style=WM_STYLE_HASSY,
-        shutter_en=1, shutter_idx=4, lut_hint='film/gtg_gtg_color_science_v2_aec781.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='film/hl_portrait_hk_vintage.cube',
     ),
     CameraProfile(
         id=59, slug='slay-neon', name='Neon Night', zh='赛博霓虹暗夜',
         lut_slot=28, lut_strength=1, aspect_idx=5, soft_style=2, soft_level=1, halation=3,  # 2.39:1
         vignette=1, frame_mode=2, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
-        shutter_en=1, shutter_idx=4, lut_hint='film/slay_slay_m03_mneon_f56c33.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='film/hl_portrait_night_flash.cube',
     ),
     CameraProfile(
         id=60, slug='slay-fade', name='Vintage Fade', zh='文艺褪色电影',
@@ -566,7 +566,7 @@ FILM_PROFILES: tuple[CameraProfile, ...] = (
         id=61, slug='cinema-gtg', name='Cinema GTG', zh='好莱坞大银幕',
         lut_slot=30, lut_strength=1, aspect_idx=5, soft_style=2, soft_level=0, halation=2,  # 2.39:1
         vignette=1, frame_mode=2, wm_style=WM_STYLE_ARRI, default_wm_style=WM_STYLE_ARRI,
-        shutter_en=1, shutter_idx=4, lut_hint='film/gtg_gtg_color_science_805e1a.cube',
+        shutter_en=1, shutter_idx=4, lut_hint='zip:ricoh-gr3-n.cube',
     ),
     CameraProfile(
         id=62, slug='xpan-acros-bw', name='XPAN Acros BW', zh='精选黑白·XPAN',

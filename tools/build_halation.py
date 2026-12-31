@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Rebuild the halation payload from modules/halation (needs arm-none-eabi-gcc).
 
 Writes src/z30_extensions/features/photo/halation_payload.py, so normal

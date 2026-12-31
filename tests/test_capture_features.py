@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Pre-capture, Live Photo, Open gate and starlight together, as the full card preset builds them.
@@ -177,6 +177,21 @@ class CombinedTests(unittest.TestCase):
         self.tick(fx)
         self.assertEqual([s for s in fx.selected if s[0] == 'live'], [('live', 2)])
 
+    def test_off_racing_a_live_draw_delays_pre_capture(self):
+        fx = self.boot({})
+        self.tick(fx)
+        self.pick(fx, 'live', 1)
+        fx.selected.clear()
+        live = fx.state + self.features['live_photo_control']['state_offset']
+        fx.u.mem_write(live + precapture_ui.APPLYING, struct.pack('<I', 1))
+        self.pick(fx, 'precap', 2)
+        self.tick(fx)
+        self.assertEqual(fx.selected, [])
+        fx.u.mem_write(live + precapture_ui.APPLYING, bytes(4))
+        self.tick(fx)
+        self.tick(fx)
+        self.assertEqual(fx.selected, [('live', 0), ('pre', 2)])
+
     def test_live_photo_waits_for_a_running_burst(self):
         fx = self.boot({})
         fx.u.mem_write(self.pre['state'] + 4, struct.pack('<I', 2))        # queue.phase: SEALED, files draining
@@ -274,6 +289,9 @@ class CombinedTests(unittest.TestCase):
 class StarlightBesideTheOthers(star_tests.StarlightTest):
     """All starlight tests again in the combined card build, and its two rules for the others."""
     test_fn_assignment_and_reboot = None                 # its fixture has no card tail
+    # COMBINED has no portrait UI. Its stock graph path is covered by test_toggle_and_graph.
+    test_portrait_owns_graph_even_when_stock_widget_is_hidden = None
+    test_portrait_without_custom_disp_guards_stock_graph = None
 
     @classmethod
     def setUpClass(cls):

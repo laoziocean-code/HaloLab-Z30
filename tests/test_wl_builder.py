@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 import errno
@@ -56,7 +56,7 @@ def archive(sha, files, top=None, comment=None):
 
 
 GOOD_FILES = {'src/z30_extensions/__init__.py': '', 'src/z30_extensions/gui.py': 'X = 1\n',
-              'docs/big.md': 'not extracted', 'LICENSE': 'MIT'}
+              'docs/big.md': 'not extracted', 'LICENSE': 'WLCL 2.0'}
 
 
 class FakeResp(io.BytesIO):
@@ -264,7 +264,9 @@ class RepoTests(unittest.TestCase):
         self.assertEqual(loaded['refs']['releases'][0]['name'], 'v0.10.0')
 
     def test_download_extracts_src_and_stamps_version(self):
-        zipped = archive(SHA_A, GOOD_FILES)
+        notices = {'NOTICE': 'Scope', 'licenses/Wonder-Lantern-Z30-MIT.txt': 'MIT',
+                   'THIRD_PARTY_NOTICES.md': 'Inventory'}
+        zipped = archive(SHA_A, {**GOOD_FILES, **notices})
         with patch.object(repo, '_open', return_value=FakeResp(zipped)):
             src, used = repo.download(SHA_A, 'v0.7.0', [('direct', '')])
         self.assertEqual(used, 'direct')
@@ -272,6 +274,8 @@ class RepoTests(unittest.TestCase):
         self.assertEqual((src / 'z30_extensions' / repo.VERSION_FILE).read_text().strip(), 'v0.7.0')
         self.assertFalse((src.parent / 'docs').exists())
         self.assertTrue((src.parent / 'LICENSE').is_file())
+        for name, contents in notices.items():
+            self.assertEqual((src.parent / name).read_text(encoding='utf-8'), contents)
         self.assertEqual([m['sha'] for m in repo.list_cached()], [SHA_A])
         self.assertEqual(repo.download(SHA_A, 'v0.7.0', [])[1], 'cache')
 
@@ -384,6 +388,13 @@ class ApiRuleTests(unittest.TestCase):
         self.assertEqual(self.api._lang, 'zh')
         self.api.save_settings(dict(language='auto'))
         self.assertEqual(self.api._lang, app.ui_language())
+
+    def test_settings_confirm_delete_roundtrip(self):
+        self.assertIs(self.api._settings()['confirm_delete'], True)  # old settings file without the key = on
+        self.assertIs(self.api.save_settings(dict(confirm_delete=False))['confirm_delete'], False)
+        self.assertIs(self.api._settings()['confirm_delete'], False)
+        self.assertIs(self.api.save_settings(dict(confirm_delete='nope'))['confirm_delete'], False)  # not a bool
+        self.assertIs(self.api.save_settings(dict(confirm_delete=True))['confirm_delete'], True)
 
     def test_file_dialog_filters_are_valid_for_pywebview(self):
         try:
@@ -601,6 +612,33 @@ class MacCardTests(unittest.TestCase):
             self.assertEqual(Path(forwarded[index].strip()), self.card)
             self.assertEqual(forwarded[:index] + forwarded[index + 1:], args[:index] + args[index + 1:])
         self.assertEqual(self.panel.call_count, 2)
+
+    def test_delete_lut_slot_asks_for_the_card_like_a_write(self):
+        self.assertIn('delete_lut_slot', worker.METHODS)
+        self.panel.return_value = None
+        r = self.api.call('delete_lut_slot', [self.path, 1])
+        self.assertEqual((r['status'], r['key']), ('access', 'card_cancelled'))
+        self.worker.call.assert_not_called()
+        self.panel.return_value = self.card
+        self.assertTrue(self.api.call('delete_lut_slot', [self.path, 1])['ok'])
+        forwarded = self.worker.call.call_args.args[1]
+        self.assertEqual(Path(forwarded[0].strip()), self.card)
+
+    def test_move_slot_methods_ask_for_the_card_like_a_write(self):
+        for method in ('move_lut_slot', 'move_cloud_np3_slot'):
+            self.assertIn(method, worker.METHODS)
+            # 每个方法独立走一遍授权：清掉上一个方法留下的确认与调用记录
+            self.api._cards = macos.CardAccess()
+            self.worker.call.reset_mock()
+            self.panel.return_value = None
+            r = self.api.call(method, [self.path, 3, 5])
+            self.assertEqual((r['status'], r['key']), ('access', 'card_cancelled'))
+            self.worker.call.assert_not_called()
+            self.panel.return_value = self.card
+            self.assertTrue(self.api.call(method, [self.path, 3, 5])['ok'])
+            forwarded = self.worker.call.call_args.args[1]
+            self.assertEqual(Path(forwarded[0].strip()), self.card)
+            self.assertEqual(forwarded[1:], [3, 5])
 
     def test_sound_slots_use_the_same_card_access(self):
         r = self.api.call('inspect_sound_slots', [self.path])

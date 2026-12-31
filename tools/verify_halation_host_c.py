@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Host C numerical parity verification for modules/halation/halation.c.
 
 Compiles the exact C source with zig cc (32-bit x86 target so 32-bit pointer layout

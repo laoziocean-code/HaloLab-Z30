@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
  * Copyright (c) 2026 HaloLab Z30 contributors
  * HaloLab 5 GHz STA high-speed service: position-independent Thumb, entry at 0, no .data/.bss. */
 ENTRY(halolab_sta)

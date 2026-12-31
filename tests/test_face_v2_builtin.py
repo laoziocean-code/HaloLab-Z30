@@ -1,14 +1,17 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Tests for unified built-in FaceNetV2 + EyeNet (face-v2) & BirdNet + BirdEyeNet (bird-v1)."""
 
 import json
 import os
+import shutil
 import struct
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'Z_30_0120.bin'
@@ -36,6 +39,136 @@ except ImportError:  # pragma: no cover
 
 def _align(x, n=0x1000):
     return (x + n - 1) & ~(n - 1)
+
+
+class BirdIntervalTest(unittest.TestCase):
+    def test_missing_inputs_are_not_offered(self):
+        from z30_extensions.cli import available_presets
+        from z30_extensions.features.photo import face_v2
+
+        with patch.object(face_v2, 'DEFAULT_MODELS', (ROOT / 'missing.qnn',)):
+            self.assertNotIn('face-v2', available_presets())
+            with self.assertRaisesRegex(ValueError, 'missing.qnn'):
+                face_v2.check_presets(['full', 'face-v2'])
+        with (
+            patch.object(face_v2, 'DEFAULT_MODELS', (Path(__file__),)),
+            patch.object(face_v2, '_find_tool_dirs', side_effect=FileNotFoundError('arm-none-eabi-gcc')),
+        ):
+            self.assertNotIn('face-v2', available_presets())
+            self.assertIn('full', available_presets())
+            with self.assertRaisesRegex(ValueError, 'arm-none-eabi-gcc'):
+                face_v2.check_presets('face-v2')
+
+    def test_hybrid_requires_isolated_flow_worker(self):
+        from z30_extensions.features.photo import face_v2
+
+        plan = SimpleNamespace(card=True)
+        for face, interval, model in ((True, 1, 'flow'), (False, 2, 'flow'), (False, 1, '1')):
+            with (
+                self.subTest(face=face, interval=interval, model=model),
+                patch.dict(os.environ, WL_BIRD_320=model),
+                self.assertRaisesRegex(ValueError, 'Hybrid tracking'),
+            ):
+                face_v2.add(plan, face=face, bird=True, bird_every=interval, bird_hybrid=True)
+
+    def test_bird_interval_controls_only_bird_submission(self):
+        from z30_extensions.features.photo import face_v2
+
+        for interval in (1, 2, 4):
+            with self.subTest(interval=interval):
+                plan = Mock(card=True, facev2_choice=1, birdv1_choice=1, address=0x20000000, features={})
+                plan.alloc.return_value = 0x20000000
+                with (
+                    patch.dict(os.environ, WL_BIRD_320='0'),
+                    patch.object(face_v2, '_read_blobs', side_effect=[[b'F'] * 4, [b'B'] * 2]),
+                    patch.object(face_v2, 'build_blob', return_value=b'code') as build,
+                    patch.object(face_v2, '_install_hooks', return_value={}),
+                    patch.object(face_v2, 'assemble', return_value=b''),
+                ):
+                    face_v2.add(plan, bird=True, bird_every=interval)
+                expected = () if interval == 4 else (f'-DBIRD_EVERY_DEFAULT={interval}',)
+                build.assert_called_once_with(*expected)
+                self.assertEqual(plan.features['bird_v1']['every_default'], interval)
+                self.assertEqual(plan.features['bird_v1']['sure_default'], 2)
+                self.assertEqual(plan.features['face_v2']['every_default'], 4)
+
+    def test_reject_invalid_or_unapplied_interval(self):
+        from z30_extensions.features.photo import face_v2
+
+        plan = SimpleNamespace(card=True)
+        for interval in (True, 0, -1, 1.0, '2', 3, 8):
+            with self.subTest(interval=interval), self.assertRaisesRegex(ValueError, 'bird_every'):
+                face_v2.add(plan, bird=True, bird_every=interval)
+        for args in ({'bird': False}, {'bird': True, 'blob': b'prebuilt'}):
+            with self.assertRaisesRegex(ValueError, 'compiling'):
+                face_v2.add(plan, **args, bird_every=2)
+
+
+@unittest.skipUnless(Uc and shutil.which('arm-none-eabi-gcc') and shutil.which('sh'), 'needs Unicorn and Arm GCC')
+class DetectorStartup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from z30_extensions.features.photo import face_v2
+
+        cls.code = face_v2.build_blob()
+
+    def start(self, fault):
+        # Synthetic headers reach the worker boundary without distributing any weights.
+        u = Uc(UC_ARCH_ARM, UC_MODE_THUMB)
+        entry, cfg, cell, bird, eye = 0x20000000, 0x20100000, 0x20100100, 0x20100200, 0x20100300
+        stop = 0x20101000
+        u.mem_map(entry, 0x200000)
+        u.mem_map(0x10000000, 0x300000)
+        u.mem_map(0xC4000000, 0x400000)
+        u.mem_write(entry, self.code)
+        u.mem_write(cfg, struct.pack('<9I', cell, 0, 0, 0, 0, 0, 0, bird, 0 if fault == 'missing' else eye))
+        u.mem_write(bird, struct.pack('<4I', 0x324E4E51, 100, 1, 226369 if fault == 'arena' else 226368))
+        u.mem_write(bird + 44, struct.pack('<2I', 32 * 48 * 12, 16 * 24 * 12))
+        u.mem_write(bird + 70, struct.pack('<5H', 12, 0, 0, 8, 12))
+        u.mem_write(eye, struct.pack('<4I', 0 if fault == 'invalid' else 0x314E4E51, 100, 1, 25280))
+        u.mem_write(eye + 44, struct.pack('<I', 288))
+        blocks, freed, tasks = [], [], []
+
+        def service(uc, address, *_):
+            arg = uc.reg_read(UC_ARM_REG_R0)
+            result = 0
+            if address == 0x10211F4C:
+                if not (fault == 'pool' and blocks):
+                    result = 0xC4000008 + len(blocks) * 0x200000  # deliberately unaligned
+                    blocks.append(result)
+            elif address == 0x10211F5E:
+                freed.append(arg)
+            elif address == 0x10219876:
+                tasks.append('build')
+                uc.mem_write(arg, struct.pack('<I', int(fault != 'id')))
+                result = int(fault == 'build')
+            else:
+                tasks.append('start')
+                result = int(fault == 'start')
+            uc.reg_write(UC_ARM_REG_R0, result)
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+
+        for address in (0x10211F4C, 0x10211F5E, 0x10219876, 0x10199CD6):
+            u.hook_add(UC_HOOK_CODE, service, begin=address, end=address)
+        u.reg_write(UC_ARM_REG_R0, cfg)
+        u.reg_write(UC_ARM_REG_SP, 0x201F0000)
+        u.reg_write(UC_ARM_REG_LR, stop | 1)
+        u.emu_start(entry | 1, stop, count=2000000)
+        self.assertEqual(u.reg_read(UC_ARM_REG_PC), stop)
+        self.assertEqual(u.reg_read(UC_ARM_REG_R0), int(not fault))
+        self.assertEqual(u.mem_read(cell, 4) != bytes(4), not fault)
+        self.assertCountEqual(freed, blocks if fault else [])
+        return tasks
+
+    def test_unusable_bird_model_never_starts_worker(self):
+        for fault in ('missing', 'arena', 'invalid', 'pool'):
+            with self.subTest(fault=fault):
+                self.assertEqual(self.start(fault), [])
+
+    def test_task_failures_free_both_raw_allocations(self):
+        for fault in ('build', 'id', 'start', None):
+            with self.subTest(fault=fault):
+                self.assertEqual(self.start(fault), ['build'] if fault in ('build', 'id') else ['build', 'start'])
 
 
 def _write_real_z30_block(uc, block_addr, frame_addr, w_det, h_det, space_addr):

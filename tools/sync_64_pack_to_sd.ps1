@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 ﻿param(
     [string]$Drive = "F:",
     [string]$PackDir = "d:\Z30刷机\wonder-lantern-z30\build\halolab_64_pack\Z30"

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
  * Copyright (c) 2026 Wonder Lantern Z30 contributors
  *
  * Pose Guide live-view overlay (position-independent Thumb-2 payload).
@@ -30,8 +30,35 @@ typedef unsigned char u8;
 #define RENDER_CCW   1u
 #define RENDER_CW    2u
 
+/* Little-endian RGBA8888 (0xAABBGGRR in u32 -> [R, G, B, A] in memory) for Z30 IMAGE_SLOT */
 #define COLOR_WHITE  0xD8FFFFFFu
+#define COLOR_GOLD   0xE066D1FFu /* #FFD166 warm gold */
+#define COLOR_CYAN   0xE0D8E828u /* #28E8D8 bright cyan */
+#define COLOR_RED    0xD85252FFu /* #FF5252 night red */
 #define COLOR_SHADOW 0x66000000u
+
+#define STYLE_MASK       0xFFu
+#define STYLE_SCALE_MAX  12u
+
+static inline u32 color_for_idx(u32 idx)
+{
+    switch (idx & 3u) {
+    case 1u:  return COLOR_GOLD;
+    case 2u:  return COLOR_CYAN;
+    case 3u:  return COLOR_RED;
+    default:  return COLOR_WHITE;
+    }
+}
+
+static inline u32 scale_pct_for_idx(u32 idx)
+{
+    /* Backward-compatible mapping: 0=100%, 1=115%, 2=85%, 3..12=remaining 70%..130% (5% steps). */
+    static const u8 PCTS[13] = {
+        100u, 115u, 85u,
+        70u, 75u, 80u, 90u, 95u, 105u, 110u, 120u, 125u, 130u
+    };
+    return (idx <= STYLE_SCALE_MAX) ? (u32)PCTS[idx] : 100u;
+}
 
 #define DASH_ON     12u
 #define DASH_PERIOD 20u
@@ -50,11 +77,11 @@ struct pg_call {
     u32 sensor_pose;     /* live gravity orientation byte (0xC1D413A8: 0 level, 1/2 upright, 3 inv) */
 };
 
-/* Word offsets inside pose_guide state block (matching pose_guide_ui.py, 56 bytes) */
+/* Word offsets inside pose_guide state block (matching pose_guide_ui.py, 64 bytes) */
 enum {
-    ST_POSE_ID    = 0,  /* +0:  0=OFF, 1..6 active pose */
+    ST_POSE_ID    = 0,  /* +0:  0=OFF, 1..30 active pose */
     ST_FD         = 1,  /* +4:  settings fd */
-    ST_ORIENT     = 2,  /* +8:  0=Auto, 1=Horizontal, 2=Vertical */
+    ST_ORIENT     = 2,  /* +8:  style flags (bit0=mirror, bits1..2=color 0..3, bits3..4=scale 0..2) */
     ST_LOCK       = 3,  /* +12: try-lock */
     ST_DRAWN      = 4,  /* +16: 1 if pixels currently owned */
     ST_LAST_IMG   = 5,  /* +20: last RGBA pointer written */
@@ -66,6 +93,7 @@ enum {
     ST_CAND_ORI   = 11, /* +44: pending sensor orientation candidate */
     ST_CAND_CNT   = 12, /* +48: consecutive frames matching candidate */
     ST_CUR_ORI    = 13, /* +52: debounced effective render orientation */
+    ST_LAST_STYLE = 14, /* +56: last rendered style flags (used for zero-ghost erase) */
 };
 
 #ifdef HOST_TEST
@@ -107,14 +135,16 @@ static void active_rect(u32 aspect_idx, u32 cw, u32 ch,
     *ry1 = y0 + (s32)rh;
 }
 
-static void fit_pose_box(s32 rx0, s32 ry0, s32 rx1, s32 ry1, u32 render_ori,
+static void fit_pose_box(s32 rx0, s32 ry0, s32 rx1, s32 ry1, u32 render_ori, u32 scale_idx,
                          s32 *ox, s32 *oy, s32 *side)
 {
     s32 rw = rx1 - rx0;
     s32 rh = ry1 - ry0;
+    s32 pct = (s32)scale_pct_for_idx(scale_idx);
     if (render_ori == RENDER_HORIZ) {
         s32 s = (rw < rh) ? rw : rh;
         s = (s * 96) / 100;
+        s = (s * pct) / 100;
         *ox = rx0 + (rw - s) / 2;
         *oy = ry0 + (rh - s) / 2;
         *side = s;
@@ -124,6 +154,7 @@ static void fit_pose_box(s32 rx0, s32 ry0, s32 rx1, s32 ry1, u32 render_ori,
     s32 s_max_w = (rw * 92) / 100;
     s32 s_max_h = (rh * 112) / 100;
     s32 s = (s_max_w < s_max_h) ? s_max_w : s_max_h;
+    s = (s * pct) / 100;
     s32 pad_bot = (rw * 3) / 100;
     *oy = ry0 + (rh - s) / 2;
     if (render_ori == RENDER_CCW) {
@@ -134,21 +165,23 @@ static void fit_pose_box(s32 rx0, s32 ry0, s32 rx1, s32 ry1, u32 render_ori,
     *side = s;
 }
 
-static inline void put_px(u32 *buf, s32 w, s32 h, s32 x, s32 y, u32 color, u32 pass_kind)
+static inline void put_px(u32 *buf, s32 w, s32 h, s32 x, s32 y, u32 active_color, u32 pass_kind)
 {
     if (x < 0 || y < 0 || x >= w || y >= h) return;
     u32 *p = &buf[y * w + x];
     if (pass_kind == 2u) {
         u32 cur = *p;
-        if (cur == COLOR_SHADOW || cur == COLOR_WHITE) *p = 0u;
+        if (cur == COLOR_SHADOW || cur == active_color) *p = 0u;
+    } else if (pass_kind == 0u) {
+        *p = COLOR_SHADOW;
     } else {
-        *p = color;
+        *p = active_color;
     }
 }
 
 static void draw_dashed_seg(u32 *buf, s32 w, s32 h,
                             s32 x0, s32 y0, s32 x1, s32 y1,
-                            u32 dash_in, u32 *dash_out, u32 pass_kind)
+                            u32 dash_in, u32 *dash_out, u32 active_color, u32 pass_kind)
 {
     s32 dx = x1 - x0;
     s32 adx = (dx < 0) ? -dx : dx;
@@ -165,20 +198,20 @@ static void draw_dashed_seg(u32 *buf, s32 w, s32 h,
         if (dash < DASH_ON) {
             if (pass_kind == 0u) {
                 /* Soft 1px backing shifted slightly down-right for visibility on bright walls */
-                put_px(buf, w, h, x, y + 1, COLOR_SHADOW, 0u);
-                put_px(buf, w, h, x + 1, y + 1, COLOR_SHADOW, 0u);
+                put_px(buf, w, h, x, y + 1, active_color, 0u);
+                put_px(buf, w, h, x + 1, y + 1, active_color, 0u);
             } else if (pass_kind == 1u) {
-                /* Smooth 2px-thick white stroke */
-                put_px(buf, w, h, x, y, COLOR_WHITE, 1u);
+                /* Smooth 2px-thick styled stroke */
+                put_px(buf, w, h, x, y, active_color, 1u);
                 if (horiz)
-                    put_px(buf, w, h, x, y + 1, COLOR_WHITE, 1u);
+                    put_px(buf, w, h, x, y + 1, active_color, 1u);
                 else
-                    put_px(buf, w, h, x + 1, y, COLOR_WHITE, 1u);
+                    put_px(buf, w, h, x + 1, y, active_color, 1u);
             } else {
-                put_px(buf, w, h, x, y, 0u, 2u);
-                put_px(buf, w, h, x + 1, y, 0u, 2u);
-                put_px(buf, w, h, x, y + 1, 0u, 2u);
-                put_px(buf, w, h, x + 1, y + 1, 0u, 2u);
+                put_px(buf, w, h, x, y, active_color, 2u);
+                put_px(buf, w, h, x + 1, y, active_color, 2u);
+                put_px(buf, w, h, x, y + 1, active_color, 2u);
+                put_px(buf, w, h, x + 1, y + 1, active_color, 2u);
             }
         }
         if (x == x1 && y == y1)
@@ -199,7 +232,8 @@ static void draw_dashed_seg(u32 *buf, s32 w, s32 h,
 }
 
 static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
-                             u32 pose_id, u32 render_ori, u32 aspect_idx, u32 pass_kind)
+                             u32 pose_id, u32 render_ori, u32 aspect_idx,
+                             u32 style_flags, u32 pass_kind)
 {
     if (pose_id < 1u || pose_id > POSE_MAX) return;
     if (rd_u16(tpl) != TABLE_MAGIC) return;
@@ -210,9 +244,14 @@ static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
     u32 seg_count = rd_u16(rec);
     const u8 *coords = rec + 4u;
 
+    u32 mirror = style_flags & 1u;
+    u32 color = color_for_idx((style_flags >> 1) & 3u);
+    u32 scale_idx = (style_flags >> 3) & 0x1Fu;
+    if (scale_idx > STYLE_SCALE_MAX) scale_idx = 0u;
+
     s32 rx0, ry0, rx1, ry1, ox, oy, side;
     active_rect(aspect_idx, (u32)w, (u32)h, &rx0, &ry0, &rx1, &ry1);
-    fit_pose_box(rx0, ry0, rx1, ry1, render_ori, &ox, &oy, &side);
+    fit_pose_box(rx0, ry0, rx1, ry1, render_ori, scale_idx, &ox, &oy, &side);
     if (side < 16) return;
 
     u32 dash = 0u;
@@ -224,6 +263,10 @@ static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
         s32 ny0 = (s32)rd_u16(s + 2u);
         s32 nx1 = (s32)rd_u16(s + 4u);
         s32 ny1 = (s32)rd_u16(s + 6u);
+        if (mirror) {
+            nx0 = COORD_MAX - nx0;
+            nx1 = COORD_MAX - nx1;
+        }
         s32 r0x, r0y, r1x, r1y;
         if (render_ori == RENDER_CCW) {
             r0x = COORD_MAX - ny0; r0y = nx0;
@@ -243,7 +286,7 @@ static void render_pose_pass(u32 *buf, s32 w, s32 h, const u8 *tpl,
         if (px0 != prev_px1 || py0 != prev_py1) {
             dash = 0u;
         }
-        draw_dashed_seg(buf, w, h, px0, py0, px1, py1, dash, &dash, pass_kind);
+        draw_dashed_seg(buf, w, h, px0, py0, px1, py1, dash, &dash, color, pass_kind);
         prev_px1 = px1;
         prev_py1 = py1;
     }
@@ -306,8 +349,10 @@ static void erase_last(u32 *st, const u8 *tpl, u32 *cur_img)
         u32 lw = st[ST_LAST_W];
         u32 lh = st[ST_LAST_H];
         if (lw >= 64u && lh >= 64u && lw <= CANVAS_W && lh <= CANVAS_H) {
+            /* Strictly erase using the PREVIOUS frame's ST_LAST_STYLE (old color + mirror + scale). */
             render_pose_pass(cur_img, (s32)lw, (s32)lh, tpl,
-                             st[ST_LAST_POSE], st[ST_LAST_ORI], st[ST_LAST_ASP], 2u);
+                             st[ST_LAST_POSE], st[ST_LAST_ORI], st[ST_LAST_ASP],
+                             st[ST_LAST_STYLE], 2u);
         }
     }
     st[ST_DRAWN] = 0u;
@@ -323,6 +368,8 @@ ENTRY_ATTR u32 pose_guide_render(const struct pg_call *c)
     u32 w = c->width ? c->width : CANVAS_W;
     u32 h = c->height ? c->height : CANVAS_H;
     u32 pose = st[ST_POSE_ID];
+    u32 style = st[ST_ORIENT] & STYLE_MASK;
+    if (((style >> 3) & 0x1Fu) > STYLE_SCALE_MAX) style &= ~(0x1Fu << 3);
     /* Always force automatic gravity-sensor orientation (no manual switch needed). */
     u32 orient_mode = ORIENT_AUTO;
     u32 asp = (c->aspect_idx < 7u) ? c->aspect_idx : 0u;
@@ -352,13 +399,14 @@ ENTRY_ATTR u32 pose_guide_render(const struct pg_call *c)
             st[ST_LAST_ORI] != render_ori ||
             st[ST_LAST_ASP] != asp ||
             st[ST_LAST_W] != w ||
-            st[ST_LAST_H] != h) {
+            st[ST_LAST_H] != h ||
+            st[ST_LAST_STYLE] != style) {
             erase_last(st, c->templates, img);
         }
     }
 
-    render_pose_pass(img, (s32)w, (s32)h, c->templates, pose, render_ori, asp, 0u);
-    render_pose_pass(img, (s32)w, (s32)h, c->templates, pose, render_ori, asp, 1u);
+    render_pose_pass(img, (s32)w, (s32)h, c->templates, pose, render_ori, asp, style, 0u);
+    render_pose_pass(img, (s32)w, (s32)h, c->templates, pose, render_ori, asp, style, 1u);
 
     st[ST_LAST_IMG] = (u32)img;
     st[ST_LAST_POSE] = pose;
@@ -366,6 +414,7 @@ ENTRY_ATTR u32 pose_guide_render(const struct pg_call *c)
     st[ST_LAST_ASP] = asp;
     st[ST_LAST_W] = w;
     st[ST_LAST_H] = h;
+    st[ST_LAST_STYLE] = style;
     st[ST_DRAWN] = 1u;
     DSB_SY();
     return 1u;

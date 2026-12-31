@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Rebuild film_finish payload from modules/film_finish/film_finish.c."""
 import argparse
 import hashlib

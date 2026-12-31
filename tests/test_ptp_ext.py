@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """Unit, Unicorn execution, and card-link tests for ptp_ext (0x9F80..0x9F84) & POSE.BIN override."""
 import hashlib

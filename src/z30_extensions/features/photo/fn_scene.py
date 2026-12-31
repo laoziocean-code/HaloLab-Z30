@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """Fn1/Fn2 one-tap Portrait Scene recipe & toggle state (WL.CFG tag 'HFC1').
 
@@ -15,7 +15,14 @@ from ...assembly import assemble, constant as c, invoke as n
 TAG = 0x31434648          # 'HFC1'
 SETTING_GET = 0x10465984
 SETTING_SET = 0x10465990
-AF_AREA_SET = 0x1042B2D8
+SHOOT_MOVIE = 0xC2016A68 + 0x44
+PHOTO_AF_MODE_KEY = 0x056C
+PHOTO_AF_AREA_KEY = 0x056D
+PHOTO_AF_WIDE_SUB_KEY = 0x058B
+PHOTO_AF_AUTO_SUB_KEY = 0x058C
+PHOTO_AF_AREA_SET = 0x1042B30E
+MOVIE_AF_AREA_SET = 0x1042B2D8
+AF_AREA_SET = MOVIE_AF_AREA_SET  # backward-compat alias for tests
 LV_REFRESH = 0x100AA664
 LV_REFRESH_CTX = 0xC23469BC
 SCENE_PSEUDO = 0x63       # avoids STAR_PSEUDO (0x62)
@@ -41,7 +48,9 @@ DEFAULT_W3 = 0
 #   +40:      prev_soft_style
 #   +44:      prev_soft_level
 #   +48:      loaded (0 = not yet read from WL.CFG, 1 = loaded or saved)
-#   +52..+63: reserved
+#   +52:      prev_af_mode (photo 0x056C snapshot)
+#   +56:      prev_is_movie (0 = photo snapshot, 1 = movie snapshot)
+#   +60:      prev_af_saved (1 when AF snapshot is valid)
 STATE_BYTES = 64
 
 
@@ -79,7 +88,7 @@ def add(plan):
     fn_get = plan.alloc(bytes(24))
     fn_load = plan.alloc(bytes(96))
     fn_save = plan.alloc(bytes(96))
-    fn_toggle = plan.alloc(bytes(640))
+    fn_toggle = plan.alloc(bytes(896))
 
     get_asm = f"{c('r0', state)}bx lr;"
 
@@ -134,13 +143,25 @@ def add(plan):
         ldr r1,[r0,#0];str r1,[r4,#20];
         ldr r1,[r0,#64];str r1,[r4,#24];
         sc_s1:
+        {c('r0', SHOOT_MOVIE)}ldrb r0,[r0];cmp r0,#0;bne sc_s1_mov;
+        movs r0,#0;str r0,[r4,#56];
+        movw r0,#{PHOTO_AF_MODE_KEY};{n(SETTING_GET)}str r0,[r4,#52];
+        movw r0,#{PHOTO_AF_AREA_KEY};{n(SETTING_GET)}mov r6,r0;
+        movs r7,#0;
+        cmp r6,#6;bne sc_paf_4;
+        movw r0,#{PHOTO_AF_AUTO_SUB_KEY};{n(SETTING_GET)}mov r7,r0;b sc_af_sv;
+        sc_paf_4:cmp r6,#4;bne sc_af_sv;
+        movw r0,#{PHOTO_AF_WIDE_SUB_KEY};{n(SETTING_GET)}mov r7,r0;b sc_af_sv;
+        sc_s1_mov:
+        movs r0,#1;str r0,[r4,#56];
         movw r0,#0x0C2B;{n(SETTING_GET)}mov r6,r0;
         movs r7,#0;
-        cmp r6,#6;bne sc_af_4;
+        cmp r6,#6;bne sc_maf_4;
         movw r0,#0x0C3D;{n(SETTING_GET)}mov r7,r0;b sc_af_sv;
-        sc_af_4:cmp r6,#4;bne sc_af_sv;
+        sc_maf_4:cmp r6,#4;bne sc_af_sv;
         movw r0,#0x0C3C;{n(SETTING_GET)}mov r7,r0;
         sc_af_sv:movs r1,#100;mla r0,r6,r1,r7;str r0,[r4,#28];
+        movs r0,#1;str r0,[r4,#60];
         {call_fv_get}cmp r0,#0;beq sc_s2;
         ldr r1,[r0,#0];str r1,[r4,#32];
         sc_s2:
@@ -161,9 +182,18 @@ def add(plan):
         {call_plut_save}
         mov r0,r6;{call_plut_prev}
         sc_ap_af:
-        ubfx r1,r5,#16,#8;cbz r1,sc_ap_fv;
-        ldr r6,[r4,#4];uxtb r0,r6;ubfx r1,r6,#8,#8;movs r2,#100;mla r0,r0,r2,r1;
-        {n(AF_AREA_SET)}
+        ubfx r1,r5,#16,#8;cmp r1,#0;beq sc_ap_fv;
+        ldr r6,[r4,#4];uxtb r0,r6;ubfx r1,r6,#8,#8;
+        cmp r0,#6;beq sc_af_sub;cmp r0,#4;beq sc_af_sub;
+        sc_af_fix:movs r0,#6;movs r1,#1;b sc_af_go;
+        sc_af_sub:cmp r1,#2;bhi sc_af_fix;
+        sc_af_go:movs r2,#100;mla r6,r0,r2,r1;
+        ldr r0,[r4,#56];cmp r0,#0;bne sc_ap_af_mov;
+        # Photo mode: force AF-C (0x056C=2) first, then call photo AF-area setter 0x1042B30E!
+        movw r0,#{PHOTO_AF_MODE_KEY};movs r1,#2;{n(SETTING_SET)}
+        mov r0,r6;{n(PHOTO_AF_AREA_SET)}b sc_ap_fv;
+        sc_ap_af_mov:
+        mov r0,r6;{n(MOVIE_AF_AREA_SET)}
         sc_ap_fv:
         ubfx r1,r5,#24,#8;cbz r1,sc_ap_beauty;
         {call_fv_get}cmp r0,#0;beq sc_ap_beauty;
@@ -195,8 +225,17 @@ def add(plan):
         {call_plut_save}
         mov r0,r6;{call_plut_prev}
         sc_r_af:
-        ldr r0,[r4,#28];cbz r0,sc_r_fv;
-        {n(AF_AREA_SET)}
+        ldr r0,[r4,#60];cmp r0,#0;beq sc_r_fv;
+        movs r0,#0;str r0,[r4,#60];
+        ldr r0,[r4,#56];cmp r0,#0;bne sc_r_af_mov;
+        ldr r1,[r4,#52];cmp r1,#3;bhi sc_r_parea;
+        movw r0,#{PHOTO_AF_MODE_KEY};{n(SETTING_SET)}
+        sc_r_parea:
+        ldr r0,[r4,#28];movw r1,#702;cmp r0,r1;bhi sc_r_fv;
+        {n(PHOTO_AF_AREA_SET)}b sc_r_fv;
+        sc_r_af_mov:
+        ldr r0,[r4,#28];movw r1,#702;cmp r0,r1;bhi sc_r_fv;
+        {n(MOVIE_AF_AREA_SET)}
         sc_r_fv:
         {call_fv_get}cmp r0,#0;beq sc_r_beauty;
         ldr r1,[r4,#32];str r1,[r0,#0];dmb ish;
@@ -219,7 +258,7 @@ def add(plan):
     plan.put(fn_get, assemble(get_asm, fn_get, 24))
     plan.put(fn_load, assemble(load_asm, fn_load, 96))
     plan.put(fn_save, assemble(save_asm, fn_save, 96))
-    plan.put(fn_toggle, assemble(toggle_asm, fn_toggle, 640))
+    plan.put(fn_toggle, assemble(toggle_asm, fn_toggle, 896))
 
     plan.features['fn_scene_control'] = dict(
         tag=hex(TAG),

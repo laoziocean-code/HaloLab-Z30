@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 #!/usr/bin/env python3
 """Build the complete 64-camera SD card pack (32 Cloud NP3 + 32 Film DLTP LUTs + WL-CAMS.CFG + CAM_NAMES.TXT).
 
@@ -16,6 +18,7 @@ from pathlib import Path
 import struct
 import sys
 import time
+import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = REPO_ROOT / 'src'
@@ -26,12 +29,12 @@ from z30_extensions.host import camera_profiles as cp
 from z30_extensions.host import photo_lut as plut
 
 DEFAULT_LIBRARY = REPO_ROOT.parent / 'halolab-z30-studio' / 'app' / 'assets' / 'presets_library'
+DEFAULT_BUILTIN_ZIP = SRC_DIR / 'z30_extensions' / 'builtin_luts.zip'
 DEFAULT_OUT = REPO_ROOT / 'build' / 'halolab_64_pack'
 
 
-def _compile_one_lut(task: tuple[int, str, str, str, bool]) -> tuple[int, str, int, float]:
-    slot, src_str, dst_str, title, skip_existing = task
-    src = Path(src_str)
+def _compile_one_lut(task: tuple[int, str, str, str, bool, str]) -> tuple[int, str, int, float]:
+    slot, hint, dst_str, title, skip_existing, lib_str = task
     dst = Path(dst_str)
     t0 = time.perf_counter()
     if skip_existing and dst.is_file() and dst.stat().st_size == plut.DLTP_RGB65_FILE_BYTES:
@@ -40,7 +43,14 @@ def _compile_one_lut(task: tuple[int, str, str, str, bool]) -> tuple[int, str, i
         cur_title = hdr[48:80].split(b'\0', 1)[0].decode('ascii', errors='replace')
         if cur_title == title[:32]:
             return slot, title, dst.stat().st_size, time.perf_counter() - t0
-    res = plut.build_yf4_file(src, dst, title=title)
+    if hint.startswith('zip:'):
+        member = hint[4:]
+        with zipfile.ZipFile(DEFAULT_BUILTIN_ZIP, 'r') as zf:
+            cube_text = zf.read(member).decode('utf-8-sig')
+        res = plut.build_dltp_from_cube_text(cube_text, dst, title=title, source=f'builtin_luts.zip:{member}')
+    else:
+        src = Path(lib_str) / hint
+        res = plut.build_yf4_file(src, dst, title=title)
     return slot, title, int(res['bytes']), time.perf_counter() - t0
 
 
@@ -74,10 +84,19 @@ def main() -> int:
 
     # 1) Verify every source file exists before doing heavy work.
     missing: list[str] = []
+    zip_names: set[str] = set()
+    if DEFAULT_BUILTIN_ZIP.is_file():
+        with zipfile.ZipFile(DEFAULT_BUILTIN_ZIP, 'r') as zf:
+            zip_names = set(zf.namelist())
     for p in cp.BUILTIN_PROFILES:
-        src = lib / p.lut_hint
-        if not src.is_file():
-            missing.append(f'id={p.id} ({p.name}): {src}')
+        if p.lut_hint.startswith('zip:'):
+            member = p.lut_hint[4:]
+            if member not in zip_names:
+                missing.append(f'id={p.id} ({p.name}): builtin_luts.zip:{member}')
+        else:
+            src = lib / p.lut_hint
+            if not src.is_file():
+                missing.append(f'id={p.id} ({p.name}): {src}')
     if missing:
         print('ERROR: missing preset source files:', file=sys.stderr)
         for m in missing:
@@ -94,7 +113,7 @@ def main() -> int:
 
     # 3) Compile 32 Film DLTP .YF4 files (LUT01..LUT32.YF4) in parallel.
     tasks = [
-        (p.lut_slot, str(lib / p.lut_hint), str(lut_dir / f'LUT{p.lut_slot:02d}.YF4'), p.name, args.skip_existing)
+        (p.lut_slot, p.lut_hint, str(lut_dir / f'LUT{p.lut_slot:02d}.YF4'), p.name, args.skip_existing, str(lib))
         for p in cp.FILM_PROFILES
     ]
     done_cnt = 0

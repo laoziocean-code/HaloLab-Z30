@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 """Offline Unicorn tests for the MF07 non-CPU lens focus-green hook (0x1039CB18)."""
 

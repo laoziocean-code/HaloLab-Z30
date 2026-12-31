@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Unit and Unicorn byte-parity tests for Pose Guide live-view overlay."""
 import hashlib
 import struct
@@ -65,6 +67,12 @@ class HostPoseGuideTests(unittest.TestCase):
         self.assertGreater(r_239[1], 0)
         self.assertGreater(r_xpan[1], r_239[1])
 
+    def test_rgba_little_endian_color_bytes(self):
+        # Z30 IMAGE_SLOT is [R, G, B, A] in memory (little-endian u32 = 0xAABBGGRR)
+        self.assertEqual(struct.pack('<I', host.COLOR_GOLD), bytes([0xFF, 0xD1, 0x66, 0xE0]))
+        self.assertEqual(struct.pack('<I', host.COLOR_CYAN), bytes([0x28, 0xE8, 0xD8, 0xE0]))
+        self.assertEqual(struct.pack('<I', host.COLOR_RED), bytes([0xFF, 0x52, 0x52, 0xD8]))
+
     def test_presets_include_pose_guide(self):
         self.assertIn('pose-guide', resolve_presets('halolab')[1])
         self.assertIn('pose-guide', resolve_presets('halolab-full')[1])
@@ -115,9 +123,9 @@ class NativePoseGuideParityTests(unittest.TestCase):
         uc.mem_write(code_addr, code)
         uc.mem_write(tpl_addr, tpl)
 
-        def call_pg(pose_id, orient, asp, active, surf_addr, sensor_pose=0):
+        def call_pg(pose_id, style, asp, active, surf_addr, sensor_pose=0):
             uc.mem_write(st_addr + 0, struct.pack('<I', pose_id))
-            uc.mem_write(st_addr + 8, struct.pack('<I', orient))
+            uc.mem_write(st_addr + 8, struct.pack('<I', style))
             uc.mem_write(call_addr, struct.pack('<8I', st_addr, tpl_addr, surf_addr, asp, active, host.CANVAS_W, host.CANVAS_H, sensor_pose))
             uc.reg_write(UC_ARM_REG_R0, call_addr)
             uc.reg_write(UC_ARM_REG_SP, stack_top)
@@ -126,58 +134,77 @@ class NativePoseGuideParityTests(unittest.TestCase):
             return uc.reg_read(UC_ARM_REG_R0)
 
         cases = (
-            (1, host.ORIENT_HORIZONTAL, 0, 0),   # 1-1 Cute Chin Rest, Horizontal, 3:2
-            (1, host.ORIENT_VERTICAL,   0, 1),   # 1-1 Cute Chin Rest, Vertical CCW, 3:2
-            (12, host.ORIENT_VERTICAL,  0, 1),   # 3-2 Stand Cross Step, Vertical CCW (feet flush)
-            (12, host.ORIENT_VERTICAL,  0, 2),   # 3-2 Stand Cross Step, Vertical CW (feet flush)
-            (15, host.ORIENT_HORIZONTAL, 1, 0),  # 3-5 Stand Lean Forward, Horizontal, 4:3
-            (19, host.ORIENT_AUTO,      5, 2),   # 4-4 Cafe Chair Stretch, Auto CW, 2.39:1
-            (21, host.ORIENT_AUTO,      6, 0),   # 5-1 Street Crosswalk, Auto Horiz, 65:24
-            (30, host.ORIENT_VERTICAL,  2, 2),   # 6-5 Beach Sun Stretch, Vertical CW, 5:4
+            (1, 0, 0, 0),    # 1-1 Cute Chin Rest, Horizontal, 3:2, white 100%
+            (1, 0, 0, 1),    # 1-1 Cute Chin Rest, Vertical CCW, 3:2
+            (12, 0, 0, 1),   # 3-2 Stand Cross Step, Vertical CCW (feet flush)
+            (12, 0, 0, 2),   # 3-2 Stand Cross Step, Vertical CW (feet flush)
+            (15, 0, 1, 0),   # 3-5 Stand Lean Forward, Horizontal, 4:3
+            (19, 0, 5, 2),   # 4-4 Cafe Chair Stretch, Auto CW, 2.39:1
+            (21, 0, 6, 0),   # 5-1 Street Crosswalk, Auto Horiz, 65:24
+            (30, 0, 2, 2),   # 6-5 Beach Sun Stretch, Vertical CW, 5:4
+            (12, 1 | (1 << 1) | (1 << 3), 0, 0),  # mirror + gold + 115%
+            (12, (2 << 1) | (2 << 3), 0, 1),      # cyan + 85% vertical CCW
+            (1,  1 | (3 << 1) | (2 << 3), 0, 0),  # mirror + red + 85%
+            (12, (1 << 1) | (3 << 3), 0, 0),      # gold + 70%
+            (12, (2 << 1) | (7 << 3), 0, 1),      # cyan + 95% vertical CCW
+            (1,  1 | (3 << 1) | (12 << 3), 0, 0), # mirror + red + 130%
         )
         empty = bytes(surf_sz)
-        for pose_id, orient, asp, spose in cases:
+        for pose_id, style, asp, spose in cases:
             uc.mem_write(surf1_addr, empty)
-            uc.mem_write(st_addr, bytes(56))
-            ret = call_pg(pose_id, orient, asp, 1, surf1_addr, sensor_pose=spose)
+            uc.mem_write(st_addr, bytes(64))
+            ret = call_pg(pose_id, style, asp, 1, surf1_addr, sensor_pose=spose)
             self.assertEqual(ret, 1)
             c_rgba = bytes(uc.mem_read(surf1_addr, surf_sz))
             h_rgba = bytearray(surf_sz)
-            host.draw_pose(h_rgba, pose_id, orient, asp, sensor_pose=spose)
-            self.assertEqual(c_rgba, bytes(h_rgba), f'Mismatch on case {(pose_id, orient, asp, spose)}')
+            host.draw_pose(h_rgba, pose_id, host.ORIENT_AUTO, asp, sensor_pose=spose, style_flags=style)
+            self.assertEqual(c_rgba, bytes(h_rgba), f'Mismatch on case {(pose_id, style, asp, spose)}')
+
+        # Zero-ghost style switch test: Gold + Mirror + 115% -> White + Normal + 100% -> OFF => ALL 720x480 pixels ZERO
+        uc.mem_write(surf1_addr, empty)
+        uc.mem_write(st_addr, bytes(64))
+        style_gold_mir_115 = 1 | (1 << 1) | (1 << 3)
+        self.assertEqual(call_pg(12, style_gold_mir_115, 0, 1, surf1_addr, sensor_pose=0), 1)
+        self.assertNotEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), empty)
+        self.assertEqual(call_pg(12, 0, 0, 1, surf1_addr, sensor_pose=0), 1)
+        expected_white = bytearray(surf_sz)
+        host.draw_pose(expected_white, 12, host.ORIENT_AUTO, 0, sensor_pose=0, style_flags=0)
+        self.assertEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), bytes(expected_white))
+        self.assertEqual(call_pg(12, 0, 0, 0, surf1_addr, sensor_pose=0), 0)
+        self.assertEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), empty)
 
         # Auto gravity debounce: 5 frames of CCW keep Horizontal; 6th frame switches to CCW.
         uc.mem_write(surf1_addr, empty)
-        uc.mem_write(st_addr, bytes(56))
-        self.assertEqual(call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=0), 1)
+        uc.mem_write(st_addr, bytes(64))
+        self.assertEqual(call_pg(1, 0, 0, 1, surf1_addr, sensor_pose=0), 1)
         for _ in range(5):
-            call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=1)
+            call_pg(1, 0, 0, 1, surf1_addr, sensor_pose=1)
         self.assertEqual(struct.unpack('<I', uc.mem_read(st_addr + 52, 4))[0], host.RENDER_HORIZ)
-        call_pg(1, host.ORIENT_AUTO, 0, 1, surf1_addr, sensor_pose=1)
+        call_pg(1, 0, 0, 1, surf1_addr, sensor_pose=1)
         self.assertEqual(struct.unpack('<I', uc.mem_read(st_addr + 52, 4))[0], host.RENDER_CCW)
 
         # Switching pose erases old pixels cleanly; deactivating erases remaining pixels
         uc.mem_write(surf1_addr, empty)
-        uc.mem_write(st_addr, bytes(56))
+        uc.mem_write(st_addr, bytes(64))
         sentinel_off = (20 * host.CANVAS_W + 20) * 4
         uc.mem_write(surf1_addr + sentinel_off, struct.pack('<I', 0xFFAA5500))
-        self.assertEqual(call_pg(1, host.ORIENT_HORIZONTAL, 0, 1, surf1_addr), 1)
+        self.assertEqual(call_pg(1, 0, 0, 1, surf1_addr), 1)
         expected_1 = bytearray(surf_sz)
         host.draw_pose(expected_1, 1, host.ORIENT_HORIZONTAL, 0)
         struct.pack_into('<I', expected_1, sentinel_off, 0xFFAA5500)
         self.assertEqual(bytes(uc.mem_read(surf1_addr, surf_sz)), bytes(expected_1))
 
         # Retire (active=0): clears pose pixels while leaving sentinel intact
-        self.assertEqual(call_pg(1, host.ORIENT_HORIZONTAL, 0, 0, surf1_addr), 0)
+        self.assertEqual(call_pg(1, 0, 0, 0, surf1_addr), 0)
         cleared = bytes(uc.mem_read(surf1_addr, surf_sz))
         self.assertEqual(struct.unpack_from('<I', cleared, sentinel_off)[0], 0xFFAA5500)
         self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_WHITE)), 0)
         self.assertEqual(cleared.count(struct.pack('<I', host.COLOR_SHADOW)), 0)
 
         # Changing surface pointer draws on surf2 without touching surf1
-        self.assertEqual(call_pg(2, host.ORIENT_HORIZONTAL, 0, 1, surf1_addr), 1)
+        self.assertEqual(call_pg(2, 0, 0, 1, surf1_addr), 1)
         uc.mem_write(surf2_addr, empty)
-        self.assertEqual(call_pg(2, host.ORIENT_HORIZONTAL, 0, 1, surf2_addr), 1)
+        self.assertEqual(call_pg(2, 0, 0, 1, surf2_addr), 1)
         self.assertEqual(struct.unpack('<I', uc.mem_read(surf1_addr + sentinel_off, 4))[0], 0xFFAA5500)
 
 
@@ -264,11 +291,12 @@ class PoseGuideBuildTests(unittest.TestCase):
         pose_st = state + pg['state_offset']
         picker_page = state + pk['page_offset']
 
-        # Open pose page (999) from Photo category page (active != 990)
+        # Open pose page (1006) from Photo category page (active != 990)
         active[0] = state + menu['category_pages']['photo']['page_offset']
         fx.call(pgfn['pose_open'], ())
-        self.assertEqual(fx.slots[263], 'Pose guide')
-        self.assertEqual([fx.slots[s] for s in range(266, 272)], list(host.POSE_CAT_NAMES))
+        self.assertEqual(fx.slots[pgu.ROOT_SLOT], 'Pose guide')
+        self.assertEqual([fx.slots[s] for s in pgu.LABEL_SLOTS[:6]], list(host.POSE_CAT_NAMES))
+        self.assertEqual([fx.slots[s] for s in pgu.LABEL_SLOTS[6:8]], ['Mirror', 'Color'])
 
         # Enter category 1 (Mood) -> opens picker (990)
         u.mem_write(pose_page + 22, struct.pack('<HH', 1, 0))
@@ -293,12 +321,20 @@ class PoseGuideBuildTests(unittest.TestCase):
         self.assertEqual(struct.unpack('<I', u.mem_read(pose_st, 4))[0], 8)
         self.assertEqual(fx.opened[-1], (2, pg['page_index']))
 
-        # Once active page returns to pose (999), render restores categories and active mark
+        # Once active page returns to pose (1006), render restores categories and active mark
         active[0] = pose_page
         fx.call(fn['render'], (pose_page,))
-        self.assertEqual(fx.slots[263], 'Pose guide')
-        self.assertEqual([fx.slots[s] for s in range(266, 272)], list(host.POSE_CAT_NAMES))
-        self.assertEqual([fx.slots[s] for s in range(272, 278)], ['---', 'Tuck Hair', '---', '---', '---', '---'])
+        self.assertEqual(fx.slots[pgu.ROOT_SLOT], 'Pose guide')
+        self.assertEqual([fx.slots[s] for s in pgu.LABEL_SLOTS[:6]], list(host.POSE_CAT_NAMES))
+        self.assertEqual([fx.slots[s] for s in pgu.MARK_SLOTS[:6]], ['---', 'Tuck Hair', '---', '---', '---', '---'])
+        # Clicking row 6 (Mirror), row 7 (Color), row 8 (Scale) toggles WPG1 style flags in-place
+        u.mem_write(pose_page + 22, struct.pack('<HH', 6, 0))
+        fx.call(pgfn['pose_action'], (pose_page,))
+        u.mem_write(pose_page + 22, struct.pack('<HH', 7, 0))
+        fx.call(pgfn['pose_action'], (pose_page,))
+        u.mem_write(pose_page + 22, struct.pack('<HH', 8, 0))
+        fx.call(pgfn['pose_action'], (pose_page,))
+        self.assertEqual(struct.unpack('<I', u.mem_read(pose_st + pgu.STYLE_FIELD, 4))[0], 1 | (1 << 1) | (1 << 3))
 
 
 if __name__ == '__main__':

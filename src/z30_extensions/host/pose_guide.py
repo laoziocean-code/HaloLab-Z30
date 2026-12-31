@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
 """Host reference model and compact vector template pack for Pose Guide live-view overlay.
@@ -151,8 +151,19 @@ RENDER_HORIZ = 0
 RENDER_CCW = 1
 RENDER_CW = 2
 
-# RGBA8888 (0xAABBGGRR) matching Z30 live-view image surface.
+# Little-endian RGBA8888 (0xAABBGGRR in u32 -> [R, G, B, A] in memory) matching Z30 live-view image surface.
 COLOR_WHITE = 0xD8FFFFFF   # ~85% alpha crisp soft-white 2px dash
+COLOR_GOLD = 0xE066D1FF    # #FFD166 warm gold
+COLOR_CYAN = 0xE0D8E828    # #28E8D8 cyan
+COLOR_RED = 0xD85252FF     # #FF5252 night red
+STYLE_COLORS = (COLOR_WHITE, COLOR_GOLD, COLOR_CYAN, COLOR_RED)
+STYLE_COLOR_NAMES = ('White', 'Gold', 'Cyan', 'Red')
+STYLE_COLOR_LABELS_ZH = (('经典白', '經典白'), ('暖金', '暖金'), ('荧光青', '螢光青'), ('暗夜红', '暗夜紅'))
+# Backward-compatible 13-step scale table: 0=100%, 1=115%, 2=85%, 3..12=remaining 70%..130% (5% steps).
+STYLE_SCALE_PCTS = (100, 115, 85, 70, 75, 80, 90, 95, 105, 110, 120, 125, 130)
+STYLE_SCALE_NAMES = tuple(f'{p}%' for p in STYLE_SCALE_PCTS)
+STYLE_SCALE_MAX = len(STYLE_SCALE_PCTS) - 1
+STYLE_MASK = 0xFF
 COLOR_SHADOW = 0x66000000  # ~40% alpha subtle dark backing for bright walls
 
 # Dash pattern along connected polyline step count (in pixels).
@@ -234,21 +245,30 @@ def fit_square_box(rect: tuple[int, int, int, int]) -> tuple[int, int, int]:
     return ox, oy, side
 
 
-def fit_pose_box(rect: tuple[int, int, int, int], render_ori: int) -> tuple[int, int, int]:
+def fit_pose_box(rect: tuple[int, int, int, int], render_ori: int, scale_idx: int = 0) -> tuple[int, int, int]:
     """Orientation-aware pose framing box (ox, oy, side) matching modules/pose_guide/pose_guide.c.
 
-    - Horizontal: centered square (96% of min(rw, rh)).
+    - Horizontal: centered square (96% of min(rw, rh)) * scale.
     - Vertical CCW/CW: taller leg-lengthening framing with feet flush near the bottom edge
       (r0x=0 for CCW -> x0 + pad_bot; r0x=1000 for CW -> x1 - side - pad_bot).
     """
+    pct = STYLE_SCALE_PCTS[scale_idx] if 0 <= scale_idx < len(STYLE_SCALE_PCTS) else 100
     if render_ori == RENDER_HORIZ:
-        return fit_square_box(rect)
+        ox, oy, side = fit_square_box(rect)
+        if pct == 100:
+            return ox, oy, side
+        x0, y0, x1, y1 = rect
+        rw, rh = x1 - x0, y1 - y0
+        s = (min(rw, rh) * 96) // 100
+        s = (s * pct) // 100
+        return x0 + int((rw - s) / 2), y0 + int((rh - s) / 2), s
     x0, y0, x1, y1 = rect
     rw = x1 - x0
     rh = y1 - y0
     s_max_w = (rw * 92) // 100
     s_max_h = (rh * 112) // 100
     side = s_max_w if s_max_w < s_max_h else s_max_h
+    side = (side * pct) // 100
     oy = y0 + int((rh - side) / 2)  # match C truncate-toward-zero when side > rh
     pad_bot = (rw * 3) // 100
     if render_ori == RENDER_CCW:
@@ -269,7 +289,10 @@ def resolve_render_orient(orient_mode: int, sensor_pose: int = 0) -> int:
     return RENDER_HORIZ
 
 
-def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, render_ori: int) -> tuple[int, int]:
+def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, render_ori: int,
+                   mirror: bool = False) -> tuple[int, int]:
+    if mirror:
+        nx = COORD_MAX - nx
     if render_ori == RENDER_CCW:
         rx, ry = COORD_MAX - ny, nx
     elif render_ori == RENDER_CW:
@@ -281,20 +304,22 @@ def _project_point(nx: int, ny: int, ox: int, oy: int, side: int, render_ori: in
     return px, py
 
 
-def _put_px(buf: bytearray, w: int, h: int, x: int, y: int, color: int, pass_kind: int) -> None:
+def _put_px(buf: bytearray, w: int, h: int, x: int, y: int, active_color: int, pass_kind: int) -> None:
     if x < 0 or y < 0 or x >= w or y >= h:
         return
     off = (y * w + x) * 4
     if pass_kind == 2:
-        if struct.unpack_from('<I', buf, off)[0] in (COLOR_SHADOW, COLOR_WHITE):
+        if struct.unpack_from('<I', buf, off)[0] in (COLOR_SHADOW, active_color):
             struct.pack_into('<I', buf, off, 0)
+    elif pass_kind == 0:
+        struct.pack_into('<I', buf, off, COLOR_SHADOW)
     else:
-        struct.pack_into('<I', buf, off, color)
+        struct.pack_into('<I', buf, off, active_color)
 
 
 def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, y1: int,
-                     dash_in: int, *, pass_kind: int) -> int:
-    """pass_kind: 0=draw shadow, 1=draw 2px white, 2=erase both."""
+                     dash_in: int, *, active_color: int = COLOR_WHITE, pass_kind: int) -> int:
+    """pass_kind: 0=draw shadow, 1=draw 2px styled stroke, 2=erase both."""
     dx = x1 - x0
     adx = -dx if dx < 0 else dx
     sx = 1 if x0 < x1 else -1
@@ -308,19 +333,19 @@ def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, 
     while True:
         if dash < DASH_ON:
             if pass_kind == 0:
-                _put_px(buf, w, h, x, y + 1, COLOR_SHADOW, 0)
-                _put_px(buf, w, h, x + 1, y + 1, COLOR_SHADOW, 0)
+                _put_px(buf, w, h, x, y + 1, active_color, 0)
+                _put_px(buf, w, h, x + 1, y + 1, active_color, 0)
             elif pass_kind == 1:
-                _put_px(buf, w, h, x, y, COLOR_WHITE, 1)
+                _put_px(buf, w, h, x, y, active_color, 1)
                 if horiz:
-                    _put_px(buf, w, h, x, y + 1, COLOR_WHITE, 1)
+                    _put_px(buf, w, h, x, y + 1, active_color, 1)
                 else:
-                    _put_px(buf, w, h, x + 1, y, COLOR_WHITE, 1)
+                    _put_px(buf, w, h, x + 1, y, active_color, 1)
             else:
-                _put_px(buf, w, h, x, y, 0, 2)
-                _put_px(buf, w, h, x + 1, y, 0, 2)
-                _put_px(buf, w, h, x, y + 1, 0, 2)
-                _put_px(buf, w, h, x + 1, y + 1, 0, 2)
+                _put_px(buf, w, h, x, y, active_color, 2)
+                _put_px(buf, w, h, x + 1, y, active_color, 2)
+                _put_px(buf, w, h, x, y + 1, active_color, 2)
+                _put_px(buf, w, h, x + 1, y + 1, active_color, 2)
         if x == x1 and y == y1:
             break
         e2 = err * 2
@@ -338,14 +363,21 @@ def _draw_dashed_seg(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, 
 
 def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_AUTO,
               aspect_idx: int = 0, *, sensor_pose: int = 0,
+              style_flags: int = 0,
               width: int = CANVAS_W, height: int = CANVAS_H,
               erase: bool = False) -> tuple[int, int, int, int] | None:
     """Render (or erase) pose_id (1..30) onto a width*height*4 RGBA8888 bytearray."""
     if not (1 <= pose_id < POSE_COUNT):
         return None
+    sf = style_flags & STYLE_MASK
+    mirror = bool(sf & 1)
+    active_color = STYLE_COLORS[(sf >> 1) & 3]
+    scale_idx = (sf >> 3) & 0x1F
+    if scale_idx > STYLE_SCALE_MAX:
+        scale_idx = 0
     render_ori = resolve_render_orient(orient, sensor_pose)
     rect = active_viewport_rect(aspect_idx, width, height)
-    ox, oy, side = fit_pose_box(rect, render_ori)
+    ox, oy, side = fit_pose_box(rect, render_ori, scale_idx)
     if side < 16:
         return None
     segs = POSE_TEMPLATES[pose_id - 1]
@@ -354,11 +386,12 @@ def draw_pose(rgba: bytearray, pose_id: int, orient: int = ORIENT_AUTO,
         dash = 0
         prev_p1: tuple[int, int] | None = None
         for x0, y0, x1, y1 in segs:
-            px0, py0 = _project_point(x0, y0, ox, oy, side, render_ori)
-            px1, py1 = _project_point(x1, y1, ox, oy, side, render_ori)
+            px0, py0 = _project_point(x0, y0, ox, oy, side, render_ori, mirror=mirror)
+            px1, py1 = _project_point(x1, y1, ox, oy, side, render_ori, mirror=mirror)
             if prev_p1 != (px0, py0):
                 dash = 0
-            dash = _draw_dashed_seg(rgba, width, height, px0, py0, px1, py1, dash, pass_kind=pass_kind)
+            dash = _draw_dashed_seg(rgba, width, height, px0, py0, px1, py1, dash,
+                                    active_color=active_color, pass_kind=pass_kind)
             prev_p1 = (px1, py1)
     return rect
 

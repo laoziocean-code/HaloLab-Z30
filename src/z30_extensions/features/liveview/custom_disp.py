@@ -1,7 +1,7 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
-# See licenses/Wonder-Lantern.txt and THIRD_PARTY_NOTICES.md.
+# See LICENSE and THIRD_PARTY_NOTICES.md.
 """Custom DISP runtime hooks (Z5-style per-DISP customization on Nikon Z30).
 
 Preserves the stock 5-page DISP cycle (DISP 0..3 + DISP 4 Monitor Off).
@@ -61,6 +61,37 @@ def add_stock_graph_guard(plan):
         mov r6,r0;ldr.w pc,={HIST_DRAW_CONTINUE | 1};''', entry, size))
     plan.edit(HIST_DRAW_SITE, jump(HIST_DRAW_SITE, entry, len(HIST_DRAW_EXPECTED)),
               'Live view: suppress stock histogram during portrait or starlight display', HIST_DRAW_EXPECTED)
+
+
+def _restore_redraw(plan, get):
+    """The UI may already have painted the stock DISP before CDS1 was restored."""
+    from ..photo.photo_lut import AF_WORKING
+    from ..portrait.layout import (
+        DRAW_BUSY, FULL_PAGE_REDRAW, FULL_PAGE_REDRAW_EXPECTED, OVERLAY_BUSY, PHOTO_BACKEND, UI_SERVICE_PHASE,
+    )
+    from .custom_disp_ui import REPAINT, SNAPSHOT
+
+    # Just after portrait's update hook and the stock update gate. r1 is the
+    # view kind. Run only on the GUI task, never in the settings loader.
+    site = 0x10310C18
+    stock = bytes.fromhex('50f82100bde81040')
+    if plan.image.read(FULL_PAGE_REDRAW, len(FULL_PAGE_REDRAW_EXPECTED)) != FULL_PAGE_REDRAW_EXPECTED:
+        raise ValueError('Unexpected shooting UI redraw entry')
+    idle = ''.join(f"{c('r2', a)}ldr r2,[r2];cmp r2,#0;bne done;" for a in (DRAW_BUSY, AF_WORKING, *OVERLAY_BUSY))
+    hook = plan.alloc(bytes(192))
+    plan.put(hook, assemble(f'''
+        push {{r0-r3,r12,lr}};cmp r1,#0;bne done;
+        {n(get)}cmp r0,#0;beq done;ldr r2,[r0,#{REPAINT}];cmp r2,#1;bne done;
+        dmb ish;ldr r2,[r0];cmp r2,#1;bne done;
+        {c('r2', UI_SERVICE_PHASE)}ldrb r2,[r2];subs r2,#1;cmp r2,#1;bhi done;
+        {c('r2', PHOTO_BACKEND)}ldr r2,[r2];cmp r2,#1;bne done;
+        {c('r2', SNAPSHOT)}ldrb r2,[r2,#0x44];cmp r2,#0;bne done;
+        {idle}
+        movs r2,#0;str r2,[r0,#{REPAINT}];movs r0,#0;{n(FULL_PAGE_REDRAW)}
+        done:pop {{r0-r3,r12,lr}};ldr.w r0,[r0,r1,lsl #2];pop.w {{r4,lr}};ldr.w pc,={(site + len(stock)) | 1};
+    ''', hook, 192))
+    plan.edit(site, jump(site, hook, len(stock)), 'Custom DISP: repaint once after settings restore', stock)
+    return hex(hook | 1)
 
 
 def add(plan):
@@ -293,6 +324,7 @@ def add(plan):
                           payload=hex(wf_payload), payload_bytes=len(waveform_blob.PAYLOAD))
 
     plan.features['custom_disp'] = dict(
+        restore_redraw=_restore_redraw(plan, cdisp_get),
         helpers=dict(map_info=hex(map_info | 1), map_level=hex(map_level | 1), map_class=hex(map_class | 1)),
         gate_hooks=gate_hooks,
         disp_hooks=disp_hooks,

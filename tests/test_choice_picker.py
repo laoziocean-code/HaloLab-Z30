@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """End-to-end Unicorn tests for the shared choice picker subpage (menu/picker.py).
@@ -212,9 +212,9 @@ class ChoicePickerTests(unittest.TestCase):
         st = fx.state + grain['state_offset']
         act = int(grain['functions']['grain_action'], 16) & ~1
 
-        # Style (row 0): OFF / FUJI400 / HP5 -> pick HP5 (2).
+        # Style (row 0): OFF / FUJI400 / HP5 / TRIX400 / CINE500 -> pick HP5 (2).
         self._activate_row(fx, act, page, 0)
-        self._assert_picker_open(fx, page, 'Style', ['OFF', 'FUJI400', 'HP5'], 0)
+        self._assert_picker_open(fx, page, 'Style', ['OFF', 'FUJI400', 'HP5', 'TRIX400', 'CINE500'], 0)
         self._pick_and_expect_return(fx, grain['page_index'], 2)
         self.assertEqual(struct.unpack('<I', fx.u.mem_read(st, 4))[0], 2)
 

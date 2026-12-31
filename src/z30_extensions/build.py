@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Compose stock-relative firmware features."""
@@ -11,12 +11,12 @@ from .platform.z30_120 import BASE, STOCK_SHA256, STOCK_SIZE, sha256
 PRESETS = ('full', 'liveview-dual', 'custom-disp', 'red-night', 'shutter-sound', 'm900', 'mtp-fast', 'video-rot',
            'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'wifi-5ghz', 'date-stamp', 'film-grain', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'portrait-ui',
            'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'photo-lut', 'imenu-page2', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode')
+           'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode', 'mode-look-memory')
 LEGACY_PRESETS = ('modular', 'fn-zebra', 'imu-embedding', 'halolab', 'halolab-full')
 FEATURE_ORDER = ('liveview-dual', 'custom-disp', 'red-night', 'm900', 'shutter-sound', 'mtp-fast', 'video-rot',
                  'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'wifi-5ghz', 'skin-soften', 'soft-focus', 'photo-lut', 'film-grain', 'halation', 'date-stamp', 'camera-profile', 'pose-guide', 'portrait-ui',
                  'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'focal-length', 'nef-menu', 'nef-uncompressed', 'nef-compressed',
-                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode')
+                 'battery-percent', 'net-priority', 'af-priority', 'starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode', 'mode-look-memory')
 # Opt-in builds, not part of full.
 EXPERIMENTAL_FEATURES = ('battery-percent', 'net-priority', 'af-priority', 'halation', 'camera-profile', 'pose-guide',
                          'subject-shield', 'track-recover', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1')
@@ -40,7 +40,7 @@ MODULAR_FEATURES = ('liveview-dual', 'm900', 'shutter-sound')
 # Features with a page in the extension menu. Any of them (or the shutter sound)
 # brings the menu framework; none of them brings the shutter sound any more.
 MENU_FEATURES = ('starlight', 'pre-capture', 'live-photo', 'open-gate', 'oversampled-1080p', 'custom-disp', 'red-night', 'bitrate-slowmo-uncap', 'aspect-profiles', 'photo-zebra', 'imenu-page2', 'photo-lut', 'halation', 'camera-profile', 'pose-guide', 'soft-focus', 'skin-soften', 'date-stamp', 'portrait-ui', 'nef-menu',
-                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode')
+                 'gyro-evr', '3d-tracking', 'af-frame-colour', 'af-tracker', 'focus-lock', 'level-type-a', 'iso-double-click', 'film-grain', 'net-priority', 'subject-shield', 'track-recover', 'af-jump-confirm', 'quick-share', 'mf-focus-green', 'halolab-sta', 'face-v2', 'bird-v1', 'tone-mode', 'mode-look-memory')
 
 
 def resolve_presets(preset='full'):
@@ -268,7 +268,7 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
             nef='nef-menu' in features,
             gyro='gyro-evr' in features, trk3d='3d-tracking' in features, afcol='af-frame-colour' in features,
             aftrk='af-tracker' in features, flock='focus-lock' in features, netpr='net-priority' in features,
-            level='level-type-a' in features, cdisp='custom-disp' in features, rednight='red-night' in features, star='starlight' in features, isodbl='iso-double-click' in features, shield='subject-shield' in features, trkrec='track-recover' in features, jumpcf='af-jump-confirm' in features, facev2='face-v2' in features, birdv1='bird-v1' in features, tonemode='tone-mode' in features, tcptst=bool(tcp_test),
+            level='level-type-a' in features, cdisp='custom-disp' in features, rednight='red-night' in features, star='starlight' in features, isodbl='iso-double-click' in features, shield='subject-shield' in features, trkrec='track-recover' in features, jumpcf='af-jump-confirm' in features, facev2='face-v2' in features, birdv1='bird-v1' in features, tonemode='tone-mode' in features, modelook='mode-look-memory' in features, tcptst=bool(tcp_test),
             aspect='aspect-profiles' in features, aspect_trace=aspect_trace, aspect_border=aspect_border,
             aspect_border_diagnostic=aspect_border_diagnostic,aspect_border_lease=aspect_border_lease,
             aspect_mask=aspect_mask, aspect_mask_trial=aspect_mask_trial, aspect_native_lv=aspect_native_lv,
@@ -384,6 +384,10 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
         # After all coordinated modules are registered so offsets and function pointers resolve.
         from .features.photo.camera_profile import add
         add(plan)
+    if 'mode-look-memory' in features:
+        # Must run AFTER camera_profile.add(plan) so cam_state_off / cam_apply / cam_pause resolve!
+        from .features.photo import mode_look_memory
+        mode_look_memory.add(plan)
     if 'portrait-ui' in features:
         from .features.portrait.layout import add
         add(plan)
@@ -459,13 +463,8 @@ def build(source, preset='full', *, aspect_trace=False, aspect_border=False,
     if evr_hook:
         from .features.modules.evr_hook import add
         add(plan)
-    if imu_hook:
-        from .features.modules.imu_hook import add
-        add(plan)
-    if (getattr(plan, 'imu_extras', None) and 'imu_hook' not in plan.features
-            and (not card or 'shutter-sound' in features)):
-        # A sound-only card needs the same polling tick as full, where the
-        # tracker / gyro hook already runs the registered callbacks.
+    # A minimal card can register ticks without the gyro, tracker or Core API.
+    if (imu_hook or getattr(plan, 'imu_extras', None)) and 'imu_hook' not in plan.features:
         from .features.modules.imu_hook import add
         add(plan)
     if face_hook:

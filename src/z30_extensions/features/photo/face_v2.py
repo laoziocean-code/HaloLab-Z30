@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Built-in FaceNetV2 (v2_9m + chooser + eye_e16) & BirdNet (b7m + be24) detector for card WL.PATCH.
@@ -7,7 +7,7 @@ Both detectors share one private 4-byte hook cell, one 226 KB QNN arena, one eye
 and one low-priority WLFFUSE RTOS task. Zero 4-16 MiB USB pool and zero 2 MiB shots buffer.
 Controlled independently by:
   - Extensions > Photo > AI face & eye (OFF / ON, default ON, Z30/WL.CFG tag WLF2)
-  - Photo Shooting Menu / Extensions > Focus & display > AI bird AF (OFF / Animal+Bird / Bird only, WLB1)
+  - Photo Shooting Menu / Extensions > Focus & display > AI bird AF (OFF / Animal+Bird / Bird only, WLB2)
 """
 
 import glob
@@ -69,13 +69,47 @@ def _find_tool_dirs():
     return dirs
 
 
-def build_blob(*flags):
-    """Compile research/detect/modules/face_v2_builtin/build.sh into PIC flat bytes."""
+def _build_env():
     env = os.environ.copy()
     extra = _find_tool_dirs()
     if extra:
         env['PATH'] = os.pathsep.join(extra + [env.get('PATH', '')])
-    sh_exe = shutil.which('sh', path=env.get('PATH')) or 'sh'
+    for tool in ('sh', 'arm-none-eabi-readelf', 'arm-none-eabi-objcopy'):
+        if not shutil.which(tool, path=env.get('PATH')):
+            raise FileNotFoundError(f'{tool} not found. Install a POSIX shell and Arm GNU Toolchain.')
+    return env
+
+
+def _compact_models(flow):
+    root = BIRD_RUNS.parent / 'runs_v2/local01/full'
+    main = BIRD_RUNS.parent / 'runs_v2/kd01/guard/bird.qnn' if flow else root / 'b7m_320/bird.qnn'
+    return main, root / 'be24/bird_eye.qnn'
+
+
+def check_presets(presets):
+    """These optional models and the build tools are not distributed with the normal kit."""
+    selected = [presets] if isinstance(presets, str) else presets
+    variant = os.environ.get('WL_BIRD_320')
+    bird = _compact_models(variant == 'flow') if variant in ('1', 'targeted', 'flow') else DEFAULT_BIRD_MODELS
+    for name, models in (('face-v2', DEFAULT_MODELS), ('bird-v1', bird)):
+        if name not in selected:
+            continue
+        missing = [str(p.relative_to(ROOT)) for p in models if not p.is_file()]
+        if missing:
+            raise ValueError(
+                f'{name} requires separately exported models ({", ".join(missing)}), '
+                'a POSIX shell and Arm GNU Toolchain. Omit this preset for a standard build.'
+            )
+        try:
+            _build_env()
+        except FileNotFoundError as error:
+            raise ValueError(f'{name}: {error}') from error
+
+
+def build_blob(*flags):
+    """Compile research/detect/modules/face_v2_builtin/build.sh into PIC flat bytes."""
+    env = _build_env()
+    sh_exe = shutil.which('sh', path=env.get('PATH'))
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / 'face_v2_builtin.bin'
         subprocess.run(
@@ -184,12 +218,28 @@ def _read_blobs(paths, expected_len, label):
     return out
 
 
-def add(plan, face=True, bird=False, models=DEFAULT_MODELS, bird_models=DEFAULT_BIRD_MODELS, blob=None):
+def add(
+    plan,
+    face=True,
+    bird=False,
+    models=DEFAULT_MODELS,
+    bird_models=DEFAULT_BIRD_MODELS,
+    blob=None,
+    *,
+    bird_every=4,
+    bird_hybrid=False,
+):
     """Add built-in FaceNetV2 and/or BirdNet+BirdEyeNet to a card WL.PATCH plan."""
     if not plan.card:
         raise ValueError('face-v2 / bird-v1 are only available in card builds')
     if not (face or bird):
         raise ValueError('At least one of face or bird must be enabled')
+    if type(bird_every) is not int or bird_every not in (1, 2, 4):
+        raise ValueError('bird_every must be 1, 2 or 4 detection cycles')
+    if bird_every != 4 and (not bird or blob is not None):
+        raise ValueError('A custom bird interval requires compiling the built-in bird module')
+    if bird_hybrid and (face or not bird or bird_every != 1 or os.environ.get('WL_BIRD_320') != 'flow'):
+        raise ValueError('Hybrid tracking requires bird-only Flow with a one-cycle interval')
 
     face_choice = getattr(plan, 'facev2_choice', None) if face else None
     if face and face_choice is None:
@@ -205,24 +255,28 @@ def add(plan, face=True, bird=False, models=DEFAULT_MODELS, bird_models=DEFAULT_
     targeted = flow or (bird and os.environ.get('WL_BIRD_320') == 'targeted')
     compact = compact or targeted
     flags = ['-DBIRD_320'] if compact else []
+    if bird_hybrid:
+        flags.append('-DBIRD_HYBRID')
+    if bird and bird_every != 4:
+        flags.append(f'-DBIRD_EVERY_DEFAULT={bird_every}')
     if targeted:
         flags.append('-DBIRD_TARGETED')
     if compact:
         if blob is not None or bird_models != DEFAULT_BIRD_MODELS:
             raise ValueError('WL_BIRD_320 requires the matching local01 model pair and module')
-        root = BIRD_RUNS.parent / 'runs_v2/local01/full'
-        main = root / 'b7m_320/bird.qnn'
         if flow:
-            main = BIRD_RUNS.parent / 'runs_v2/kd01/guard/bird.qnn'
             flags.extend(
                 '-DBIRD_BODY -DBIRD_PROTECT_LARGE -DQNN_UNROLL -DBIRD_ONE -DBIRD_P2 '
                 '-DBIRD_RANK -DQNN_FIRST_PAIR -DBIRD_KD -DBIRD_KD_GUARD -DBIRD_FIELD '
                 '-DBIRD_WIDE -DBIRD_FLOW'.split()
             )
             with tempfile.TemporaryDirectory() as tmp:
-                subprocess.run([sys.executable, 'flow_headers.py', tmp], cwd=BIRD_RUNS.parent, check=True)
+                headers = [sys.executable, 'flow_headers.py', tmp]
+                if bird_hybrid:
+                    headers.append('--hybrid')
+                subprocess.run(headers, cwd=BIRD_RUNS.parent, check=True)
                 blob = build_blob(*flags, '-I' + Path(tmp).as_posix())
-        bird_bytes = _read_blobs((main, root / 'be24/bird_eye.qnn'), 2, 'bird-320')
+        bird_bytes = _read_blobs(_compact_models(flow), 2, 'bird-320')
     else:
         bird_bytes = _read_blobs(bird_models, 2, 'bird-v1') if bird else None
     code = blob if blob is not None else build_blob(*flags)
@@ -230,6 +284,7 @@ def add(plan, face=True, bird=False, models=DEFAULT_MODELS, bird_models=DEFAULT_
     plan.alloc(bytes((-plan.address) % 4))
     # Flow keeps the selected profile, completion count, AF, history and
     # candidate count in the five words after the existing function cell.
+    # Hybrid builds replace AF and history with local and refresh counts.
     # Combined builds also expose face completion count and last main pass in us.
     cell = plan.alloc(bytes((32 if face else 24) if flow else 4))
     plan.features['qnn_profile'] = 'external' if external_blob else (os.environ.get('WL_QNN_PROFILE') or 'pipe')
@@ -304,7 +359,7 @@ def add(plan, face=True, bird=False, models=DEFAULT_MODELS, bird_models=DEFAULT_
             else 'b7m_320 + be24'
             if compact
             else 'b7m + be24',
-            every_default=4,
+            every_default=bird_every,
             sure_default=2,
             code=hex(code_addr),
             code_bytes=len(code),
@@ -314,4 +369,6 @@ def add(plan, face=True, bird=False, models=DEFAULT_MODELS, bird_models=DEFAULT_
             choice_fn=hex(bird_choice | 1),
             hooks=hooks,
         )
+    if bird_hybrid:
+        plan.features['bird_v1']['hybrid'] = dict(profile=2, refresh_steps=6, max_age=3)
     return hooks

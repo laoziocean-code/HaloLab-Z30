@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT
 # Copyright (c) 2026 HaloLab Z30 contributors
 """HaloLab Z30 PTP extension handler (0x9F80..0x9F84) & safe POSE.BIN loader.
 
@@ -24,11 +24,14 @@ OP_PARAM_GET = 0x9F88
 OP_PARAM_SET = 0x9F89
 OP_IMENU_GET = 0x9F8A
 OP_IMENU_SET = 0x9F8B
+OP_SLOT_OP = 0x9F8C
+OP_MODELOOK_GET = 0x9F8D
 
 OPCODES = (
     OP_CAPS, OP_BEGIN, OP_CHUNK, OP_COMMIT, OP_ABORT,
     OP_RELOAD, OP_STAT_LIVE, OP_READ_LIVE,
     OP_PARAM_GET, OP_PARAM_SET, OP_IMENU_GET, OP_IMENU_SET,
+    OP_SLOT_OP, OP_MODELOOK_GET,
 )
 
 ACT_INIT = 0
@@ -48,6 +51,8 @@ ACT_PARAM_SET = 14
 ACT_IMENU_GET = 15
 ACT_IMENU_PRE = 16
 ACT_IMENU_DATA = 17
+ACT_SLOT_OP = 18
+ACT_MODELOOK_GET = 19
 
 FS_SEEK = 0x102C8A98
 
@@ -110,7 +115,7 @@ def add(plan, *, build_tag='dev', resident_id=0):
     tag_bytes = (build_tag or 'dev').encode('ascii', 'replace')[:31] + b'\x00'
     tag_addr = plan.alloc(tag_bytes + bytes(-len(tag_bytes) % 4))
     recs_addr = plan.alloc(bytes(len(OPCODES) * 28))
-    env_addr = plan.alloc(bytes(39 * 4))
+    env_addr = plan.alloc(bytes(41 * 4))
 
     def alloc_stub(name, asm, cap=64):
         addr = plan.alloc(bytes(cap))
@@ -140,6 +145,8 @@ def add(plan, *, build_tag='dev', resident_id=0):
     imenu_get_addr = alloc_stub('imenu_get', _entry_stub(code_addr, env_addr, ACT_IMENU_GET, forward_args=True), 48)
     imenu_pre_addr = alloc_stub('imenu_pre', _entry_stub(code_addr, env_addr, ACT_IMENU_PRE, forward_args=True), 48)
     imenu_data_addr = alloc_stub('imenu_data', _entry_stub(code_addr, env_addr, ACT_IMENU_DATA, forward_args=True), 48)
+    slot_op_addr = alloc_stub('slot_op', _entry_stub(code_addr, env_addr, ACT_SLOT_OP, forward_args=True), 48)
+    modelook_get_addr = alloc_stub('modelook_get', _entry_stub(code_addr, env_addr, ACT_MODELOOK_GET, forward_args=True), 48)
     pose_load_addr = alloc_stub(
         'pose_load', _entry_stub(code_addr, env_addr, ACT_POSE_LOAD, always_one=True), 48
     ) if (pose_tpl_cell or pose_names_cell) else 0
@@ -232,13 +239,15 @@ def add(plan, *, build_tag='dev', resident_id=0):
         struct.pack('<7I', OP_IMENU_GET, 1, 0, 0, imenu_get_addr | 1, idle_addr | 1, idle_addr | 1),
         struct.pack('<7I', OP_IMENU_SET, 0, 0, debug_ptp.DATA_OUT_GETTER,
                     imenu_pre_addr | 1, imenu_data_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_SLOT_OP, 1, 0, 0, slot_op_addr | 1, idle_addr | 1, idle_addr | 1),
+        struct.pack('<7I', OP_MODELOOK_GET, 1, 0, 0, modelook_get_addr | 1, idle_addr | 1, idle_addr | 1),
     ])
     plan.put(recs_addr, recs)
 
     pfns = getattr(plan, 'halolab_param_fns', None) or {}
     flags = ENV_FLAG_HAS_CORE_API if has_core_api else 0
     env = struct.pack(
-        '<39I',
+        '<41I',
         flags,
         debug_ptp.DEBUG_STATE_CELL,
         core_api_table,
@@ -278,6 +287,8 @@ def add(plan, *, build_tag='dev', resident_id=0):
         (pfns['param_set'] | 1) if pfns.get('param_set') else 0,
         (pfns['imenu_get'] | 1) if pfns.get('imenu_get') else 0,
         (pfns['imenu_set'] | 1) if pfns.get('imenu_set') else 0,
+        (pfns['slot_op'] | 1) if pfns.get('slot_op') else 0,
+        (pfns['modelook_get'] | 1) if pfns.get('modelook_get') else 0,
     )
     plan.put(env_addr, env)
 
@@ -318,7 +329,12 @@ def add(plan, *, build_tag='dev', resident_id=0):
             param_set=hex(OP_PARAM_SET),
             imenu_get=hex(OP_IMENU_GET),
             imenu_set=hex(OP_IMENU_SET),
+            slot_op=hex(OP_SLOT_OP),
+            modelook_get=hex(OP_MODELOOK_GET),
         ),
+        slot_op=bool(pfns.get('slot_op')),
+        mode_look=bool(pfns.get('modelook_get')),
+        pose_style=True,
         param_ctrl=bool(pfns.get('param_get')),
         live_read=True,
         live_reload=dict(

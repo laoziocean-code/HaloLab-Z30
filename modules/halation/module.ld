@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 */
+/* Copyright (c) 2026 HaloLab Z30 contributors */
 /* Halation payload: one flat position-independent blob, entry at offset 0. */
 ENTRY(halation)
 SECTIONS

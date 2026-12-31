@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 # https://github.com/WonderLantern/wonder-lantern-z30
 """Tone mode selector (SDR / HLG / N-Log), saved in Z30/WL.CFG (tag WTM1).
@@ -26,6 +26,8 @@ PAGE = ListPage(
     'Tone mode',
     map(Option, LABELS),
     slots=own_slots('tonemode'),
+    state_bytes=32,
+    choice='late',
     save=Save(MAGIC, 'WL-TONE.CFG'),
 )
 
@@ -33,6 +35,9 @@ PAGE = ListPage(
 def prepare(plan, f, resources, allocation_size):
     page = PAGE.prepare(plan, f, resources, allocation_size)
     plan.tonemode_get = f['tonemode_get']
+    # Flash has no loader. Defer settings I/O until the UI is up, outside MIPU.
+    if not plan.card:
+        plan.imu_extras = list(getattr(plan, 'imu_extras', ())) + [f['tonemode_choice']]
     return page
 
 

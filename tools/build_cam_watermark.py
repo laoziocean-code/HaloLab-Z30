@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Rebuild cam_watermark payload from modules/cam_watermark/cam_watermark.c."""
 import argparse
 import hashlib

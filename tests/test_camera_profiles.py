@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Unit and Unicorn emulation tests for Dual Simulated Cameras v5 (32 Cloud + 32 Film = 64)."""
 import hashlib
 import struct

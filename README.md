@@ -13,8 +13,8 @@
 
 **HaloLab Z30** 是面向 **Nikon Z30（原厂固件 C 1.20）** 的第三方非官方社区衍生固件扩展，基于 **[WonderLantern/wonder-lantern-z30](https://github.com/WonderLantern/wonder-lantern-z30)** 底座开发，与 Nikon 公司及 Wonder Lantern 官方均无隶属或背书关系。
 
-- **当前最新版本**：**[v6.0-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.0-halolab)**（固件构建 `halolab-v23` · 对应本仓库 Tag `v6.0-halolab` 完整源码）
-- **配套跨平台客户端（MIT 独立仓）**：**[laoziocean-code/halolab-z30-studio](https://github.com/laoziocean-code/halolab-z30-studio)**（当前 **[v0.4.0](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.4.0)**，包含 Windows 桌面暗房与 Android arm64 手机伴侣 App，通过公开 PTP/IP 协议与文件契约解耦）
+- **当前最新版本**：**[v6.1-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.1-halolab)**（固件构建 `halolab-v28` · 对应本仓库 Tag `v6.1-halolab` 完整源码）
+- **配套跨平台客户端（MIT 独立仓）**：**[laoziocean-code/halolab-z30-studio](https://github.com/laoziocean-code/halolab-z30-studio)**（当前 **[v0.5.4](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.5.4)**，包含 Android arm64 手机伴侣 App 与 Windows 桌面暗房，通过公开 PTP/IP 协议与文件契约解耦）
 - **免费开源原则**：遵循 **[Wonder Lantern 社区许可证 2.0（WLCL 2.0）](LICENSE)**，永久免费分发、零账号、无后台，严禁任何形式的付费墙、收费入群或商用倒卖。
 
 > [!WARNING]
@@ -60,7 +60,8 @@
 - **机内视频 SDR / HLG / N-Log 三档色调（`src/z30_extensions/features/video/tone_mode.py`）**：支持 4K HLG 直录与拍照 LUT 彻底隔离不串台。
 - **150 套矢量人像姿势库接口**：支持机内预装 30 套（6×5 装配板）与竖拍脚底贴边构图参考（仅显示在取景 OSD 层，不写入成片）。
 - **11 款经典品牌 EXIF 水印与机内相框**：内置 11 枚经典品牌水印（含斜体哈苏 H、Kodak 红标等，白框/暗底自动反色，带双行 EXIF 与日期独立开关）以及拍立得留白框、模拟胶片齿孔框。
-- **内置物理胶片 LUT 定标集成**：集成 10 套基于 `andreavolpato/spektrafilm`（CC BY-SA 4.0）经中立灰曝光增益定标的物理胶片 LUT。
+- **64 款模拟相机 SD 卡包（v6.1 重大修复）**：彻底剔除旧版 10 款 CC BY-SA 错域 `sp_*`（Linear 当 sRGB 用导致中灰爆亮与白点封顶 0.85）及 4 款重裁切电影 LUT，全部替换为 MIT / 原创高宽容度源（含 10 款 `33³` 源），`build_64_card_pack.py` 支持直读 `builtin_luts.zip` 中的 `33³` LUT。
+- **按模式记忆风格 & PTP/IP / STA 扩展（v24–v28）**：新增 `mode-look-memory`（`WML0..2` / `WMC0`）、`pose_guide` 样式位图（镜像/线框色/缩放）、`0x9F8C` 槽位删除与交换、`0x9F8D` 模式记忆查询，并同步合并上游最新改动。
 
 ---
 
@@ -78,11 +79,11 @@
 
 将生成的 `EG209020.BIN` 放入 SD 卡根目录 → 相机进 **设定菜单 → 固件版本 → 更新** → 完成后关机，**务必删掉 SD 卡根目录的 `EG209020.BIN`**。
 
-### 第二步：写入 HaloLab Z30 v6.0 扩展包（老用户直接从此步升级）
+### 第二步：写入 HaloLab Z30 v6.1 扩展包（老用户直接从此步升级）
 
-1. 前往 **[Releases · v6.0-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.0-halolab)** 下载 `HaloLab-Z30-v6.0-SD-Pack.zip`（内含 `Z30/WL.PATCH`、64 款模拟相机 `.YF4`、快门音效与全部开源许可证，不含原厂固件）。
-2. 将压缩包中 `SD卡根目录文件/` 内的 `Z30/`、`SHUTTER/` 与 `SHUTTER.WAV` 直接复制到 SD 卡根目录覆盖（老用户建议提前备份自定义的 `Z30/CAM_NAMES.TXT`）。
-3. 插卡开机看到加载成功提示即可使用；如需无线连接与电脑暗房，前往 **[halolab-z30-studio v0.4.0](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.4.0)** 下载对应 Windows 桌面版或 Android 手机伴侣 APK。
+1. 前往 **[Releases · v6.1-halolab](https://github.com/laoziocean-code/HaloLab-Z30/releases/tag/v6.1-halolab)** 下载 `HaloLab-Z30-v6.1-SD-Pack.zip`（内含 `Z30/WL.PATCH`、修复版 64 款模拟相机 `.YF4`、快门音效与全部开源许可证，不含原厂固件）。
+2. 将压缩包中 `SD卡根目录文件/` 内的 `Z30/`、`SHUTTER/` 与 `SHUTTER.WAV` 直接复制到 SD 卡根目录覆盖（老用户强烈建议同步覆盖 `Z30/LUT/` 以获取修复后的高宽容度 LUT；自定义 `Z30/CAM_NAMES.TXT` 或快门声可提前备份）。
+3. 插卡开机看到加载成功提示即可使用；如需无线连接与手机伴侣，前往 **[halolab-z30-studio v0.5.4](https://github.com/laoziocean-code/halolab-z30-studio/releases/tag/v0.5.4)** 下载最新 Android 手机伴侣 APK（Windows 桌面版见 `v0.4.0`）。
 
 ### 恢复原厂
 - **临时恢复原厂**：拔出 SD 卡，或删除 SD 卡中的 `Z30/` 文件夹后重启，相机立即回到 100% 原厂行为。

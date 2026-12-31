@@ -7,7 +7,6 @@
 本项目沿用并对齐上游项目的 **[Wonder Lantern 社区许可证 2.0](LICENSE)**（`LicenseRef-Wonder-Lantern-Community-2.0`），适用于所有采用 2.0 的上游受许可材料及 HaloLab Z30 在本仓库中的全部修改与新增内容（包括代码、模块、脚本、工具、测试、配置、文档和原创资源）。无单独文件头时也按此规则判断。分发须免费，公开修改版须同步提供对应源码或可编辑文件，二次发布须显著注明上游及非官方身份，并如实区分贡献。该许可包含免费分发限制。
 
 ## 既有授权与例外
-
 [原项目 MIT 文本](licenses/Wonder-Lantern-Z30-MIT.txt)和[旧版社区许可](licenses/Wonder-Lantern.txt)保留供核对原有授权。以往授予的权利不变，未经授权换证的内容仍适用原条款。历史许可不构成对新增内容的任选许可。
 
 混合文件中的不同来源分别适用各自条款。`AND MIT` 表示分发包含 MIT 来源的材料时还须保留适用的 MIT 声明。第三方许可原文、依赖、字体、样图、配置配方和其他外部素材均不因随包分发而换证。未获得第三方授权的材料也不因本项目的许可而获得授权。
@@ -17,7 +16,6 @@
 `src/z30_extensions/builtin_luts.zip` 中的外部 LUT 沿用各自的许可。仓库对原创整合代码的授权不延伸至外部 LUT。
 
 ### shisongsong/lut-studio（MIT）
-
 以下 12 个文件与 [shisongsong/lut-studio v1.1.0](https://github.com/shisongsong/lut-studio/releases/tag/v1.1.0) 发布包 `lut-archive-64-luts.zip` 中的同名文件逐字节一致，按[该版本的 MIT 许可证](licenses/LUT-Studio-MIT.txt)分发。
 
 Copyright (c) 2026 shisongsong
@@ -26,14 +24,13 @@ Copyright (c) 2026 shisongsong
 - `kodak-ektar-100.cube`、`kodachrome-64.cube`、`kodak-trix-400.cube`
 - `leica-ccd.cube`、`leica-mono.cube`、`hasselblad-natural.cube`、`hasselblad-portrait.cube`
 - `cinema-teal.cube`、`airy-day.cube`
-
 ### SpektraFilm 物理胶片 3D LUT（CC BY-SA 4.0）
 
 `src/z30_extensions/builtin_luts.zip` 中包含的 10 套物理胶片模拟 LUT（`spektra-*.cube`，编号 35–44）衍生自 Andrea Volpato 的 [spektrafilm](https://github.com/andreavolpato/spektrafilm) 项目，依 **Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)** 许可证使用与再分发（完整许可文本见 [SPEKTRAFILM_LICENSE.txt](licenses/SPEKTRAFILM_LICENSE.txt)）。与原始 `.cube` 文件相比，HaloLab 针对机内相机直出对各 LUT 进行了中立灰曝光增益定标（neutral-gain calibration），以使 JFIF 中灰输入保持曝光平衡。
 
 ## Wonder-Lantern
 
-[Wonder-Lantern](https://github.com/vic2349/Wonder-Lantern) 是自定义电子快门声音与 64 MiB `.YF4` 照片 3D LUT（Z6 `prepare_looks.py` / `reference.c` 量化与排布约定）的参考项目。上游仓库 `WonderLantern/wonder-lantern-z30` 属于 WonderLantern 组织，提供面向 Z30 的独立实现，不包含该参考项目的 Z6 固件、SHCORE 二进制或示例音频。
+[Wonder-Lantern](https://github.com/vic2349/Wonder-Lantern) 是自定义电子快门声音与 64 MiB `.YF4` 照片 3D LUT（Z6 `prepare_looks.py` / `reference.c` 量化与排布约定）的参考项目。上游仓库 `WonderLantern/wonder-lantern-z30` 属于 WonderLantern 组织，提供面向 Z30 的独立实现，不包含该参考项目的 Z6 固件、SHCORE 二进制或示例音频。本项目声音实现的版权归本项目贡献者所有。
 
 ## Wonder Lantern Z5 胶片颗粒
 
@@ -115,6 +112,8 @@ Copyright (c) 2026 shisongsong
 这些字形属于 Noto 字体的修改版本，按 [SIL Open Font License 1.1](licenses/OFL-Noto-CJK.txt) 授权，不适用本项目的社区许可；不得以 “Source” 为名，也不得单独出售。仓库不附 Noto 字体文件本身，生成数据时需自行下载到 `build/fonts/noto-cjk/`。
 
 ## 依赖
+
+可选的 AirDrop LAN 和 AWDL 实验构建使用 [BearSSL 0.6](https://www.bearssl.org/bearssl-0.6.tar.gz)（Copyright (c) 2016 Thomas Pornin，[MIT 许可全文](licenses/BearSSL-MIT.txt)）。源码包由使用者提供，`tools/build_airdrop.py` 校验后编译。`tools/build_tcp_test.py` 将原包的许可声明写入实验目录的 `BearSSL-LICENSE.txt`。默认 Quick Share 构建不链接 BearSSL。
 
 Keystone 和 Unicorn 通过 Python 依赖安装，各自保留其许可证。本仓库不分发这些依赖的二进制，也不包含第三方固件工具的 XOR 表或密钥工具实现。
 

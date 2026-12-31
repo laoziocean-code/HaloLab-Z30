@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
+# Copyright (c) 2026 HaloLab Z30 contributors
 """Execute the halation gate, hook, C payload, 4-stage pipeline, and WL-GLOW.CFG under Unicorn."""
 import argparse
 import json

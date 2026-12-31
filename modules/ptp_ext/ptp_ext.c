@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0 AND MIT */
 /* Copyright (c) 2026 HaloLab Z30 contributors */
 /*
  * HaloLab Z30 PTP extension handler (0x9F80..0x9F84) and safe POSE.BIN loader.
@@ -31,8 +31,10 @@ typedef int32_t i32;
 #define WL_EXT_OP_READ_LIVE  0x9F87u
 #define WL_EXT_OP_PARAM_GET  0x9F88u
 #define WL_EXT_OP_PARAM_SET  0x9F89u
-#define WL_EXT_OP_IMENU_GET  0x9F8Au
-#define WL_EXT_OP_IMENU_SET  0x9F8Bu
+#define WL_EXT_OP_IMENU_GET    0x9F8Au
+#define WL_EXT_OP_IMENU_SET    0x9F8Bu
+#define WL_EXT_OP_SLOT_OP      0x9F8Cu
+#define WL_EXT_OP_MODELOOK_GET 0x9F8Du
 
 #define RELOAD_POSE      (1u << 0)
 #define RELOAD_NP3       (1u << 1)
@@ -91,6 +93,8 @@ typedef int32_t i32;
 #define ACT_IMENU_GET          15u
 #define ACT_IMENU_PRE          16u
 #define ACT_IMENU_DATA         17u
+#define ACT_SLOT_OP            18u
+#define ACT_MODELOOK_GET       19u
 
 #define ENV_FLAG_HAS_CORE_API  1u
 
@@ -171,6 +175,8 @@ typedef struct {
     u32 fn_param_set;       /* optional Thumb fn(const u32 req[5]) -> u32 */
     u32 fn_imenu_get;       /* optional Thumb fn(u8 out[36]) -> u32 */
     u32 fn_imenu_set;       /* optional Thumb fn(const u8 in[36]) -> u32 */
+    u32 fn_slot_op;         /* optional Thumb fn(const u32 req[4]) -> PTP code */
+    u32 fn_modelook_get;    /* optional Thumb fn(u8 out[64]) -> u32 */
 } ptp_ext_env_t;
 
 static void mem_zero(void *dst, u32 n) {
@@ -617,7 +623,7 @@ static u32 do_pose_load(const ptp_ext_env_t *env) {
 
 static ptp_rec_t *lookup_opcode(u32 opcode, const ptp_ext_env_t *env) {
     ptp_rec_t *recs = (ptp_rec_t *)(uintptr_t)env->recs_ptr;
-    for (u32 i = 0u; i < 12u; ++i) {
+    for (u32 i = 0u; i < 14u; ++i) {
         if (recs[i].opcode == opcode) return &recs[i];
     }
     return 0;
@@ -644,6 +650,8 @@ static u32 do_init(const ptp_ext_env_t *env) {
             ptp_reg(WL_EXT_OP_PARAM_SET, lk, 0);
             ptp_reg(WL_EXT_OP_IMENU_GET, lk, 0);
             ptp_reg(WL_EXT_OP_IMENU_SET, lk, 0);
+            ptp_reg(WL_EXT_OP_SLOT_OP, lk, 0);
+            ptp_reg(WL_EXT_OP_MODELOOK_GET, lk, 0);
         }
     } else if (env->debug_state_cell) {
         volatile u32 *dcell = (volatile u32 *)(uintptr_t)env->debug_state_cell;
@@ -682,7 +690,7 @@ static u32 do_caps(const ptp_ext_env_t *env, const u32 *cmd) {
     static const char p5[] = ",\"pose_active\":";
     static const char p5b[] = ",\"pose_names_active\":";
     static const char p6[] = ",\"pose_reload\":";
-    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true,\"lut_slots\":32,\"param_ctrl\":true,\"imenu\":true,\"half_sound\":true";
+    static const char p6b[] = ",\"live_reload\":true,\"live_read\":true,\"sta_wifi\":true,\"qs_phones\":true,\"lut_slots\":32,\"param_ctrl\":true,\"imenu\":true,\"half_sound\":true,\"halolab_version\":\"halolab-v28\",\"slot_op\":true,\"mode_look\":true,\"pose_style\":true,\"u_profile\":true";
     static const char p7[] = ",\"kinds\":[1,2,3,4,5,6,7,8,9]}";
     static const char t_true[] = "true";
     static const char t_false[] = "false";
@@ -1150,6 +1158,56 @@ static u32 do_imenu_data(const ptp_ext_env_t *env, const u32 *cmd) {
     return 0u;
 }
 
+static u32 do_slot_op(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_slot_op) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    if (resident_write_busy(env)) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    ptp_ext_state_t *st = get_state(env, 0);
+    if (st && st->active) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    if (!cmd || cmd[0] < 24u) {
+        respond(env, cmd, PTP_INVALID_PARAMETER);
+        return 0u;
+    }
+    u32 req[4];
+    req[0] = cmd[3]; /* op: 1=delete, 2=swap */
+    req[1] = cmd[4]; /* kind: 1=np3, 2=lut */
+    req[2] = cmd[5]; /* slot_a */
+    req[3] = (cmd[0] >= 28u) ? cmd[6] : 0u; /* slot_b */
+    u32 code = ((u32 (*)(const u32 *))(uintptr_t)env->fn_slot_op)(req);
+    respond(env, cmd, code ? code : PTP_GENERAL_ERROR);
+    return 0u;
+}
+
+static u32 do_modelook_get(const ptp_ext_env_t *env, const u32 *cmd) {
+    if (!env->fn_modelook_get) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u32 cap = ((u32 (*)(void))(uintptr_t)env->fn_data_capacity)();
+    u8 *buf = ((u8 *(*)(void))(uintptr_t)env->fn_data_buffer)();
+    if (!buf || cap < 112u) {
+        respond(env, cmd, PTP_GENERAL_ERROR);
+        return 0u;
+    }
+    u8 out[112];
+    mem_zero(out, sizeof(out));
+    ((u32 (*)(u8 *))(uintptr_t)env->fn_modelook_get)(out);
+    mem_copy(buf, out, 112u);
+    ((void (*)(void *, u32))(uintptr_t)env->fn_cache_clean)(buf, 112u);
+    u32 ok = ((u32 (*)(const void *, void *, u32, u32))(uintptr_t)env->fn_send_data)(
+        cmd, buf, 112u, 0xFFFFFFFFu);
+    respond(env, cmd, ok ? PTP_OK : PTP_INCOMPLETE);
+    return 0u;
+}
+
 __attribute__((section(".text.entry")))
 u32 ptp_ext_entry(u32 action, u32 a, u32 b, const ptp_ext_env_t *env) {
     (void)a;
@@ -1180,7 +1238,9 @@ u32 ptp_ext_entry(u32 action, u32 a, u32 b, const ptp_ext_env_t *env) {
         case ACT_PARAM_SET:  return do_param_set(env, (const u32 *)(uintptr_t)b);
         case ACT_IMENU_GET:  return do_imenu_get(env, (const u32 *)(uintptr_t)b);
         case ACT_IMENU_PRE:  return do_imenu_pre(env, (const u32 *)(uintptr_t)b);
-        case ACT_IMENU_DATA: return do_imenu_data(env, (const u32 *)(uintptr_t)b);
+        case ACT_IMENU_DATA:   return do_imenu_data(env, (const u32 *)(uintptr_t)b);
+        case ACT_SLOT_OP:      return do_slot_op(env, (const u32 *)(uintptr_t)b);
+        case ACT_MODELOOK_GET: return do_modelook_get(env, (const u32 *)(uintptr_t)b);
         default:             return 0u;
     }
 }

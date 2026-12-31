@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community
+# SPDX-License-Identifier: LicenseRef-Wonder-Lantern-Community-2.0
 # Copyright (c) 2026 Wonder Lantern Z30 contributors
 """Compile HaloLab C payloads (halation, film_finish, cam_watermark, camera_profile)
 to position-independent Thumb-2 blobs and embed them into features/photo/*_payload.py.
